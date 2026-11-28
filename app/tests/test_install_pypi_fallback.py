@@ -5,6 +5,8 @@ import subprocess
 import zipfile
 from pathlib import Path
 
+import pytest
+
 
 def _load_installer_module():
     installer_path = Path(__file__).resolve().parents[2] / "install" / "install.py"
@@ -120,6 +122,38 @@ def test_uv_pip_install_can_fallback_online_when_wheelhouse_is_non_strict(
     assert "--reinstall" in calls[1]
     assert "--no-index" in calls[1]
     assert "https://mirror.example/simple" in calls[2]
+
+
+def test_uv_pip_install_strict_wheelhouse_failure_hints_online_escape(
+    monkeypatch,
+    tmp_path: Path,
+    capsys,
+) -> None:
+    installer = _load_installer_module()
+    wheel_dir = tmp_path / "wheels" / "py312" / "cpu"
+    wheel_dir.mkdir(parents=True)
+    (wheel_dir / "numpy-1.23.5-cp312-cp312-win_amd64.whl").write_bytes(b"wheel")
+
+    def fake_run(command: list[str], **_kwargs) -> None:
+        raise subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setenv("XB_WHEELHOUSE", str(tmp_path / "wheels"))
+    monkeypatch.setenv("XB_WHEELHOUSE_STRICT", "1")
+    monkeypatch.setattr(installer, "run", fake_run)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        installer.uv_pip_install(
+            "uv",
+            "python.exe",
+            "fairseq-fixed==0.12.3.1",
+            component="rvc",
+            gpu_stack="cpu",
+            python_version="3.12",
+        )
+
+    output = capsys.readouterr().out
+    assert "XB_WHEELHOUSE_STRICT=0" in output
+    assert "离线 whl" in output
 
 
 def test_repair_broken_wheel_metadata_from_matching_wheelhouse(

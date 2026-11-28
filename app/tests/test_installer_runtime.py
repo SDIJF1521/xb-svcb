@@ -586,6 +586,48 @@ def test_rvc_recipe_installs_official_stack_dependencies(tmp_path: Path) -> None
     assert not any("rvc-python" in dep for dep in deps)
 
 
+def test_rvc_runtime_self_check_reports_missing_dependencies(monkeypatch) -> None:
+    installer = _load_install_module()
+    monkeypatch.setattr(
+        installer.subprocess,
+        "run",
+        lambda *_a, **_k: SimpleNamespace(
+            returncode=0, stdout='["faiss", "numpy"]\n', stderr=""
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="faiss"):
+        installer._verify_rvc_runtime_imports("python.exe")
+
+
+def test_rvc_runtime_self_check_passes_when_dependencies_exist(monkeypatch) -> None:
+    installer = _load_install_module()
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, **_kwargs):  # noqa: ANN001, ANN202
+        calls.append(list(cmd))
+        return SimpleNamespace(returncode=0, stdout="[]\n", stderr="")
+
+    monkeypatch.setattr(installer.subprocess, "run", fake_run)
+
+    installer._verify_rvc_runtime_imports("python.exe")
+
+    assert len(calls) == 1
+    assert "find_spec" in calls[0][2]
+
+
+def test_rvc_runtime_self_check_fails_when_probe_cannot_run(monkeypatch) -> None:
+    installer = _load_install_module()
+    monkeypatch.setattr(
+        installer.subprocess,
+        "run",
+        lambda *_a, **_k: SimpleNamespace(returncode=1, stdout="", stderr="boom"),
+    )
+
+    with pytest.raises(RuntimeError, match="自检失败"):
+        installer._verify_rvc_runtime_imports("python.exe")
+
+
 def test_rvc_base_models_are_seeded_into_the_models_directory(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -642,9 +684,37 @@ def test_directml_wheel_plan_includes_cpu_legacy_and_rvc_deps(tmp_path: Path, mo
                    dep for dep in installer.RVC_INFERENCE_DEPS
                    if not dep.startswith("fairseq")
                ) for batch in plan)
+    assert any(batch.label == "rvc directml fairseq runtime" and
+               "omegaconf==2.3.0" in batch.packages and
+               "hydra-core==1.3.2" in batch.packages for batch in plan)
     assert any(batch.label == "ddsp legacy directml torch" and
                batch.dest == tmp_path / "assets/wheels/ddsp-legacy/py312/cpu" and
                batch.packages == ("torch==2.5.1", "torchaudio==2.5.1") for batch in plan)
+
+
+def test_cpu_rvc_wheel_plan_includes_fairseq_runtime_deps(tmp_path: Path, monkeypatch) -> None:
+    """CPU 离线包必须带上 fairseq 的传递依赖，否则 --no-index 会 No solution found。"""
+    wheelhouse = _load_wheelhouse_module()
+    installer = _load_install_module()
+    installer._derive_paths(tmp_path)
+    monkeypatch.setattr(wheelhouse, "_load_installer", lambda _root: installer)
+    monkeypatch.setattr(
+        wheelhouse,
+        "_reqs",
+        lambda _installer: {name: tmp_path / f"{name}.txt" for name in
+                            ("svc-cpu", "seedvc", "ddsp", "ddsp-legacy")},
+    )
+
+    plan = wheelhouse.build_plan(tmp_path, {"cpu"})
+
+    batch = next(batch for batch in plan if batch.label == "rvc py312 fairseq runtime")
+    assert batch.dest == tmp_path / "assets/wheels/rvc/py312/cpu"
+    assert "omegaconf==2.3.0" in batch.packages
+    assert "hydra-core==1.3.2" in batch.packages
+    assert "antlr4-python3-runtime==4.9.3" in batch.packages
+    # 传递依赖必须一起下载；antlr4 只有 sdist，需要现场构建 wheel。
+    assert batch.no_deps is False
+    assert batch.build_source is True
 
 
 def test_npm_resolves_to_the_windows_command_shim(monkeypatch) -> None:

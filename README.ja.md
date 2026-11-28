@@ -268,6 +268,49 @@ setup_env.bat --cu126 --only uvr seedvc ddsp
 
 アプリの再インストール、インストール先の変更、Python 環境の作り直しでは回避できません。原因はインストール先ではなくシステムのランタイムにあります。
 
+### 推論時に `faiss` / `numpy` が見つからない（RVC 環境が更新されていない）
+
+`No module named 'faiss'` や `No module named 'numpy'`（torch が `Failed to initialize NumPy` を出す場合もあります）は、アプリ更新後に RVC 実行環境を再インストールしていないことが原因です。この時点で人声分離は数分間実行済みになっています。
+
+1. アプリを終了し、**インストール先**（`XB-SVCB.exe` があるフォルダー）でコマンドプロンプトを開きます。
+2. `setup_env.bat --only rvc` を実行し、`faiss-cpu`、`numpy`、`fairseq-fixed` などの依存関係が入るまで待ちます。
+3. CPU 環境の場合は次のコマンドで確認します。
+
+```bat
+.venv-rvc\Scripts\python.exe -c "import numpy, faiss, fairseq; print('RVC_DEPS_OK')"
+```
+
+4. アプリを再起動してタスクをやり直してください。
+
+インストーラーのステップも失敗する場合は、RVC 環境に pip を入れてから不足パッケージを直接インストールします。
+
+```bat
+.venv-rvc\Scripts\python.exe -m ensurepip --upgrade
+.venv-rvc\Scripts\python.exe -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "numpy>=1.26.4,<2" "faiss-cpu>=1.8.0,<2"
+```
+
+新しいビルドでは、タスク開始時・システム状態ページ・推論エラーに不足パッケージ名と修復コマンドが表示されます。
+
+### RVC 環境の修復で `No solution found`（オフライン whl の不足）
+
+`setup_env.bat --only rvc` が次のように止まる場合があります。
+
+```
+error: No solution found when resolving dependencies
+cause: Because there is no version of omegaconf==2.3.0 and all versions of
+       fairseq-fixed depend on omegaconf==2.3.0 ...
+```
+
+インストールパッケージ内の `assets\wheels` オフライン whl が不完全です（fairseq-fixed の `omegaconf`、`hydra-core`、`antlr4-python3-runtime` などの依存が含まれていません）。インターネットに接続できる場合は、オンラインインストールに切り替えます。
+
+```bat
+cd /d <インストール先>
+set XB_WHEELHOUSE_STRICT=0
+setup_env.bat --only rvc
+```
+
+インストーラーはまずオフラインパッケージを試し、失敗すると清華ミラー → 騰訊ミラー → 公式 PyPI の順にフォールバックします。完全オフラインの環境では、修正済みのホイールハウスで作成したインストールパッケージが必要です（`antlr4` は sdist のみのため、パッケージ作成時に wheel へビルドされます）。
+
 ## ロードマップ
 
 現在のバージョン: **v0.1.2**

@@ -268,6 +268,49 @@ setup_env.bat --cu126 --only uvr seedvc ddsp
 
 Reinstalling the application, changing the install directory, or recreating the Python environment cannot bypass this crash, because the fault is in the system runtime rather than in the installation.
 
+### Inference fails with missing `faiss` / `numpy` (RVC runtime not reinstalled)
+
+`No module named 'faiss'` or `No module named 'numpy'` (torch may also print `Failed to initialize NumPy`) means the RVC runtime was not reinstalled after an application upgrade. By that point vocal separation has usually already spent several minutes.
+
+1. Close the app and open a command prompt in the **install directory** (where `XB-SVCB.exe` lives).
+2. Run `setup_env.bat --only rvc` and wait for `faiss-cpu`, `numpy`, `fairseq-fixed`, and the other RVC dependencies.
+3. Verify the CPU runtime:
+
+```bat
+.venv-rvc\Scripts\python.exe -c "import numpy, faiss, fairseq; print('RVC_DEPS_OK')"
+```
+
+4. Restart the app and rerun the job.
+
+If the installer step also fails, bootstrap pip in the RVC runtime and install the missing packages directly:
+
+```bat
+.venv-rvc\Scripts\python.exe -m ensurepip --upgrade
+.venv-rvc\Scripts\python.exe -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "numpy>=1.26.4,<2" "faiss-cpu>=1.8.0,<2"
+```
+
+Newer builds report the missing package names and the repair command when a job starts, in the system status page, and in the inference error.
+
+### Repairing RVC fails with `No solution found` (incomplete offline wheelhouse)
+
+If `setup_env.bat --only rvc` stops with:
+
+```
+error: No solution found when resolving dependencies
+cause: Because there is no version of omegaconf==2.3.0 and all versions of
+       fairseq-fixed depend on omegaconf==2.3.0 ...
+```
+
+the bundled `assets\wheels` wheelhouse is incomplete (fairseq-fixed's transitive dependencies such as `omegaconf`, `hydra-core`, and `antlr4-python3-runtime` are missing). On a machine with internet access, switch to the online indexes:
+
+```bat
+cd /d <install directory>
+set XB_WHEELHOUSE_STRICT=0
+setup_env.bat --only rvc
+```
+
+The installer tries the offline bundle first and then falls back to the Tsinghua mirror, Tencent mirror, and official PyPI. Fully offline machines need a package built with the fixed wheelhouse, which now includes fairseq's runtime dependencies (`antlr4` is sdist-only and is built into a wheel while preparing the bundle).
+
 ## Roadmap
 
 Current version: **v0.1.2**

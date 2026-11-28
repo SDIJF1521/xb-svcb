@@ -1771,6 +1771,11 @@ def uv_pip_install(
             except subprocess.CalledProcessError as reinstall_exc:
                 exc = reinstall_exc
             if _wheelhouse_strict():
+                # 离线包与当前依赖组合不匹配时（典型：新增/升级了 fairseq 等
+                # 传递依赖，但安装包的 assets\wheels 还没补齐），联网机器可以
+                # 直接改用在线索引完成修复；不要只丢一句 uv 的 "No solution found"。
+                print(c("y", "    自带离线 whl 缺少该依赖组合需要的包，无法在 --no-index 下求解。"))
+                print(c("y", "    如果本机可联网：先执行 `set XB_WHEELHOUSE_STRICT=0`，再重跑当前命令即可回退在线 PyPI 安装。"))
                 raise exc
             print(c("y", "    自带 whl 安装失败，回退在线 PyPI 安装 …"))
 
@@ -3075,6 +3080,57 @@ def _verify_rocm_torch(py: str, component: str) -> None:
         ) from exc
 
 
+def _verify_rvc_runtime_imports(py: str) -> None:
+    """安装后确认官方 RVC 推理栈的依赖真的存在。
+
+    ``uv pip install`` 返回成功不代表环境完整（旧环境被中断、误删 site-packages
+    等）。缺 ``faiss`` / ``numpy`` 时推理子进程只会报 ``No module named ...``，
+    这里提前失败并列出缺失的包名，避免把半成品环境当成可用。
+    """
+    names = [
+        "numpy",
+        "faiss",
+        "fairseq",
+        "pyworld",
+        "torchcrepe",
+        "parselmouth",
+        "librosa",
+        "soundfile",
+        "av",
+        "scipy",
+    ]
+    probe = (
+        "import importlib.util, json\n"
+        f"names = {names!r}\n"
+        "missing = [name for name in names if importlib.util.find_spec(name) is None]\n"
+        "print(json.dumps(missing))\n"
+    )
+    print(c("y", f"$ {py} -c <RVC dependency probe>"))
+    result = subprocess.run(
+        [py, "-c", probe],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            "RVC 依赖自检失败：无法在 RVC 解释器中执行探测脚本。"
+            "请重试 setup_env.bat --only rvc"
+        )
+    try:
+        missing = json.loads((result.stdout or "").strip().splitlines()[-1])
+    except (IndexError, ValueError) as exc:
+        raise RuntimeError("RVC 依赖自检失败：探测脚本输出无法解析") from exc
+    if missing:
+        raise RuntimeError(
+            "RVC 依赖安装不完整，缺少："
+            + "、".join(str(item) for item in missing)
+            + "。请检查上方 pip/uv 日志后重试 setup_env.bat --only rvc"
+        )
+    print(c("g", "    RVC 推理依赖自检通过"))
+
+
 def _reaffirm_rocm_runtime(uv: str, py: str, *, component: str, include_vision: bool = False) -> None:
     # Dependency resolution can replace a vendor build with a public CPU build.
     # Reinstall only the selected binary pair, then execute a real HIP tensor op.
@@ -3251,6 +3307,7 @@ def step_rvc(uv: str, gpu_stack: str) -> None:
             component="rvc",
             python_version=target_py,
         )
+        _verify_rvc_runtime_imports(py)
         seed_rvc_base_models(venv_python(RVC_VENV))
         _verify_directml_torch(py, "RVC")
         # Keep DirectML as an independent route. A ROCm/CUDA installation may
@@ -3269,6 +3326,7 @@ def step_rvc(uv: str, gpu_stack: str) -> None:
         # 否则新 torch 加载 hubert/字典会报 "Weights only load failed"。
         pip(*_modern_torch_specs(gpu_stack), index=_modern_torch_index(gpu_stack))
         pip(*RVC_INFERENCE_DEPS)
+        _verify_rvc_runtime_imports(py)
         seed_rvc_base_models(venv_python(RVC_VENV))
         # 兜底：fairseq 可能把 CUDA torch 换成同号 CPU 版 → 强制校正回当前栈
         _reaffirm_modern_torch(
@@ -3306,6 +3364,7 @@ def step_rvc(uv: str, gpu_stack: str) -> None:
             gpu_stack=gpu_stack,
             python_version=target_py,
         )
+    _verify_rvc_runtime_imports(py)
     seed_rvc_base_models(venv_python(RVC_VENV))
     print(c("g", "RVC 推理环境就绪"))
 
@@ -4098,6 +4157,9 @@ def main() -> int:
             print(c("y", "\nDirectML 环境未完成；请运行：setup_env.bat --directml --only svc rvc vocal"))
         else:
             print(c("y", "\n有步骤失败。可单独重试，例如: python install/install.py --only svc"))
+        if _wheelhouse_root() is not None and _wheelhouse_strict():
+            print(c("y", "如果日志里有 “No solution found” 或“没有某个版本”，说明自带离线 whl 缺包；"))
+            print(c("y", "可联网时先执行 `set XB_WHEELHOUSE_STRICT=0` 再重试，安装会改用在线 PyPI。"))
         print(c("y", "详细说明见 docs/getting-started.md 或项目根 README。"))
         installer_progress(100, "Runtime environment finished with errors")
         return 1

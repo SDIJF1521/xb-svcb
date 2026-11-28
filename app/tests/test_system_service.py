@@ -105,3 +105,32 @@ def test_pymss_missing_model_explains_that_environment_is_ready() -> None:
     assert pymss["ok"] is False
     assert "环境已就绪" in pymss["status"]
     assert "模型管理页" in pymss["status"]
+
+
+class _RvcTool(_Tool):
+    def readiness_issue(self, _device: str = "auto") -> str:
+        return (
+            "RVC 运行环境（.venv-rvc）缺少依赖：faiss-cpu（faiss）。"
+            "请运行 setup_env.bat --only rvc 修复后重试"
+        )
+
+
+def test_rvc_missing_runtime_dependency_is_reported_in_status() -> None:
+    service = SystemService(
+        ffmpeg=_Tool(True),
+        uvr=_Tool(True),
+        svc=_Tool(True),
+        rvc=_RvcTool(True),
+    )
+
+    with patch(
+        "application.system_service.inference_device_capabilities",
+        return_value=_capabilities(svc_ok=True),
+    ):
+        result = service.status()
+
+    rvc = next(tool for tool in result["tools"] if tool["key"] == "rvc")
+    assert rvc["ok"] is False
+    assert "faiss-cpu" in rvc["status"]
+    assert "setup_env.bat --only rvc" in rvc["status"]
+

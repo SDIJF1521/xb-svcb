@@ -758,6 +758,14 @@ def main() -> int:
         RvcSession = rvc_session.RvcSession
     except Exception as exc:  # noqa: BLE001
         print(f"RVC_ERR 官方 RVC 推理栈加载失败: {exc}", flush=True)
+        if isinstance(exc, ModuleNotFoundError) and exc.name:
+            # 常见于「升级了程序但没重装 RVC 环境」：把修复命令直接写进日志，
+            # 用户照着跑 setup_env.bat --only rvc 即可补齐 faiss/numpy 等依赖。
+            print(
+                f"XB: RVC 运行环境缺少依赖 {exc.name}；"
+                "请在安装目录运行 setup_env.bat --only rvc 修复 RVC 环境后重试",
+                flush=True,
+            )
         traceback.print_exc()
         return 1
 

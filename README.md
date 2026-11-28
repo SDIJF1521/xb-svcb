@@ -377,6 +377,49 @@ SVC 环境可能缺少兼容版本的 setuptools。RTX 50 系 cu128 安装可执
 uv pip install --python <安装目录>\runtimes\svc-cu128\Scripts\python.exe "setuptools<81" wheel
 ```
 
+### 推理提示缺少 faiss / numpy（RVC 环境未随程序更新）
+
+日志里出现 `No module named 'faiss'`、`No module named 'numpy'`（torch 还可能打印 `Failed to initialize NumPy`），说明升级程序后 RVC 运行环境没有重新安装；此时人声分离通常已经白跑了几分钟。
+
+1. 关闭应用，在**安装目录**（`XB-SVCB.exe` 所在目录）打开命令提示符；
+2. 执行 `setup_env.bat --only rvc`，等待 `faiss-cpu`、`numpy`、`fairseq-fixed` 等依赖装完（CPU 安装对应 `.venv-rvc`，NVIDIA 共享安装对应 `runtimes\svc-cu126/128`）；
+3. 验证依赖（CPU 安装）：
+
+```bat
+.venv-rvc\Scripts\python.exe -c "import numpy, faiss, fairseq; print('RVC_DEPS_OK')"
+```
+
+4. 重新启动应用并重跑任务。
+
+如果安装脚本也失败，可以先给 RVC 环境补 pip，再单独安装缺的两个包：
+
+```bat
+.venv-rvc\Scripts\python.exe -m ensurepip --upgrade
+.venv-rvc\Scripts\python.exe -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "numpy>=1.26.4,<2" "faiss-cpu>=1.8.0,<2"
+```
+
+现在任务开始时、系统状态页和推理错误信息都会直接提示缺少的包与修复命令，不再只在推理子进程里报一句 `No module named ...`。
+
+### 修复 RVC 环境提示 No solution found（离线 whl 缺包）
+
+执行 `setup_env.bat --only rvc` 时日志出现：
+
+```
+error: No solution found when resolving dependencies
+cause: Because there is no version of omegaconf==2.3.0 and all versions of
+       fairseq-fixed depend on omegaconf==2.3.0 ...
+```
+
+说明安装包自带的 `assets\wheels` 离线 whl 不完整（fairseq-fixed 的 `omegaconf`、`hydra-core`、`antlr4-python3-runtime` 等传递依赖没进离线包）。能联网时直接改走在线 PyPI 安装：
+
+```bat
+cd /d <安装目录>
+set XB_WHEELHOUSE_STRICT=0
+setup_env.bat --only rvc
+```
+
+安装器会先试离线包，失败后自动回退清华镜像 → 腾讯镜像 → 官方 PyPI。完全离线的机器需要更新到修复后的安装包：新包已在 RVC 离线组里补齐 fairseq 的运行时依赖（`antlr4` 只有 sdist，构建离线包时会现场打成 wheel）。
+
 ### 分离或推理速度很慢
 
 确认安装器选择的设备与本机硬件一致。NVIDIA 40 系及以下使用共享 cu126，RTX 50 系使用共享 cu128，AMD Radeon 优先使用 ROCm 10，也可选择 DirectML；没有兼容 GPU 时使用 CPU。

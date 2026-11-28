@@ -227,6 +227,39 @@ def _rvc_binary_deps(installer) -> tuple[str, ...]:
     )
 
 
+# fairseq-fixed 的运行时依赖必须和它一起进离线 whl：安装 RVC 时用
+# ``--no-index --find-links``，少一个 omegaconf/hydra-core 就会让整个步骤
+# 直接 ``No solution found``（用户升级程序后修复 RVC 环境时最容易踩到）。
+RVC_FAIRSEQ_RUNTIME_DEPS: tuple[str, ...] = (
+    "omegaconf==2.3.0",
+    "hydra-core==1.3.2",
+    "antlr4-python3-runtime==4.9.3",
+    "sacrebleu>=1.4.12",
+    "bitarray",
+    "regex",
+    "cython",
+    "PyYAML",
+)
+
+
+def _rvc_fairseq_runtime_batch(
+    label: str,
+    dest: Path,
+    py: str,
+    constraints: tuple[str, ...],
+) -> "DownloadBatch":
+    # build_source=True：antlr4-python3-runtime 这类依赖只发布 sdist，
+    # ``pip download --only-binary`` 收不到，必须用 ``pip wheel`` 现场构建。
+    return DownloadBatch(
+        label,
+        dest,
+        py,
+        RVC_FAIRSEQ_RUNTIME_DEPS,
+        build_source=True,
+        constraints=constraints,
+    )
+
+
 def _directml_runtime(installer) -> tuple[str, ...]:
     return (
         f"torch-directml=={installer.TORCH_DIRECTML_VER}",
@@ -462,6 +495,12 @@ def _py312_batches(root: Path, installer, reqs: dict[str, Path], stack: str) -> 
                 constraints=dml_constraints,
                 no_build_isolation=True,
             ),
+            _rvc_fairseq_runtime_batch(
+                "rvc directml fairseq runtime",
+                dest,
+                py,
+                dml_constraints,
+            ),
             DownloadBatch(
                 "rvc directml",
                 dest,
@@ -597,6 +636,12 @@ def _py312_batches(root: Path, installer, reqs: dict[str, Path], stack: str) -> 
                 constraints=torch_constraints,
                 no_build_isolation=True,
             ),
+            _rvc_fairseq_runtime_batch(
+                f"rvc {stack} fairseq runtime",
+                dest,
+                py,
+                torch_constraints,
+            ),
             DownloadBatch(f"rvc {stack}", dest, py, _rvc_binary_deps(installer), constraints=torch_constraints),
         ]
     batches += [
@@ -713,6 +758,12 @@ def _cpu_compat_batches(root: Path, installer, reqs: dict[str, Path], stack: str
             no_deps=True,
             constraints=rvc_constraints,
             no_build_isolation=True,
+        ),
+        _rvc_fairseq_runtime_batch(
+            f"rvc {py_tag} fairseq runtime",
+            rvc_dest,
+            py,
+            rvc_constraints,
         ),
         DownloadBatch(
             f"rvc {py_tag} source wheels",

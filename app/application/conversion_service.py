@@ -3026,6 +3026,19 @@ class ConversionService:
         except OSError:
             pass
 
+    @staticmethod
+    def _ensure_engine_ready(engine: Any, device: str) -> None:
+        """在分离等重活开始前检查引擎运行环境（RVC 等需要独立虚拟环境）。
+
+        缺依赖时立刻给出修复命令，避免白跑几分钟人声分离后才在推理子进程里失败。
+        """
+        readiness = getattr(engine, "readiness_issue", None)
+        if not callable(readiness):
+            return
+        issue = readiness(device)
+        if issue:
+            raise RuntimeError(issue)
+
     def _run(self, work_id: str) -> None:
         work = self._repo.get(work_id)
         if work and work.get("workflow") == "ai_enhancement":
@@ -3272,6 +3285,8 @@ class ConversionService:
                 params, model_profile, framework
             )
             engine = self._engines.for_framework(framework)
+            # 推理环境缺依赖时在这里就失败：不要等分离/修复跑完才在推理子进程报错。
+            self._ensure_engine_ready(engine, params.device)
             source = Path(work["source_path"]) if work.get("source_path") else None
             duration = (
                 self._ffmpeg.probe_duration(source)
@@ -3849,6 +3864,16 @@ class ConversionService:
                 f"源文件: {source} | 时长: {duration:.1f}s | "
                 f"演唱句: {len(segments_in)} | 模型: {len(seg_models)}",
             )
+            # 多模型可能混用不同框架：先确认每个框架的推理环境都可用，再开始分离。
+            checked_frameworks: set[str] = set()
+            for model in seg_models.values():
+                seg_framework = config.modelhub_normalize_framework((model or {}).get("framework"))
+                if seg_framework in checked_frameworks:
+                    continue
+                checked_frameworks.add(seg_framework)
+                self._ensure_engine_ready(
+                    self._engines.for_framework(seg_framework), base_params.device
+                )
 
             instrumental: Path | None = None
             if preprocess_enabled and source and source.exists():
@@ -4683,6 +4708,7 @@ class ConversionService:
                     )
                     self._adapt_high_range(seg_params, {}, log_file, framework)
                     engine = self._engines.for_framework(framework)
+                    self._ensure_engine_ready(engine, seg_params.device)
                     if framework == "so-vits-svc" and self._svc is not None:
                         try:
                             self._svc.extract_f0(

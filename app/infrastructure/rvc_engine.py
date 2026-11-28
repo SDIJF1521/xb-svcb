@@ -6,8 +6,12 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import subprocess
+import threading
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -15,6 +19,119 @@ import config
 from domain import InferenceParams
 from infrastructure.inference_device import environment_device_label, normalize_device
 from infrastructure.persistent_worker import PersistentInferenceSession
+
+# 官方 RVC 推理栈在独立环境里运行，模块缺失时只会在子进程里抛
+# ``No module named 'faiss'``。提前探测这些包，就能在跑完几分钟人声分离之前
+# 给出「安装目录运行 setup_env.bat --only rvc」这种可执行的修复提示。
+# 映射：导入名 -> 安装包名（提示里给用户看安装包名更好认）。
+RVC_REQUIRED_MODULES: tuple[tuple[str, str], ...] = (
+    ("numpy", "numpy"),
+    ("faiss", "faiss-cpu"),
+    ("fairseq", "fairseq-fixed"),
+    ("pyworld", "pyworld"),
+    ("torchcrepe", "torchcrepe"),
+    ("parselmouth", "praat-parselmouth"),
+    ("librosa", "librosa"),
+    ("soundfile", "soundfile"),
+    ("av", "av"),
+    ("scipy", "scipy"),
+)
+RVC_REPAIR_HINT = "请运行 setup_env.bat --only rvc（或重新运行安装器的 RVC 步骤）修复后重试"
+
+_IMPORT_PROBE_MARKER = "XB_RVC_IMPORTS "
+_IMPORT_PROBE_SCRIPT = (
+    "import importlib.util, json\n"
+    "names = %r\n"
+    "missing = [name for name in names if importlib.util.find_spec(name) is None]\n"
+    f"print({_IMPORT_PROBE_MARKER!r} + json.dumps(missing, ensure_ascii=False))\n"
+)
+_IMPORT_PROBE_TTL_SECONDS = 600.0
+_import_probe_cache: dict[tuple[str, int, int, int], tuple[float, tuple[str, ...]]] = {}
+_import_probe_lock = threading.Lock()
+_MISSING_MODULE_RE = re.compile(r"No module named [\"']([A-Za-z0-9_.]+)[\"']")
+
+
+def _import_probe_signature(python: Path) -> tuple[int, int, int]:
+    """环境指纹：任何一次 pip 安装都会改动 site-packages / pyvenv.cfg 的 mtime。"""
+    try:
+        root = python.resolve().parent.parent
+        site_packages = root / "Lib" / "site-packages"
+        pyvenv = root / "pyvenv.cfg"
+        return (
+            int(python.stat().st_mtime_ns),
+            int(site_packages.stat().st_mtime_ns) if site_packages.exists() else 0,
+            int(pyvenv.stat().st_mtime_ns) if pyvenv.exists() else 0,
+        )
+    except OSError:
+        return (0, 0, 0)
+
+
+def _probe_environment() -> dict[str, str]:
+    """给探测子进程一份干净环境：不要用父进程的 PYTHONPATH 掩盖缺失的依赖。"""
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key.upper() not in {"PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP"}
+    }
+    env.setdefault("PYTHONUTF8", "1")
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    return env
+
+
+def probe_missing_rvc_modules(python: Path) -> tuple[str, ...]:
+    """返回 RVC 运行环境里缺失的模块（导入名）。探测失败时返回空元组。"""
+    try:
+        key = (str(python.resolve()), *_import_probe_signature(python))
+    except OSError:
+        key = (str(python), 0, 0, 0)
+    now = time.monotonic()
+    with _import_probe_lock:
+        cached = _import_probe_cache.get(key)
+        if cached and now - cached[0] < _IMPORT_PROBE_TTL_SECONDS:
+            return cached[1]
+    names = [module for module, _ in RVC_REQUIRED_MODULES]
+    try:
+        proc = subprocess.run(
+            [str(python), "-c", _IMPORT_PROBE_SCRIPT % (names,)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            env=_probe_environment(),
+            **config.subprocess_no_window(),
+        )
+    except (OSError, subprocess.SubprocessError):
+        # 探测本身失败时不阻断推理：让 worker 报真实错误，由 _error_tail 补充提示。
+        return ()
+    line = next(
+        (
+            row
+            for row in (proc.stdout or "").splitlines()
+            if row.startswith(_IMPORT_PROBE_MARKER)
+        ),
+        "",
+    )
+    if proc.returncode != 0 or not line:
+        return ()
+    try:
+        raw = json.loads(line[len(_IMPORT_PROBE_MARKER) :])
+        missing = tuple(str(item) for item in raw if str(item) in names)
+    except (TypeError, ValueError):
+        return ()
+    with _import_probe_lock:
+        _import_probe_cache[key] = (now, missing)
+    return missing
+
+
+def _missing_module_hint(module: str) -> str:
+    """把 ``No module named 'faiss'`` 翻译成包含安装包名的修复提示。"""
+    root_name = module.split(".")[0]
+    statuses = dict(RVC_REQUIRED_MODULES)
+    label = statuses.get(root_name, root_name)
+    if label != root_name:
+        return f"RVC 运行环境缺少 {label}（导入名 {root_name}），{RVC_REPAIR_HINT}"
+    return f"RVC 运行环境缺少 Python 包 {root_name}，{RVC_REPAIR_HINT}"
 
 
 class RvcEngine:
@@ -63,6 +180,26 @@ class RvcEngine:
     def version(self) -> Optional[str]:
         return "RVC (official infer)" if self.available else None
 
+    def readiness_issue(self, requested_device: str = "auto") -> str:
+        """推理前检查运行环境依赖，返回可执行的修复提示（就绪时返回空字符串）。
+
+        只做一次轻量 importlib 探测（并缓存），不加载 torch/fairseq，所以可以在
+        每个任务开始前调用，不必等到跑完人声分离、开始推理时才失败。
+        """
+        python = self._python_for_device(requested_device)
+        if not python or not python.is_file() or not config.RVC_WORKER.is_file():
+            return f"RVC 推理环境未就绪，{RVC_REPAIR_HINT}"
+        missing = probe_missing_rvc_modules(python)
+        if not missing:
+            return ""
+        env_name = python.parent.parent.name if python.parent.parent.name else ""
+        prefix = f"RVC 运行环境（{env_name}）" if env_name else "RVC 运行环境"
+        labels = []
+        for module in missing:
+            label = dict(RVC_REQUIRED_MODULES).get(module, module)
+            labels.append(label if label == module else f"{label}（{module}）")
+        return f"{prefix}缺少依赖：{'、'.join(labels)}。{RVC_REPAIR_HINT}"
+
     def infer(
         self,
         model: dict[str, Any],
@@ -95,6 +232,10 @@ class RvcEngine:
                 missing.append(f"输入人声不存在: {vocals}")
             raise RuntimeError("；".join(missing) or "RVC 推理条件不完整")
 
+        issue = self.readiness_issue(params.device)
+        if issue:
+            raise RuntimeError(issue)
+
         self._run_worker(
             main_model, index_path, Path(vocals), out_path, params, log_file,
             python_path=python,
@@ -114,6 +255,9 @@ class RvcEngine:
         python = self._python_for_device(params.device)
         if not python or not python.is_file() or not config.RVC_WORKER.is_file() or not Path(main_model).is_file():
             raise RuntimeError("RVC 实时推理环境或模型未就绪")
+        issue = self.readiness_issue(params.device)
+        if issue:
+            raise RuntimeError(issue)
         command = [
             str(python),
             str(config.RVC_WORKER),
@@ -269,9 +413,27 @@ class RvcEngine:
                 "CUDA 显存不足：请关闭占用显卡的软件后重试；仍失败时把 F0 算法改为 pm/harvest、"
                 "把检索率调低或改用 CPU。"
             )
+        missing = _MISSING_MODULE_RE.search(text)
+        lowered = text.lower()
+        dll_failure = (
+            "dll load failed" in lowered
+            or "the specified module could not be found" in lowered
+        )
+
+        def with_dependency_hint(detail: str) -> str:
+            if missing:
+                return f"{detail} —— {_missing_module_hint(missing.group(1))}"
+            if dll_failure:
+                return f"{detail} —— RVC 运行环境依赖不完整（DLL 加载失败），{RVC_REPAIR_HINT}"
+            return detail
+
         for line in text.splitlines():
             if line.startswith("RVC_ERR"):
-                return line[len("RVC_ERR") :].strip()
+                return with_dependency_hint(line[len("RVC_ERR") :].strip())
+        if missing:
+            return with_dependency_hint(missing.group(0))
+        if dll_failure:
+            return f"RVC 运行环境依赖不完整（DLL 加载失败），{RVC_REPAIR_HINT}"
         lines = [ln for ln in text.splitlines() if ln.strip()]
         return " | ".join(lines[-3:]) if lines else "未知错误"
 
