@@ -990,8 +990,7 @@ class PymssTool:
         # ``auto`` is allowed one CPU retry.  This handles transient CUDA/ROCm
         # kernel and VRAM failures without silently changing an explicit device.
         attempts = [requested] if requested != "auto" else ["auto", "cpu"]
-        last_stdout = ""
-        last_stderr = ""
+        attempt_errors: list[tuple[str, str]] = []
         with self._separate_lock:
             for attempt_index, attempt_device in enumerate(attempts):
                 command = [*cmd]
@@ -1008,29 +1007,53 @@ class PymssTool:
                         **config.subprocess_no_window(),
                     )
                 except (OSError, subprocess.SubprocessError) as exc:
-                    last_stderr = str(exc)
+                    attempt_errors.append((attempt_device, str(exc)))
                     if attempt_index + 1 < len(attempts):
                         continue
                     raise RuntimeError(f"PyMSS 分离子进程启动失败: {exc}") from exc
-                last_stdout = proc.stdout or ""
-                last_stderr = proc.stderr or ""
+                stdout = proc.stdout or ""
+                stderr = proc.stderr or ""
                 try:
                     with (out_dir / "pymss.log").open("a", encoding="utf-8") as f:
                         f.write("$ " + " ".join(command) + "\n")
-                        f.write(last_stdout + "\n")
-                        if last_stderr:
-                            f.write("----- stderr -----\n" + last_stderr + "\n")
+                        f.write(stdout + "\n")
+                        if stderr:
+                            f.write("----- stderr -----\n" + stderr + "\n")
                 except OSError:
                     pass
                 result = self._read_result(out_dir)
                 if proc.returncode == 0 and result and self._result_looks_valid(result):
                     return result
-                if attempt_index + 1 < len(attempts):
-                    try:
-                        (out_dir / "pymss_result.json").unlink(missing_ok=True)
-                    except OSError:
-                        pass
-        raise RuntimeError(f"PyMSS 分离失败: {self._error_tail(last_stdout, last_stderr)}")
+                attempt_errors.append((attempt_device, self._error_tail(stdout, stderr)))
+                try:
+                    (out_dir / "pymss_result.json").unlink(missing_ok=True)
+                except OSError:
+                    pass
+                # auto 已经落到 CPU 时再重试 CPU 没有意义：只会重复同一个
+                # 内存/依赖错误，还会把真正的首轮错误覆盖掉。
+                if attempt_device == "auto" and self._output_resolved_cpu(stdout, stderr):
+                    break
+        raise RuntimeError(f"PyMSS 分离失败: {self._format_attempt_errors(attempt_errors)}")
+
+    @staticmethod
+    def _output_resolved_cpu(stdout: str, stderr: str) -> bool:
+        text = ((stdout or "") + "\n" + (stderr or "")).lower()
+        return "using device: cpu" in text or "backend=cpu" in text
+
+    @staticmethod
+    def _format_attempt_errors(errors: list[tuple[str, str]]) -> str:
+        if not errors:
+            return "未知错误"
+        tails = [tail for _, tail in errors if tail]
+        if len(set(tails)) == 1:
+            return tails[0]
+        labels = {"auto": "自动设备", "cpu": "CPU", "cuda": "CUDA", "rocm": "ROCm"}
+        parts = [
+            f"{labels.get(device, str(device).upper())}: {tail}"
+            for device, tail in errors
+            if tail
+        ]
+        return "；".join(parts[-2:]) or "未知错误"
 
     @staticmethod
     def _result_looks_valid(result: SeparationResult) -> bool:
@@ -1060,5 +1083,49 @@ class PymssTool:
 
     @staticmethod
     def _error_tail(stdout: str | None, stderr: str | None) -> str:
-        lines = [line.strip() for line in ((stderr or "") + "\n" + (stdout or "")).splitlines() if line.strip()]
-        return " ".join(lines[-4:]) or "未知错误"
+        """Pick the meaningful failure line out of PyMSS's noisy console output.
+
+        PyMSS prints INFO logs and tqdm progress bars to stderr, and when a
+        track fails it only logs ``Cannot separate track ... error: ...`` as a
+        warning. Taking the literal last four lines therefore reports progress
+        bars instead of the real reason (see the CPU "not enough memory" case).
+        """
+        ansi = re.compile(r"\x1b\[[0-9;]*m")
+        raw = ansi.sub("", ((stderr or "") + "\n" + (stdout or ""))).replace("\r", "\n")
+        lines = [line.strip() for line in raw.splitlines() if line.strip()]
+        informative = [line for line in lines if not PymssTool._is_progress_line(line)]
+        keywords = (
+            "error",
+            "exception",
+            "traceback",
+            "runtimeerror",
+            "not enough memory",
+            "out of memory",
+            "cannot",
+            "failed",
+            "失败",
+            "错误",
+            "内存不足",
+        )
+        error_lines = [line for line in informative if any(word in line.lower() for word in keywords)]
+        chosen = error_lines[-3:] if error_lines else informative[-4:]
+        message = " ".join(chosen) or "未知错误"
+        lowered = message.lower()
+        if any(
+            marker in lowered
+            for marker in (
+                "not enough memory",
+                "defaultcpuallocator",
+                "out of memory",
+                "内存不足",
+            )
+        ):
+            message += "（内存不足：请关闭其它占用内存的程序后重试，或改用 UVR 分离）"
+        return message
+
+    @staticmethod
+    def _is_progress_line(line: str) -> bool:
+        lowered = line.lower()
+        if "total progress" in lowered or "it/s]" in lowered or "?it/s" in lowered:
+            return True
+        return re.search(r"\d+%\|", line) is not None or re.search(r"\|\s*\d+/\d+", line) is not None

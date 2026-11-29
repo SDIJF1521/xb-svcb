@@ -311,6 +311,42 @@ setup_env.bat --only rvc
 
 インストーラーはまずオフラインパッケージを試し、失敗すると清華ミラー → 騰訊ミラー → 公式 PyPI の順にフォールバックします。完全オフラインの環境では、修正済みのホイールハウスで作成したインストールパッケージが必要です（`antlr4` は sdist のみのため、パッケージ作成時に wheel へビルドされます）。
 
+### PyMSS 分離が `not enough memory` で失敗する
+
+ログに次のような出力がある場合：
+
+```
+Cannot separate track: ... error: [enforce fail at alloc_cpu.cpp:116] data.
+DefaultCPUAllocator: not enough memory: you tried to allocate 1429241856 bytes.
+```
+
+モデルの破損ではなく、PyMSS の既定 `chunk_size: 960000`（約 21.8 秒）が CPU で約 1.4GB を一度に確保しようとし、メモリ不足になるためです。対処：
+
+- **すぐの回避策**：分離エンジンを **UVR** に切り替える（高速・低メモリ）、他のメモリ消費アプリを終了する、より小さい PyMSS モデルを選ぶ。
+- **Windows のページファイルを増やす（有効性を確認済み）**：「設定 → システム → バージョン情報 → システムの詳細設定 → パフォーマンス設定 → 詳細設定 → 仮想メモリ → 変更」で「すべてのドライブのページング ファイルのサイズを自動管理する」を解除し、システム用 SSD に初期サイズ 8192MB・最大 16384MB を設定して再起動します（RAM の 1.5 倍 / 3 倍でも可）。PyTorch の CPU 割り当てはコミット済みメモリを使うため、ページファイルが小さい／無効だと物理メモリに空きがあっても `DefaultCPUAllocator: not enough memory` になります。
+- **新しいビルド**は `485100 → 264600 → 176400` とチャンクを下げて自動再試行し、`XB: PyMSS 内存不足，降低分块后重试` とログに出します。
+- 起動前に低メモリ設定を固定することもできます（新しいビルド）：
+
+```bat
+set XB_PYMSS_CHUNK_SIZE=485100
+set XB_PYMSS_BATCH_SIZE=1
+```
+
+古いビルドではモデルの YAML を直接編集すると PyMSS 本体が小さいチャンクを使います。ログの既定モデルの場合、バックアップしてから `<インストール先>\models\pymss\vocal\vocal_extraction\bs_roformer_voc_hyperacev2.yaml` を編集します。
+
+```yaml
+audio:
+  chunk_size: 485100      # 元は 960000
+...
+inference:
+  batch_size: 1           # 元は 2
+  overlap_size: 24000     # 元は 48000
+```
+
+アプリを再起動すると、ログに `MSS model params: chunk_size: 485100, overlap_size: 24000` と `batch_size: 1` が出ます。まだメモリ不足なら `264600`（`overlap_size: 22050`）や `176400`（`overlap_size: 14700`）まで下げてください。モデルを再ダウンロードすると YAML は上書きされるので、再度変更が必要です。`mel_band_roformer_vocals_v2_gabox`（`chunk_size=352800 / batch_size=1`）のような軽いモデルなら編集不要です。
+
+CPU 分離は遅く、40 秒の音声で約 2 分、4 分の曲では通常 10 分以上かかります。
+
 ## ロードマップ
 
 現在のバージョン: **v0.1.2**

@@ -311,6 +311,42 @@ setup_env.bat --only rvc
 
 The installer tries the offline bundle first and then falls back to the Tsinghua mirror, Tencent mirror, and official PyPI. Fully offline machines need a package built with the fixed wheelhouse, which now includes fairseq's runtime dependencies (`antlr4` is sdist-only and is built into a wheel while preparing the bundle).
 
+### PyMSS separation fails: `not enough memory`
+
+When the log contains:
+
+```
+Cannot separate track: ... error: [enforce fail at alloc_cpu.cpp:116] data.
+DefaultCPUAllocator: not enough memory: you tried to allocate 1429241856 bytes.
+```
+
+the model is not corrupt: PyMSS's default `chunk_size: 960000` (~21.8 s) requests about 1.4 GB in one allocation on CPU, which low-memory machines cannot satisfy. Options:
+
+- **Workaround now**: switch the separation engine to **UVR** (faster and lighter), close other memory-hungry applications, or pick a smaller PyMSS model.
+- **Increase the Windows page file (confirmed effective)**: Settings → System → About → Advanced system settings → Performance Settings → Advanced → Virtual memory → Change, clear "Automatically manage paging file size for all drives", then set an initial size of 8192 MB and a maximum of 16384 MB on the system SSD (1.5× / 3× RAM also works; reboot afterwards). PyTorch CPU allocation uses committed memory, so a small or disabled page file fails with `DefaultCPUAllocator: not enough memory` even when physical RAM has free space.
+- **Newer builds** automatically retry with `485100 → 264600 → 176400` chunk sizes and log `XB: PyMSS 内存不足，降低分块后重试`.
+- You can also pin low-memory parameters before launching (newer builds):
+
+```bat
+set XB_PYMSS_CHUNK_SIZE=485100
+set XB_PYMSS_BATCH_SIZE=1
+```
+
+Older builds can edit the model YAML instead, so PyMSS itself uses a smaller chunk. For the default model used in the log, edit `<install dir>\models\pymss\vocal\vocal_extraction\bs_roformer_voc_hyperacev2.yaml` after backing it up:
+
+```yaml
+audio:
+  chunk_size: 485100      # was 960000
+...
+inference:
+  batch_size: 1           # was 2
+  overlap_size: 24000     # was 48000
+```
+
+Restart the app; the log should show `MSS model params: chunk_size: 485100, overlap_size: 24000` and `batch_size: 1`. If it still runs out of memory, go down to `264600` (`overlap_size: 22050`) or `176400` (`overlap_size: 14700`). Re-downloading the model overwrites the YAML, so reapply the change afterwards. A lighter model such as `mel_band_roformer_vocals_v2_gabox` (`chunk_size=352800 / batch_size=1`) avoids the edit.
+
+CPU separation is slow: a 40-second clip takes about two minutes, and a four-minute song usually takes ten minutes or more.
+
 ## Roadmap
 
 Current version: **v0.1.2**

@@ -420,6 +420,49 @@ setup_env.bat --only rvc
 
 安装器会先试离线包，失败后自动回退清华镜像 → 腾讯镜像 → 官方 PyPI。完全离线的机器需要更新到修复后的安装包：新包已在 RVC 离线组里补齐 fairseq 的运行时依赖（`antlr4` 只有 sdist，构建离线包时会现场打成 wheel）。
 
+### PyMSS 分离失败：not enough memory
+
+日志里出现：
+
+```
+Cannot separate track: ... error: [enforce fail at alloc_cpu.cpp:116] data.
+DefaultCPUAllocator: not enough memory: you tried to allocate 1429241856 bytes.
+```
+
+不是模型损坏，而是 PyMSS 默认 `chunk_size: 960000`（约 21.8 秒一块）在 CPU 上会一次性申请约 1.4GB 内存，低内存机器放不下。处理方式：
+
+- **必须继续用 PyMSS 时**：安装新版（会自动降分块重试），或在旧版里手动改模型配置（见下）；
+- **加大系统虚拟内存（实测有效）**：Windows「设置 → 系统 → 关于 → 高级系统设置 → 性能设置 → 高级 → 虚拟内存 → 更改」，取消「自动管理所有驱动器的分页文件大小」，给系统盘（最好是 SSD）设置「初始大小 8192 MB、最大值 16384 MB」（8–16GB 内存的机器；也可按内存的 1.5 倍 / 3 倍设置），确定后重启。PyTorch 的 CPU 分配走的是系统提交内存，页面文件设得太小或关闭时，即使物理内存还有空余也会报 `DefaultCPUAllocator: not enough memory`；
+- **临时绕过**：把人声分离引擎切换为 **UVR**（速度快、占用低），或关闭其它占内存的程序后重试；
+- **新版自动降级**：分离失败时会按 `485100 → 264600 → 176400` 逐级降低分块并自动重试，日志里会打印 `XB: PyMSS 内存不足，降低分块后重试`；
+- 也可以换更轻的 PyMSS 模型（如 `mel_band_roformer_vocals_v2_gabox`，`chunk_size=352800 / batch_size=1`），或在启动前固定低内存参数（新版支持）：
+
+```bat
+set XB_PYMSS_CHUNK_SIZE=485100
+set XB_PYMSS_BATCH_SIZE=1
+```
+
+旧版（没有自动降级）可以手动改模型 YAML，让 PyMSS 直接用小分块。以日志里的默认模型为例，编辑：
+
+```text
+<安装目录>\models\pymss\vocal\vocal_extraction\bs_roformer_voc_hyperacev2.yaml
+```
+
+先把原文件备份，然后改这三处（只改数值，保留缩进）：
+
+```yaml
+audio:
+  chunk_size: 485100      # 原来是 960000
+...
+inference:
+  batch_size: 1           # 原来是 2
+  overlap_size: 24000     # 原来是 48000
+```
+
+重启应用后日志里应显示 `MSS model params: chunk_size: 485100, overlap_size: 24000` 和 `batch_size: 1`。仍然内存不足就继续降到 `264600`（`overlap_size: 22050`）或 `176400`（`overlap_size: 14700`）。模型重新下载会覆盖该文件，需要重新改。
+
+CPU 分离本身较慢（40 秒音频约 2 分钟），整首 4 分钟歌曲通常需要 10 分钟以上。
+
 ### 分离或推理速度很慢
 
 确认安装器选择的设备与本机硬件一致。NVIDIA 40 系及以下使用共享 cu126，RTX 50 系使用共享 cu128，AMD Radeon 优先使用 ROCm 10，也可选择 DirectML；没有兼容 GPU 时使用 CPU。
