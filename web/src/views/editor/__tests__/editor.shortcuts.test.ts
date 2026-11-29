@@ -226,6 +226,27 @@ describe('音频编辑页删除片段快捷键', () => {
     // 语言跟随浏览器（jsdom 默认 en-US），中英文提示都接受。
     expect(messageTexts().some((text) => /锁定|locked/i.test(text))).toBe(true)
 
+    // 8) 撤销栈回归：本地撤销依赖 snapshot()，历史点不再携带波形缓存（可能是
+    //    几 MB 峰值数组），但不能因此丢掉编辑内容，也不能把波形缓存清空。
+    const vm = wrapper.vm as unknown as {
+      undo: () => Promise<void>
+      redo: () => Promise<void>
+      project: { waveform_cache: Record<string, unknown> }
+    }
+    vm.project.waveform_cache = { cached: { clip_id: 'clp_a1', bins: 32, peaks: [0.5] } }
+    await vm.undo()
+    await flushPromises()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(clipCount(), '撤销后应恢复被删除的片段').toBe(2)
+    expect(vm.project.waveform_cache, '撤销不应丢掉工程的波形缓存').toEqual({
+      cached: { clip_id: 'clp_a1', bins: 32, peaks: [0.5] },
+    })
+
+    await vm.redo()
+    await flushPromises()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(clipCount(), '重做后应再次删除该片段').toBe(1)
+
     wrapper.unmount()
   }, 120000)
 })

@@ -68,7 +68,7 @@
       :error="midiError"
       :analysis="midiAnalysis"
       :pitch-curve="midiPitchCurve"
-      :playhead="clipPlaybackClipId === midiTargetId ? clipPreviewPosition : -1"
+      :playhead="midiDialogOpen && clipPlaybackClipId === midiTargetId ? clipPreviewPosition : -1"
       :playing="playing && clipPlaybackClipId === midiTargetId"
       :compose-session="composeSession"
       :compose-duration="composeDuration"
@@ -1011,7 +1011,7 @@
               >
                 <el-icon><Aim /></el-icon>
               </button>
-              <span>{{ fmtTime(playhead) }}</span>
+              <span ref="playheadLabelEl" class="transport-clock">0:00</span>
             </div>
             <div class="edit-tools">
               <button
@@ -1086,7 +1086,8 @@
             >
               {{ fmtTick(tick) }}
             </span>
-            <i class="playhead" :style="{ left: playhead * zoom + 'px' }"></i>
+            <!-- 播放线位置用 transform 直接写 DOM，避免每帧触发整个时间轴重新渲染。 -->
+            <i ref="playheadEl" class="playhead" aria-hidden="true"></i>
           </div>
 
           <div class="tracks" data-guide="editor-tracks" :style="{ width: timelineWidth + 'px' }">
@@ -1187,18 +1188,14 @@
                 >
                   <button class="handle left" @pointerdown.stop="startDrag($event, track, clip, 'start')"></button>
                   <div class="wave">
-                    <i
-                      v-for="(p, i) in waveformPeaks(clip)"
-                      :key="i"
-                      :style="waveBarStyle(p)"
-                    ></i>
+                    <ClipWaveform :peaks="waveformPeaks(clip)" />
                   </div>
                   <span v-if="clip.fade_in > 0" class="fade-guide fade-in" :style="fadeStyle(clip.fade_in, clip)"></span>
                   <span v-if="clip.fade_out > 0" class="fade-guide fade-out" :style="fadeStyle(clip.fade_out, clip)"></span>
                   <i
                     v-if="playbackMode === 'clip' && clipPlaybackClipId === clip.id"
+                    :ref="setClipPreviewPlayhead"
                     class="clip-preview-playhead"
-                    :style="clipPreviewPlayheadStyle(clip)"
                     aria-hidden="true"
                   ></i>
                   <span v-if="clipChannel(clip) !== 'stereo'" class="channel-pill">{{ channelLabel(clipChannel(clip)) }}</span>
@@ -1263,7 +1260,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Component } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, onUpdated, ref, shallowRef, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import {
@@ -1296,6 +1293,7 @@ import {
 } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
 import EditorImportTrackDialog from '@/components/editor/EditorImportTrackDialog.vue'
+import ClipWaveform from '@/components/editor/ClipWaveform.vue'
 import EditorPluginDialog from '@/components/editor/EditorPluginDialog.vue'
 import EditorRoleManager from '@/components/editor/EditorRoleManager.vue'
 import MidiEditorDialog from '@/components/editor/MidiEditorDialog.vue'
@@ -1306,6 +1304,7 @@ import { useModelsStore } from '@/stores/models'
 import { useSystemStore } from '@/stores/system'
 import { f0MethodsForFramework, normalizeF0Method } from '@/utils/f0'
 import { isDeleteShortcut, isTextEditingTarget } from '@/utils/keyboard'
+import { createFrameTask } from '@/utils/frame'
 import type { MidiNote } from '@/utils/midi'
 import type {
   EditorClip,
@@ -1428,7 +1427,9 @@ const initialLoading = ref(true)
 const initialLoadingText = ref('正在打开编辑工程')
 const selected = ref<Selection | null>(null)
 const effectRoleId = ref('')
-const waveformMap = ref<Record<string, number[]>>({})
+// 峰值数组只整体替换、从不原地修改，用 shallowRef 避免把几千个采样点
+// 逐个包成响应式代理（波形加载后要遍历它们生成 SVG path）。
+const waveformMap = shallowRef<Record<string, number[]>>({})
 const zoom = ref(64)
 const snapEnabled = ref(true)
 const cutCrossfade = ref(0.08)
@@ -1513,6 +1514,9 @@ const nativeRealtimeReady = computed(() => {
 })
 const scrollEl = ref<HTMLElement | null>(null)
 const rulerEl = ref<HTMLElement | null>(null)
+const playheadEl = ref<HTMLElement | null>(null)
+const playheadLabelEl = ref<HTMLElement | null>(null)
+const clipPreviewPlayheadEl = ref<HTMLElement | null>(null)
 const history = ref<EditorProject[]>([])
 const future = ref<EditorProject[]>([])
 const drag = ref<DragState | null>(null)
@@ -2123,15 +2127,28 @@ async function pickEditorEnhanceReference() {
   if (path) editorEnhanceReference.value = path
 }
 
-function snapshot(): EditorProject | null {
-  return project.value ? JSON.parse(JSON.stringify(project.value)) as EditorProject : null
+function snapshot(options: { withWaveformCache?: boolean } = {}): EditorProject | null {
+  if (!project.value) return null
+  // waveform_cache 是每个片段、每个缩放档位的峰值数组，动辄几百 KB 到几 MB。
+  // 撤销栈只用来还原编辑操作，不需要为每个历史点各存一份峰值；
+  // 保存到后端时仍然要带上，否则后端会丢掉已有的波形缓存。
+  const withWaveformCache = options.withWaveformCache !== false
+  const raw = withWaveformCache
+    ? JSON.stringify(project.value)
+    : JSON.stringify(project.value, (key, value) => (key === 'waveform_cache' ? undefined : value))
+  return JSON.parse(raw) as EditorProject
 }
 function pushHistory() {
-  const snap = snapshot()
+  const snap = snapshot({ withWaveformCache: false })
   if (!snap) return
   history.value.push(snap)
   if (history.value.length > 80) history.value.shift()
   future.value = []
+}
+// 从撤销栈还原时把当前工程的波形缓存接回去，避免保存后把后端缓存清空、
+// 让所有片段重新解码算峰值。
+function restoreHistoryProject(next: EditorProject) {
+  if (project.value?.waveform_cache) next.waveform_cache = project.value.waveform_cache
 }
 function applyProject(next: EditorProject | null) {
   if (!next) return
@@ -2730,8 +2747,9 @@ async function undo() {
   if (!project.value) return
   const prev = history.value.pop()
   if (prev) {
-    const cur = snapshot()
+    const cur = snapshot({ withWaveformCache: false })
     if (cur) future.value.push(cur)
+    restoreHistoryProject(prev)
     project.value = prev
     waveformMap.value = {}
     await api.saveEditorProject(prev)
@@ -2746,8 +2764,9 @@ async function redo() {
   if (!project.value) return
   const next = future.value.pop()
   if (next) {
-    const cur = snapshot()
+    const cur = snapshot({ withWaveformCache: false })
     if (cur) history.value.push(cur)
+    restoreHistoryProject(next)
     project.value = next
     waveformMap.value = {}
     await api.saveEditorProject(next)
@@ -2797,6 +2816,9 @@ function clearEditorSelection() {
   effectRoleId.value = ''
 }
 
+// 指针事件可能比屏幕刷新还密集（高回报率鼠标 / 高刷屏），合并到每帧一次。
+const dragMoveTask = createFrameTask((clientX: number, clientY: number) => applyDragMove(clientX, clientY))
+
 function startDrag(e: PointerEvent, track: EditorTrack, clip: EditorClip, mode: DragMode) {
   if (e.button !== 0) return
   if (!project.value || track.locked || clip.locked) return
@@ -2811,15 +2833,20 @@ function startDrag(e: PointerEvent, track: EditorTrack, clip: EditorClip, mode: 
     original: { ...clip },
     originalTrackIndex: project.value.tracks.findIndex((t) => t.id === track.id),
   }
+  dragMoveTask.cancel()
   window.addEventListener('pointermove', onDragMove)
   window.addEventListener('pointerup', stopDrag, { once: true })
 }
 
 function onDragMove(e: PointerEvent) {
+  dragMoveTask.schedule(e.clientX, e.clientY)
+}
+
+function applyDragMove(clientX: number, clientY: number) {
   if (!project.value || !drag.value) return
   const d = drag.value
-  const dt = (e.clientX - d.startX) / zoom.value
-  const rowShift = Math.round((e.clientY - d.startY) / 72)
+  const dt = (clientX - d.startX) / zoom.value
+  const rowShift = Math.round((clientY - d.startY) / 72)
   const sourceTrack = project.value.tracks.find((t) => t.id === selected.value?.trackId)
   if (!sourceTrack) return
   const clip = sourceTrack.clips.find((c) => c.id === d.clipId)
@@ -2854,12 +2881,17 @@ function onDragMove(e: PointerEvent) {
 }
 
 async function stopDrag() {
+  // 松手前把最后一帧的指针位置补上，否则最终位置会停在上一次 rAF 的位置。
+  dragMoveTask.flush()
   window.removeEventListener('pointermove', onDragMove)
   const clip = selected.value?.clipId ? findClipById(selected.value.clipId) : null
   drag.value = null
   await saveProject()
   if (clip) loadWaveform(clip)
 }
+
+// 拖动播放头时同样每帧只处理一次指针位置。
+const seekMoveTask = createFrameTask((clientX: number) => setPlayheadFromPointer({ clientX }))
 
 function onTimelinePointer(e: PointerEvent) {
   if (e.button !== 0) return
@@ -2870,6 +2902,7 @@ function onTimelinePointer(e: PointerEvent) {
   const lane = target?.closest<HTMLElement>('.track-lane')
   if (lane?.dataset.trackId && !target?.closest('.clip')) selectTrack(lane.dataset.trackId)
   timelineSeeking.value = true
+  seekMoveTask.cancel()
   setPlayheadFromPointer(e)
   window.addEventListener('pointermove', onTimelinePointerMove)
   window.addEventListener('pointerup', stopTimelinePointer)
@@ -2946,10 +2979,12 @@ function shouldIgnoreTimelinePointer(e: PointerEvent, el: HTMLElement) {
 
 function onTimelinePointerMove(e: PointerEvent) {
   if (!timelineSeeking.value) return
-  setPlayheadFromPointer(e)
+  seekMoveTask.schedule(e.clientX)
 }
 
 function stopTimelinePointer() {
+  // 松手先补最后一帧，避免播放线停在上一次 rAF 的位置。
+  seekMoveTask.flush()
   const wasSeeking = timelineSeeking.value
   window.removeEventListener('pointermove', onTimelinePointerMove)
   window.removeEventListener('pointerup', stopTimelinePointer)
@@ -3035,6 +3070,11 @@ async function onTimelineWheel(event: WheelEvent) {
   })
 }
 
+// 播放时每帧都会问一次「要不要跟随滚动」。真正需要滚动只在播放线快出屏时发生，
+// 因此按时间节流，避免每帧都读写滚动容器并触发 scroll 事件。
+const FOLLOW_PLAYHEAD_THROTTLE_MS = 200
+let lastFollowPlayheadAt = 0
+
 function followPlayheadIntoView(force = false) {
   const el = scrollEl.value
   if (!el || !followPlayhead.value || timelineSeeking.value) return
@@ -3043,6 +3083,9 @@ function followPlayheadIntoView(force = false) {
   const visibleEnd = el.scrollLeft + el.clientWidth
   const margin = Math.min(120, Math.max(48, (el.clientWidth - TRACK_LABEL_WIDTH) * 0.18))
   if (!force && playheadX >= visibleStart + margin && playheadX <= visibleEnd - margin) return
+  const now = performance.now()
+  if (!force && now - lastFollowPlayheadAt < FOLLOW_PLAYHEAD_THROTTLE_MS) return
+  lastFollowPlayheadAt = now
 
   const laneWidth = Math.max(1, el.clientWidth - TRACK_LABEL_WIDTH)
   const target = clamp(playheadX - TRACK_LABEL_WIDTH - laneWidth * 0.5, 0, Math.max(0, el.scrollWidth - el.clientWidth))
@@ -3054,6 +3097,63 @@ function followPlayheadIntoView(force = false) {
     programmaticScrollFrame = 0
   })
 }
+
+// ---- 播放线视觉同步：不进入响应式渲染 ----
+// 播放线每帧都在动。如果把它绑在模板上，整棵时间轴（每个片段的样式、波形、
+// 角色、淡入淡出标记）都会跟着每帧重新渲染，播放和拖拽时主线程被占满。
+// 现在 playhead 变化只做一次 transform / textContent 写入，组件本身完全不重渲染。
+let playheadVisualX = Number.NaN
+let playheadVisualText = ''
+let syncedPlayheadEl: HTMLElement | null = null
+let syncedPlayheadLabelEl: HTMLElement | null = null
+
+function syncPlayheadVisual(force = false) {
+  const el = playheadEl.value
+  const labelEl = playheadLabelEl.value
+  const x = Math.round(playhead.value * zoom.value * 1000) / 1000
+  const label = fmtTime(playhead.value)
+  const dirty = force
+    || el !== syncedPlayheadEl
+    || labelEl !== syncedPlayheadLabelEl
+    || x !== playheadVisualX
+    || label !== playheadVisualText
+  if (!dirty) return
+  playheadVisualX = x
+  playheadVisualText = label
+  if (el) {
+    el.style.transform = `translate3d(${x}px, 0, 0)`
+    syncedPlayheadEl = el
+  }
+  if (labelEl) {
+    labelEl.textContent = label
+    syncedPlayheadLabelEl = labelEl
+  }
+}
+
+// 片段试听播放线同理：只有正在试听的片段有这根线，用函数 ref 直接拿节点。
+function setClipPreviewPlayhead(el: unknown) {
+  clipPreviewPlayheadEl.value = el instanceof HTMLElement ? el : null
+  syncClipPreviewPlayhead()
+}
+
+function syncClipPreviewPlayhead() {
+  const el = clipPreviewPlayheadEl.value
+  if (!el) return
+  const clip = clipPlaybackClipId ? findClipById(clipPlaybackClipId) : null
+  const duration = clip ? clipDuration(clip) : 0
+  const progress = duration > 0 ? clamp(clipPreviewPosition.value / duration, 0, 1) : 0
+  el.style.left = `${Math.round(progress * 10000) / 100}%`
+}
+
+// zoom 变化会重建整个时间轴，flush: 'post' 保证在新节点上重新写一次位置。
+watch([playhead, zoom], () => syncPlayheadVisual(), { flush: 'post' })
+watch(clipPreviewPosition, () => syncClipPreviewPlayhead(), { flush: 'post' })
+// 节点被重建（切换工程、v-if 重新挂载）时兜底：onUpdated 里按需补一次写入。
+onMounted(() => syncPlayheadVisual())
+onUpdated(() => {
+  syncPlayheadVisual()
+  syncClipPreviewPlayhead()
+})
 
 function clipStyle(clip: EditorClip) {
   const left = Math.max(0, clip.start * zoom.value)
@@ -3075,40 +3175,74 @@ function clipPixelWidth(clip: EditorClip) {
   return Math.max(30, clipDuration(clip) * zoom.value)
 }
 
-function clipPreviewPlayheadStyle(clip: EditorClip) {
-  const progress = clamp(clipPreviewPosition.value / clipDuration(clip), 0, 1)
-  return { left: `${progress * 100}%` }
-}
-
 function waveformBins(clip: EditorClip) {
   const drawable = Math.max(12, clipPixelWidth(clip))
   return Math.max(32, Math.min(4096, Math.round(drawable / 2)))
 }
 
+// waveformKey 在每次渲染里对每个片段都要算一次（两次 toFixed + join）。片段内容
+// 不变时直接把上一次的结果还回去，避免渲染时的字符串分配。
+const waveformKeyMemo = new WeakMap<EditorClip, {
+  file: string
+  start: number
+  end: number
+  offset: number
+  stretch: number
+  bins: number
+  key: string
+}>()
+
 function waveformKey(clip: EditorClip) {
-  const duration = clipDuration(clip).toFixed(3)
-  const offset = Number(clip.offset || 0).toFixed(3)
-  const stretch = Number(clip.time_stretch || 1).toFixed(3)
-  return [clip.id, clip.file || '', offset, duration, stretch, waveformBins(clip)].join('|')
+  const file = clip.file || ''
+  const start = Number(clip.start || 0)
+  const end = Number(clip.end || 0)
+  const offset = Number(clip.offset || 0)
+  const stretch = Number(clip.time_stretch || 1)
+  const bins = waveformBins(clip)
+  const memo = waveformKeyMemo.get(clip)
+  if (memo
+    && memo.file === file
+    && memo.start === start
+    && memo.end === end
+    && memo.offset === offset
+    && memo.stretch === stretch
+    && memo.bins === bins) {
+    return memo.key
+  }
+  const key = [
+    clip.id,
+    file,
+    offset.toFixed(3),
+    Math.max(0.05, end - start).toFixed(3),
+    stretch.toFixed(3),
+    bins,
+  ].join('|')
+  waveformKeyMemo.set(clip, { file, start, end, offset, stretch, bins, key })
+  return key
 }
+
+// 波形还没加载好时用固定占位波形。同一个柱数只生成一次，返回稳定引用：
+// 每次渲染新建数组会让 SVG path 缓存失效，也会给 GC 添不必要的压力。
+const fallbackWaveformCache = new Map<number, number[]>()
+const FALLBACK_WAVEFORM_CACHE_LIMIT = 64
 
 function fallbackWaveform(clip: EditorClip) {
   const count = waveformBins(clip)
-  return Array.from({ length: count }, (_, i) => fallbackPeaks[i % fallbackPeaks.length] || 0.18)
+  const cached = fallbackWaveformCache.get(count)
+  if (cached) return cached
+  const next = Array.from({ length: count }, (_, i) => fallbackPeaks[i % fallbackPeaks.length] || 0.18)
+  if (fallbackWaveformCache.size >= FALLBACK_WAVEFORM_CACHE_LIMIT) {
+    const oldest = fallbackWaveformCache.keys().next()
+    if (!oldest.done) fallbackWaveformCache.delete(oldest.value)
+  }
+  fallbackWaveformCache.set(count, next)
+  return next
 }
 
 function waveformPeaks(clip: EditorClip) {
   const key = waveformKey(clip)
   const peaks = waveformMap.value[key]
   return peaks?.length ? peaks : fallbackWaveform(clip)
-}
-
-function waveBarStyle(peak: number) {
-  const value = Math.max(0, Math.min(1, Number(peak || 0)))
-  return {
-    height: `${Math.max(2, value * 42)}px`,
-    opacity: value < 0.01 ? 0.28 : 1,
-  }
 }
 
 function findClipById(clipId: string) {
@@ -5553,16 +5687,19 @@ function waveformCacheForProject(value: EditorProject) {
     bins?: number
     peaks?: number[]
   }>
+  // 工程里的波形缓存是「片段 × 柱数」的二维组合，直接对片段线性 find 是
+  // O(片段数 × 缓存条数)。先按 clip_id|bins 建索引，再逐片段 O(1) 命中。
+  const byClipBins = new Map<string, number[]>()
+  for (const item of cached) {
+    if (!item || typeof item.clip_id !== 'string') continue
+    if (!Array.isArray(item.peaks) || item.peaks.length === 0) continue
+    const cacheKey = `${item.clip_id}|${Number(item.bins)}`
+    if (!byClipBins.has(cacheKey)) byClipBins.set(cacheKey, item.peaks)
+  }
   for (const track of value.tracks || []) {
     for (const clip of track.clips || []) {
-      const bins = waveformBins(clip)
-      const hit = cached.find((item) => (
-        item?.clip_id === clip.id
-        && Number(item.bins) === bins
-        && Array.isArray(item.peaks)
-        && item.peaks.length > 0
-      ))
-      if (hit?.peaks) result[waveformKey(clip)] = hit.peaks
+      const peaks = byClipBins.get(`${clip.id}|${waveformBins(clip)}`)
+      if (peaks) result[waveformKey(clip)] = peaks
     }
   }
   return result
@@ -7008,6 +7145,7 @@ onUnmounted(() => {
   min-width: 48px;
   color: var(--xb-primary);
   font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  font-variant-numeric: tabular-nums;
 }
 .editor-head .spin,
 .transport .spin { animation: editor-spin 0.9s linear infinite; }
@@ -7141,11 +7279,13 @@ onUnmounted(() => {
 .playhead {
   position: absolute;
   top: 0;
+  left: 0;
   bottom: -900px;
   width: 2px;
   background: var(--xb-accent);
   box-shadow: 0 0 10px rgba(var(--xb-accent-rgb), 0.7);
   pointer-events: none;
+  will-change: transform;
 }
 .tracks {
   position: relative;
@@ -7341,18 +7481,9 @@ onUnmounted(() => {
 .wave {
   position: absolute;
   inset: 5px 0;
-  display: flex;
-  align-items: center;
-  gap: 1px;
   opacity: 0.72;
   z-index: 1;
-}
-.wave i {
-  flex: 1 1 0;
-  min-width: 1px;
-  min-height: 2px;
-  border-radius: 2px;
-  background: currentColor;
+  pointer-events: none;
 }
 .fade-guide {
   position: absolute;

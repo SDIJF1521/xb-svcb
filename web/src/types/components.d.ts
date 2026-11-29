@@ -12,6 +12,7 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     AppHeader: typeof import('./../components/layout/AppHeader.vue')['default']
+    ClipWaveform: typeof import('./../components/editor/ClipWaveform.vue')['default']
     CustomThemeEditor: typeof import('./../components/theme/CustomThemeEditor.vue')['default']
     EditorImportTrackDialog: typeof import('./../components/editor/EditorImportTrackDialog.vue')['default']
     EditorPluginDialog: typeof import('./../components/editor/EditorPluginDialog.vue')['default']
