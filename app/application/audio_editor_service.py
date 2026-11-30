@@ -1604,7 +1604,12 @@ class AudioEditorService:
         if not project or not project.get("id"):
             return None
         project_id = str(project["id"])
-        with self._save_lock:
+        # 测试/旧对象可能绕过 __init__ 构造；锁必须按需补上，不能假设初始化路径。
+        save_lock = self.__dict__.get("_save_lock")
+        if save_lock is None:
+            save_lock = threading.RLock()
+            self.__dict__["_save_lock"] = save_lock
+        with save_lock:
             current = self._repo.get(project_id)
             if expected_updated_at is not None:
                 if not current:
