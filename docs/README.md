@@ -9,6 +9,7 @@
 - [源码安装与启动](getting-started.md)：环境要求、安装脚本、运行模式、数据目录和常见排障。
 - [Python 3.12 与 ROCm 10 迁移](python312-rocm10.md)：AMD 安装、模型兼容和依赖迁移。
 - [FastAPI 接入](api.md)：服务启动、鉴权、任务接口、上传下载和调用示例。
+- [AI 音频编辑助手](ai-editor.md)：多厂商模型、API Key 与余额、片段/音轨/角色命令、VST3 挂载与可撤销编辑。
 - [API 管理变更说明](api-management.md)：域名绑定和多密钥管理的实现背景。
 - 模型权重、清单与配置由外部模型社区维护；发布构建前需完整同步到本地 `assets/models/`。
 

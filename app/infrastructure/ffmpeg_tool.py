@@ -894,6 +894,90 @@ class FfmpegTool:
                 return value
         return None
 
+    def measure_loudness(
+        self,
+        source: Path,
+        start: float = 0.0,
+        end: float | None = None,
+    ) -> dict[str, Any]:
+        """测量一段音频的 EBU R128 响度，供 AI 混音分析使用。
+
+        返回 ``integrated_lufs`` / ``true_peak_db`` / ``lra`` / ``threshold_lufs``；
+        拿不到 ffmpeg 或解析失败时返回 ``ok=False``，不抛异常。
+        """
+        result: dict[str, Any] = {
+            "ok": False,
+            "integrated_lufs": None,
+            "true_peak_db": None,
+            "lra": None,
+            "threshold_lufs": None,
+        }
+        if not self.ffmpeg or not source.is_file():
+            return result
+        try:
+            start = max(0.0, float(start or 0.0))
+            duration = None
+            if end is not None:
+                duration = max(0.01, float(end) - start)
+        except (TypeError, ValueError):
+            return result
+        command = [self.ffmpeg, "-hide_banner", "-nostats"]
+        if start > 0:
+            command += ["-ss", f"{start:.3f}"]
+        if duration is not None:
+            command += ["-t", f"{duration:.3f}"]
+        command += [
+            "-i",
+            str(source),
+            "-af",
+            "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json",
+            "-f",
+            "null",
+            "-",
+        ]
+        try:
+            measured = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=300,
+                **config.subprocess_no_window(),
+            )
+        except (OSError, subprocess.SubprocessError):
+            return result
+        if measured.returncode != 0:
+            return result
+        combined = f"{measured.stdout or ''}\n{measured.stderr or ''}"
+        for raw in reversed(re.findall(r"\{[^{}]*\}", combined, flags=re.DOTALL)):
+            try:
+                payload = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(payload, dict) or "input_i" not in payload:
+                continue
+            try:
+                integrated = float(payload.get("input_i"))
+                peak = float(payload.get("input_tp"))
+                lra = float(payload.get("input_lra"))
+                threshold = float(payload.get("input_thresh"))
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(integrated):
+                continue
+            result.update(
+                {
+                    "ok": True,
+                    "integrated_lufs": round(integrated, 2),
+                    "true_peak_db": round(peak, 2) if math.isfinite(peak) else None,
+                    "lra": round(lra, 2) if math.isfinite(lra) else None,
+                    "threshold_lufs": round(threshold, 2) if math.isfinite(threshold) else None,
+                }
+            )
+            return result
+        return result
+
     def mix_vocals(
         self, inputs: list[Path], dst: Path, sample_rate: int = 44100
     ) -> bool:

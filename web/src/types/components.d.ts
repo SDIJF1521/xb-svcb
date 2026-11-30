@@ -11,6 +11,9 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AiEditorPanel: typeof import('./../components/editor/AiEditorPanel.vue')['default']
+    AiMarkdown: typeof import('./../components/editor/AiMarkdown.vue')['default']
+    AiTaskLog: typeof import('./../components/editor/AiTaskLog.vue')['default']
     AppHeader: typeof import('./../components/layout/AppHeader.vue')['default']
     ClipWaveform: typeof import('./../components/editor/ClipWaveform.vue')['default']
     CustomThemeEditor: typeof import('./../components/theme/CustomThemeEditor.vue')['default']

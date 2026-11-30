@@ -1,0 +1,678 @@
+"""AI 编辑器用例层单测（假网关 + 假编辑器，不访问网络）。"""
+
+from __future__ import annotations
+
+import copy
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+APP_DIR = Path(__file__).resolve().parents[1]
+if str(APP_DIR) not in sys.path:
+    sys.path.insert(0, str(APP_DIR))
+
+from application.ai_editor_service import AiEditorService  # noqa: E402
+from application.audio_editor_service import AudioEditorService  # noqa: E402
+from infrastructure.secret_codec import SecretCodec  # noqa: E402
+
+FAKE_VST3_PATH = str(Path(__file__).resolve())
+
+
+class MemorySettings:
+    def __init__(self) -> None:
+        self.data: dict[str, Any] = {}
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self.data.get(key, default)
+
+    def set(self, key: str, value: Any) -> None:
+        self.data[key] = copy.deepcopy(value)
+
+
+class MemoryRepo:
+    def __init__(self, items: list[dict[str, Any]] | None = None) -> None:
+        self.items = copy.deepcopy(items or [])
+
+    def all(self) -> list[dict[str, Any]]:
+        return copy.deepcopy(self.items)
+
+    def get(self, item_id: str):
+        for item in self.items:
+            if item.get("id") == item_id:
+                return copy.deepcopy(item)
+        return None
+
+    def add(self, item: dict[str, Any]) -> dict[str, Any]:
+        self.items.insert(0, copy.deepcopy(item))
+        return item
+
+    def update(self, item_id: str, item: dict[str, Any]) -> None:
+        for index, current in enumerate(self.items):
+            if current.get("id") == item_id:
+                self.items[index] = copy.deepcopy(item)
+                return
+
+    def remove(self, item_id: str) -> None:
+        self.items = [item for item in self.items if item.get("id") != item_id]
+
+
+class FakeEditor:
+    def __init__(self, project: dict[str, Any]) -> None:
+        self.project = copy.deepcopy(project)
+        self.history: list[dict[str, Any]] = []
+        self.saved = 0
+
+    def get(self, project_id: str):
+        if self.project.get("id") != project_id:
+            return None
+        return copy.deepcopy(self.project)
+
+    def save(self, project: dict[str, Any], push_history: bool = True, expected_updated_at: str | None = None):
+        if expected_updated_at is not None and self.project.get("updated_at") != expected_updated_at:
+            return None
+        self.saved += 1
+        if push_history:
+            snapshot = copy.deepcopy(self.project)
+            snapshot.pop("history", None)
+            snapshot.pop("future", None)
+            history = list(self.project.get("history", []))
+            history.append(snapshot)
+            project["history"] = history[-80:]
+        project["duration"] = max(
+            [float(clip.get("end") or 0) for track in project.get("tracks", []) for clip in track.get("clips", [])]
+            or [0.05]
+        )
+        self.project = copy.deepcopy(project)
+        view = copy.deepcopy(project)
+        view.pop("history", None)
+        view.pop("future", None)
+        return view
+
+    def plugin_host_status(self):
+        return {"ok": True, "ready": True, "host_path": "fake"}
+
+    def inspect_effect_plugin(self, path: str):
+        return {
+            "ok": True,
+            "plugin": {
+                "name": "FakeVST",
+                "manufacturer": "Test",
+                "inputs": 2,
+                "outputs": 2,
+                "parameters": [
+                    {"id": "0", "name": "Gain", "value": 0.5, "default": 0.5, "text": "0 dB", "discrete": False}
+                ],
+            },
+        }
+
+
+class FakeGateway:
+    def __init__(self, responses: list[dict[str, Any]]) -> None:
+        self.responses = list(responses)
+        self.calls: list[dict[str, Any]] = []
+        self.balance = {
+            "ok": True,
+            "supported": True,
+            "remaining": 42.0,
+            "currency": "CNY",
+            "fetched_at": "2026-01-01T00:00:00+00:00",
+        }
+
+    def chat(self, connection, system, messages, tools, *, max_tokens=4096):
+        self.calls.append(
+            {
+                "connection": connection,
+                "messages": copy.deepcopy(messages),
+                "tools": [item["name"] for item in tools],
+                "system": system,
+            }
+        )
+        if not self.responses:
+            return {"text": "完成", "tool_calls": [], "usage": {}}
+        return self.responses.pop(0)
+
+    def list_models(self, connection):
+        return {"ok": True, "models": [{"id": "fake-model", "label": "Fake"}]}
+
+    def test_connection(self, connection):
+        return {"ok": True, "models": [{"id": "fake-model"}], "message": "连接成功"}
+
+    def probe_balance(self, connection):
+        return dict(self.balance)
+
+
+class FakePlugins:
+    def auto_scan_effect_plugins(self):
+        return [{"name": "FakeVST", "path": r"C:\VST3\FakeVST.vst3", "collection": "Test"}]
+
+
+def make_project() -> dict[str, Any]:
+    return {
+        "id": "edt_ai",
+        "title": "AI 测试",
+        "duration": 8.0,
+        "sample_rate": 44100,
+        "metadata": {},
+        "roles": [{"id": "role_a", "name": "主唱", "color": "#4f8cff", "effects": []}],
+        "tracks": [
+            {
+                "id": "trk_1",
+                "name": "人声",
+                "type": "vocal",
+                "volume": 1.0,
+                "mute": False,
+                "locked": False,
+                "effects": [],
+                "metadata": {"role_id": "role_a"},
+                "clips": [
+                    {
+                        "id": "clp_1",
+                        "name": "主歌",
+                        "start": 0.0,
+                        "end": 8.0,
+                        "offset": 0.0,
+                        "volume": 1.0,
+                        "mute": False,
+                        "locked": False,
+                        "fade_in": 0.0,
+                        "fade_out": 0.0,
+                        "channel": "stereo",
+                        "time_stretch": 1.0,
+                        "file": r"C:\audio\vocal.wav",
+                        "effects": [],
+                        "volume_envelope": [],
+                        "metadata": {"role_id": "role_a"},
+                    }
+                ],
+            }
+        ],
+    }
+
+
+def make_service(responses: list[dict[str, Any]]):
+    settings = MemorySettings()
+    editor = FakeEditor(make_project())
+    gateway = FakeGateway(responses)
+    service = AiEditorService(
+        editor,
+        settings,
+        gateway,
+        SecretCodec(),
+        plugins=FakePlugins(),
+    )
+    service.save_connection(
+        {
+            "provider": "deepseek",
+            "label": "测试连接",
+            "api_key": "sk-very-secret",
+            "model": "deepseek-chat",
+        }
+    )
+    return service, editor, gateway, settings
+
+
+def test_connection_key_is_encrypted_and_masked() -> None:
+    service, _, _, settings = make_service([])
+    status = service.status()
+    connection = status["connections"][0]
+    assert connection["has_key"] is True
+    assert "sk-very-secret" not in str(settings.data)
+    assert connection["key_hint"].startswith("sk-v")
+    assert status["active"]["connection_id"] == connection["id"]
+
+
+def test_chat_applies_commands_creates_one_history_entry_and_vst3_node() -> None:
+    tool_response = {
+        "text": "我来处理。",
+        "tool_calls": [
+            {
+                "id": "call_1",
+                "name": "apply_editor_commands",
+                "arguments": {
+                    "commands": [
+                        {"action": "update_track", "track_id": "trk_1", "volume": 0.75},
+                        {"action": "update_clip", "clip_id": "clp_1", "fade_in": 1.5, "fade_out": 2.0},
+                        {
+                            "action": "add_effect",
+                            "scope": "track",
+                            "target_id": "trk_1",
+                            "type": "compressor",
+                            "params_json": '{"threshold_db": -20, "ratio": 3}',
+                        },
+                        {
+                            "action": "add_effect",
+                            "scope": "clip",
+                            "target_id": "clp_1",
+                            "type": "plugin",
+                            "name": "FakeVST",
+                            "params_json": json.dumps(
+                                {"path": FAKE_VST3_PATH, "parameters": {"0": 0.6}}
+                            ),
+                        },
+                    ]
+                },
+            }
+        ],
+        "usage": {"input_tokens": 100, "output_tokens": 30, "total_tokens": 130},
+    }
+    final = {
+        "text": "已降低人声轨音量、加淡入淡出，并挂上压缩与 FakeVST。",
+        "tool_calls": [],
+        "usage": {"input_tokens": 200, "output_tokens": 40, "total_tokens": 240},
+    }
+    service, editor, gateway, settings = make_service([tool_response, final])
+    result = service.chat(
+        "edt_ai",
+        "把人声轨音量降到 0.75，加淡入淡出，再挂一个 FakeVST",
+        context={"selection": {"track_id": "trk_1", "clip_id": "clp_1"}},
+    )
+    assert result["ok"] is True, result
+    assert "FakeVST" in result["message"]
+    assert len(result["actions"]) == 1
+    assert result["actions"][0]["ok"] is True
+    project = result["project"]
+    assert project is not None
+    track = project["tracks"][0]
+    assert track["volume"] == 0.75
+    clip = track["clips"][0]
+    assert clip["fade_in"] == 1.5
+    assert clip["fade_out"] == 2.0
+    assert [effect["type"] for effect in track["effects"]] == ["compressor"]
+    plugin = clip["effects"][0]
+    assert plugin["type"] == "plugin"
+    assert plugin["params"]["path"] == FAKE_VST3_PATH
+    assert plugin["params"]["parameters"] == {"0": 0.6}
+    # 一整轮只保存一次（一个可撤销步骤），且历史里保留旧工程。
+    assert editor.saved == 1
+    assert len(editor.project["history"]) == 1
+    assert editor.project["history"][0]["tracks"][0]["volume"] == 1.0
+    usage = settings.get("ai_usage", {})
+    assert next(iter(usage.values()))["total_tokens"] == 370
+    assert "get_editor_state" in gateway.calls[0]["tools"]
+    assert "当前模型" in gateway.calls[0]["system"]
+    assert gateway.calls[1]["messages"][-1]["role"] == "tool"
+    history = service.chat_history("edt_ai", result["session_id"])["messages"]
+    assert [item["role"] for item in history] == ["user", "assistant"]
+    canonical = service._sessions[result["session_id"]]["messages"]
+    assistant_messages = [item for item in canonical if item["role"] == "assistant"]
+    assert len(assistant_messages) == 2  # 工具调用回复 + 最终总结，不重复
+
+
+def test_tool_error_is_returned_to_model_and_no_partial_save() -> None:
+    tool_response = {
+        "text": "",
+        "tool_calls": [
+            {
+                "id": "call_bad",
+                "name": "apply_editor_commands",
+                "arguments": {
+                    "commands": [{"action": "update_clip", "clip_id": "missing", "volume": 0.1}]
+                },
+            }
+        ],
+    }
+    final = {"text": "没有找到片段，请先选中它。", "tool_calls": []}
+    service, editor, _, _ = make_service([tool_response, final])
+    result = service.chat("edt_ai", "把片段音量调低")
+    assert result["ok"] is True
+    assert result["project"] is None
+    assert editor.saved == 0
+    assert result["actions"][0]["ok"] is False
+    assert "片段不存在" in result["actions"][0]["error"]
+
+
+def test_inspect_vst3_exposes_parameters() -> None:
+    response = {
+        "text": "",
+        "tool_calls": [
+            {
+                "id": "call_inspect",
+                "name": "inspect_vst3_plugin",
+                "arguments": {"path": FAKE_VST3_PATH},
+            }
+        ],
+    }
+    final = {"text": "参数已确认。", "tool_calls": []}
+    service, _, gateway, _ = make_service([response, final])
+    result = service.chat("edt_ai", "看看这个插件有什么参数")
+    assert result["ok"] is True
+    tool_message = gateway.calls[1]["messages"][-1]
+    assert tool_message["role"] == "tool"
+    assert "Gain" in tool_message["content"]
+    assert "FakeVST" in result["actions"][0]["summary"]
+
+
+def test_quota_refresh_is_cached() -> None:
+    service, _, _, settings = make_service([])
+    connection_id = service.status()["connections"][0]["id"]
+    result = service.refresh_quota(connection_id)
+    assert result["ok"] is True and result["remaining"] == 42.0
+    cached = settings.get("ai_quota", {})[connection_id]
+    assert cached["remaining"] == 42.0
+    assert service.status()["quota"]["remaining"] == 42.0
+
+
+def test_list_models_updates_connection_and_active_model() -> None:
+    service, _, _, _ = make_service([])
+    connection_id = service.status()["connections"][0]["id"]
+    result = service.list_models(connection_id)
+    assert result["ok"] is True
+    assert result["connection"]["models"] == ["fake-model"]
+    assert result["connection"]["model"] == "fake-model"
+    assert result["connection"]["models_source"] == "api"
+    assert service.status()["active"]["model"] == "fake-model"
+
+
+def test_chat_without_connection_returns_clear_error() -> None:
+    settings = MemorySettings()
+    editor = FakeEditor(make_project())
+    service = AiEditorService(editor, settings, FakeGateway([]), SecretCodec())
+    result = service.chat("edt_ai", "加混响")
+    assert result["ok"] is False
+    assert result["code"] == "not_configured"
+
+
+def test_locked_track_command_is_reported_to_model() -> None:
+    tool_response = {
+        "text": "",
+        "tool_calls": [
+            {
+                "id": "call_lock",
+                "name": "apply_editor_commands",
+                "arguments": {
+                    "commands": [{"action": "update_track", "track_id": "trk_1", "volume": 0.2}]
+                },
+            }
+        ],
+    }
+    service, editor, _, _ = make_service([tool_response, {"text": "轨道已锁定。", "tool_calls": []}])
+    editor.project["tracks"][0]["locked"] = True
+    result = service.chat("edt_ai", "降低音量")
+    assert result["ok"] is True
+    assert result["actions"][0]["ok"] is False
+    assert "锁定" in result["actions"][0]["error"]
+    assert editor.saved == 0
+
+
+def test_cancel_after_tool_call_closes_pending_tool_results() -> None:
+    class CancellingGateway(FakeGateway):
+        service: AiEditorService | None = None
+
+        def chat(self, connection, system, messages, tools, *, max_tokens=4096):
+            response = super().chat(connection, system, messages, tools, max_tokens=max_tokens)
+            if self.service is not None:
+                self.service.cancel("s-cancel")
+            return response
+
+    gateway = CancellingGateway(
+        [
+            {
+                "text": "",
+                "tool_calls": [
+                    {
+                        "id": "call_a",
+                        "name": "get_editor_state",
+                        "arguments": {},
+                    },
+                    {
+                        "id": "call_b",
+                        "name": "get_editor_state",
+                        "arguments": {},
+                    },
+                ],
+            }
+        ]
+    )
+    settings = MemorySettings()
+    editor = FakeEditor(make_project())
+    service = AiEditorService(editor, settings, gateway, SecretCodec(), plugins=FakePlugins())
+    gateway.service = service
+    service.save_connection({"provider": "deepseek", "api_key": "sk-test", "model": "deepseek-chat"})
+    result = service.chat("edt_ai", "看一下工程", session_id="s-cancel")
+    assert result["ok"] is False
+    assert "停止" in result["error"]
+    canonical = service._sessions["s-cancel"]["messages"]
+    assert canonical[-3]["role"] == "assistant"
+    assert len(canonical[-3]["tool_calls"]) == 2
+    assert canonical[-2]["role"] == "tool"
+    assert canonical[-1]["role"] == "tool"
+    assert "停止" in canonical[-1]["content"]
+
+
+def test_concurrent_manual_edit_aborts_ai_commit() -> None:
+    class MutatingGateway(FakeGateway):
+        editor: FakeEditor | None = None
+
+        def chat(self, connection, system, messages, tools, *, max_tokens=4096):
+            response = super().chat(connection, system, messages, tools, max_tokens=max_tokens)
+            if self.editor is not None:
+                self.editor.project["title"] = "手动改过的标题"
+            return response
+
+    gateway = MutatingGateway(
+        [
+            {
+                "text": "",
+                "tool_calls": [
+                    {
+                        "id": "call_race",
+                        "name": "apply_editor_commands",
+                        "arguments": {
+                            "commands": [{"action": "update_track", "track_id": "trk_1", "volume": 0.3}]
+                        },
+                    }
+                ],
+            }
+        ]
+    )
+    settings = MemorySettings()
+    editor = FakeEditor(make_project())
+    service = AiEditorService(editor, settings, gateway, SecretCodec(), plugins=FakePlugins())
+    gateway.editor = editor
+    service.save_connection({"provider": "deepseek", "api_key": "sk-test", "model": "deepseek-chat"})
+    result = service.chat("edt_ai", "降低音量")
+    assert result["ok"] is False
+    assert "手动修改" in result["error"]
+    assert result["project"] is None
+    assert editor.project["tracks"][0]["volume"] == 1.0
+    assert editor.saved == 0
+
+
+def test_new_connection_starts_without_model_then_list_fills_it() -> None:
+    settings = MemorySettings()
+    editor = FakeEditor(make_project())
+    service = AiEditorService(editor, settings, FakeGateway([{"text": "完成", "tool_calls": []}]), SecretCodec())
+    saved = service.save_connection(
+        {"provider": "deepseek", "api_key": "sk-test", "model": "", "models": []}
+    )
+    connection_id = saved["connection"]["id"]
+    assert saved["connection"]["model"] == ""
+    listed = service.list_models(connection_id)
+    assert listed["connection"]["model"] == "fake-model"
+    assert service.status()["active"] == {"connection_id": connection_id, "model": "fake-model"}
+    result = service.chat("edt_ai", "读一下工程")
+    assert result["ok"] is True
+
+
+def test_ai_refuses_missing_or_instrument_vst3_before_adding() -> None:
+    service, editor, _, _ = make_service(
+        [
+            {
+                "text": "",
+                "tool_calls": [
+                    {
+                        "id": "call_missing",
+                        "name": "apply_editor_commands",
+                        "arguments": {
+                            "commands": [
+                                {
+                                    "action": "add_effect",
+                                    "scope": "clip",
+                                    "target_id": "clp_1",
+                                    "type": "plugin",
+                                    "params_json": json.dumps({"path": FAKE_VST3_PATH}),
+                                }
+                            ]
+                        },
+                    }
+                ],
+            },
+            {"text": "插件不可用。", "tool_calls": []},
+        ]
+    )
+    editor.inspect_effect_plugin = lambda path: {"ok": False, "error": "插件文件不存在"}
+    result = service.chat("edt_ai", "挂上这个插件")
+    assert result["ok"] is True
+    assert result["actions"][0]["ok"] is False
+    assert "检查失败" in result["actions"][0]["error"]
+    assert editor.saved == 0
+
+    service, editor, _, _ = make_service(
+        [
+            {
+                "text": "",
+                "tool_calls": [
+                    {
+                        "id": "call_synth",
+                        "name": "apply_editor_commands",
+                        "arguments": {
+                            "commands": [
+                                {
+                                    "action": "add_effect",
+                                    "scope": "clip",
+                                    "target_id": "clp_1",
+                                    "type": "plugin",
+                                    "params_json": json.dumps({"path": FAKE_VST3_PATH}),
+                                }
+                            ]
+                        },
+                    }
+                ],
+            },
+            {"text": "这是乐器插件。", "tool_calls": []},
+        ]
+    )
+    editor.inspect_effect_plugin = lambda path: {
+        "ok": True,
+        "plugin": {"name": "Synth", "is_instrument": True, "inputs": 0, "outputs": 2},
+    }
+    result = service.chat("edt_ai", "挂上这个插件")
+    assert result["ok"] is True
+    assert result["actions"][0]["ok"] is False
+    assert "乐器" in result["actions"][0]["error"]
+    assert editor.saved == 0
+
+
+def test_ask_user_pauses_with_choice_and_marks_it_answered() -> None:
+    gateway = FakeGateway(
+        [
+            {
+                "text": "",
+                "tool_calls": [
+                    {
+                        "id": "call_choice",
+                        "name": "ask_user",
+                        "arguments": {
+                            "question": "想先处理哪一项？",
+                            "options": [
+                                {"label": "降噪", "description": "先清理底噪"},
+                                {"label": "混响", "description": "先加空间感"},
+                            ],
+                        },
+                    }
+                ],
+            },
+            {"text": "好的，按方案继续。", "tool_calls": []},
+        ]
+    )
+    editor = FakeEditor(make_project())
+    service = AiEditorService(editor, MemorySettings(), gateway, SecretCodec(), plugins=FakePlugins())
+    service.save_connection({"provider": "deepseek", "api_key": "sk-test", "model": "deepseek-chat"})
+    result = service.chat("edt_ai", "帮我处理一下")
+    assert result["ok"] is True
+    assert result["choice"]["question"] == "想先处理哪一项？"
+    assert [item["label"] for item in result["choice"]["options"]] == ["降噪", "混响"]
+    assert result["actions"][0]["tool"] == "ask_user"
+    assert editor.saved == 0
+    progress = service.progress(result["turn_id"])
+    assert progress is not None
+    assert progress["phase"] == "waiting"
+    assert any(task["title"] == "等待用户选择" for task in progress["tasks"])
+
+    session_id = result["session_id"]
+    second = service.chat("edt_ai", "降噪", session_id=session_id)
+    assert second["ok"] is True
+    followup_user = [
+        item for item in gateway.calls[-1]["messages"] if item.get("role") == "user"
+    ][-1]["content"]
+    assert "[系统提示]" in followup_user
+    assert "立即按该方案执行实际编辑命令" in followup_user
+    history = service.chat_history("edt_ai", session_id)
+    choices = [item.get("choice") for item in history["messages"] if item.get("choice")]
+    assert choices and choices[-1]["answered"] is True
+    assert choices[-1]["answer"] == "降噪"
+
+
+def test_real_editor_save_and_undo_round_trip_for_one_ai_turn() -> None:
+    project = make_project()
+    project["waveform_cache"] = {"clp_1|64": [0.1, 0.2]}
+    repo = MemoryRepo([project])
+    editor = AudioEditorService(
+        repo,
+        MemoryRepo(),
+        object(),
+        object(),
+        object(),
+        object(),
+        vocal_enhancement=object(),
+        pymss=object(),
+        audio=object(),
+        plugin_host=object(),
+        store=object(),
+        high_note_vocoder=object(),
+        midi_pitch=object(),
+    )
+    settings = MemorySettings()
+    gateway = FakeGateway(
+        [
+            {
+                "text": "",
+                "tool_calls": [
+                    {
+                        "id": "call_fx",
+                        "name": "apply_editor_commands",
+                        "arguments": {
+                            "commands": [
+                                {
+                                    "action": "add_effect",
+                                    "scope": "track",
+                                    "target_id": "trk_1",
+                                    "type": "compressor",
+                                }
+                            ]
+                        },
+                    }
+                ],
+            },
+            {"text": "已加压缩。", "tool_calls": []},
+        ]
+    )
+    service = AiEditorService(
+        editor,
+        settings,
+        gateway,
+        SecretCodec(),
+        plugins=FakePlugins(),
+    )
+    service.save_connection({"provider": "deepseek", "api_key": "sk-test", "model": "deepseek-chat"})
+    result = service.chat("edt_ai", "给音轨加压缩")
+    assert result["ok"] is True
+    assert result["project"]["tracks"][0]["effects"][0]["type"] == "compressor"
+    assert result["project"]["waveform_cache"] == {"clp_1|64": [0.1, 0.2]}
+    undone = editor.undo("edt_ai")
+    assert undone is not None
+    assert undone["tracks"][0]["effects"] == []
+    redone = editor.redo("edt_ai")
+    assert redone is not None
+    assert redone["tracks"][0]["effects"][0]["type"] == "compressor"

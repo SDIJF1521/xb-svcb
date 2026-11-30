@@ -18,6 +18,7 @@ from __future__ import annotations
 import config
 from api.bridge import Api
 from application import (
+    AiEditorService,
     AudioEditorService,
     AudioImportService,
     ConversionService,
@@ -34,6 +35,7 @@ from application import (
     WorkflowHubService,
 )
 from infrastructure import paths
+from infrastructure.ai_gateway import AiGateway
 from infrastructure.ddsp_engine import DdspSvcEngine
 from infrastructure.engine import EngineRegistry
 from infrastructure.ffmpeg_tool import FfmpegTool
@@ -43,6 +45,7 @@ from infrastructure.model_hub_client import ModelHubClient
 from infrastructure.pymss_tool import PymssTool
 from infrastructure.rvc_engine import RvcEngine
 from infrastructure.seedvc_engine import SeedVcEngine
+from infrastructure.secret_codec import SecretCodec
 from infrastructure.storage import ListRepository, SettingsStore
 from infrastructure.svc_engine import SvcEngine
 from infrastructure.theme_media import ThemeMediaStore
@@ -121,6 +124,16 @@ def build_api() -> Api:
         midi_pitch=midi_pitch,
     )
     plugin_service = PluginService(settings)
+    ai_editor_service = AiEditorService(
+        editor_service,
+        settings,
+        AiGateway(),
+        SecretCodec(),
+        plugins=plugin_service,
+        ffmpeg=ffmpeg,
+        repo=editor_repo,
+        models=model_service,
+    )
     realtime_cover_service = RealtimeCoverService(model_service, ffmpeg, uvr, engines, pymss)
     media_service = MediaService(works_repo, ffmpeg, streamer=audio_streamer)
     theme_media_service = ThemeMediaService(ThemeMediaStore())
@@ -145,6 +158,7 @@ def build_api() -> Api:
         hub_service,
         workflow_hub_service,
         editor_service,
+        ai_editor_service,
         models_repo,
         works_repo,
         editor_repo,

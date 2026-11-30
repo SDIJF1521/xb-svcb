@@ -124,6 +124,13 @@ class FfmpegGateway(ToolAdapter, Protocol):
         min_duration: float = 0.35,
     ) -> list[dict[str, float]]: ...
 
+    def measure_loudness(
+        self,
+        source: Path,
+        start: float = 0.0,
+        end: float | None = None,
+    ) -> dict[str, Any]: ...
+
     def convert(self, src: Path, dst: Path, sample_rate: int = 44100) -> bool: ...
 
     def slice(
@@ -406,6 +413,46 @@ class PluginHostPort(Protocol):
     def close_editor(self, session_id: str) -> dict[str, Any]: ...
 
     def sync_editor(self, *args: Any, **kwargs: Any) -> Any: ...
+
+
+@runtime_checkable
+class AiGatewayPort(Protocol):
+    """多厂商大模型网关（OpenAI 兼容 / Anthropic / Gemini）。
+
+    入参 ``connection`` 是已解密的连接配置，包含 ``api_key`` / ``base_url`` /
+    ``protocol`` / ``model``。返回值使用与厂商无关的统一结构：
+
+    ``chat`` → ``{"text", "tool_calls": [{"id", "name", "arguments"}],
+    "usage": {"input_tokens", "output_tokens", "total_tokens"},
+    "finish_reason"}``
+    """
+
+    def chat(
+        self,
+        connection: dict[str, Any],
+        system: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        max_tokens: int = 4096,
+    ) -> dict[str, Any]: ...
+
+    def list_models(self, connection: dict[str, Any]) -> dict[str, Any]: ...
+
+    def probe_balance(self, connection: dict[str, Any]) -> dict[str, Any]: ...
+
+    def test_connection(self, connection: dict[str, Any]) -> dict[str, Any]: ...
+
+
+@runtime_checkable
+class SecretCodecPort(Protocol):
+    """API Key 等敏感字段的落盘保护（Windows 下用 DPAPI）。"""
+
+    def protect(self, value: str) -> str: ...
+
+    def unprotect(self, value: str) -> str: ...
+
+    def describe(self) -> dict[str, Any]: ...
 
 
 @runtime_checkable

@@ -74,6 +74,16 @@ import type {
   EditorSeparationResult,
   EditorLyricSplitOptions,
   EditorLyricSplitResult,
+  AiEditorStatus,
+  AiConnectionSavePayload,
+  AiChatPayload,
+  AiChatResult,
+  AiChatHistory,
+  AiChatProgress,
+  AiConnection,
+  AiModelListResult,
+  AiConnectionTestResult,
+  AiQuota,
   DataDirSwitchResult,
   DataMigrationResult,
   DataMigrationStartResult,
@@ -1051,6 +1061,60 @@ export const api = {
     invoke<EditorMidiImportResult>('import_midi_tracks', [], () =>
       mock.importEditorMidiTracks(),
     ),
+
+  // ---- AI 音频编辑助手 ----
+
+  getAiEditorStatus: () =>
+    invoke<AiEditorStatus>('get_ai_editor_status', [], () => mock.getAiEditorStatus()),
+
+  saveAiConnection: (payload: AiConnectionSavePayload) =>
+    invoke<{ ok: boolean; connection: AiConnection }>('save_ai_connection', [payload], () =>
+      mock.saveAiConnection(payload),
+    ),
+
+  deleteAiConnection: (connectionId: string) =>
+    invoke<{ ok: boolean; status: AiEditorStatus }>('delete_ai_connection', [connectionId], () =>
+      mock.deleteAiConnection(connectionId),
+    ),
+
+  setActiveAiConnection: (connectionId: string, model = '') =>
+    invoke<{ ok: boolean; status: AiEditorStatus }>('set_active_ai_connection', [connectionId, model], () =>
+      mock.setActiveAiConnection(connectionId, model),
+    ),
+
+  listAiModels: (connectionId = '', payload: Record<string, unknown> = {}) =>
+    invoke<AiModelListResult>('list_ai_models', [connectionId, payload], () =>
+      mock.listAiModels(connectionId, payload),
+    ),
+
+  testAiConnection: (connectionId = '', payload: Record<string, unknown> = {}) =>
+    invoke<AiConnectionTestResult>('test_ai_connection', [connectionId, payload], () =>
+      mock.testAiConnection(connectionId, payload),
+    ),
+
+  refreshAiQuota: (connectionId = '') =>
+    invoke<AiQuota>('refresh_ai_quota', [connectionId], () => mock.refreshAiQuota(connectionId)),
+
+  aiEditorChat: (payload: AiChatPayload) =>
+    invoke<AiChatResult>('ai_editor_chat', [payload], () => mock.aiEditorChat(payload)),
+
+  getAiChatHistory: (projectId = '', sessionId = '') =>
+    invoke<AiChatHistory>('get_ai_chat_history', [projectId, sessionId], () =>
+      mock.getAiChatHistory(projectId, sessionId),
+    ),
+
+  getAiChatProgress: (turnId: string) =>
+    invoke<AiChatProgress | null>('get_ai_chat_progress', [turnId], () =>
+      mock.getAiChatProgress(turnId),
+    ),
+
+  resetAiChat: (projectId = '', sessionId = '') =>
+    invoke<AiChatHistory>('reset_ai_chat', [projectId, sessionId], () =>
+      mock.resetAiChat(projectId, sessionId),
+    ),
+
+  cancelAiChat: (sessionId: string) =>
+    invoke<{ ok: boolean }>('cancel_ai_chat', [sessionId], () => mock.cancelAiChat(sessionId)),
 }
 
 const palette = ['#00f0ff', '#2f6bff', '#ff2e88', '#19f59a', '#ffae00', '#b65cff', '#5ce0c8', '#ff7ac0']

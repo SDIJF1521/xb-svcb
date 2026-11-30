@@ -219,6 +219,8 @@ PORT_ADAPTERS = [
     ("infrastructure.editor_project_store", "EditorProjectStore", "EditorProjectStorePort"),
     ("infrastructure.model_hub_client", "ModelHubClient", "ModelHubGateway"),
     ("infrastructure.workflow_hub_client", "WorkflowHubClient", "WorkflowHubGateway"),
+    ("infrastructure.ai_gateway", "AiGateway", "AiGatewayPort"),
+    ("infrastructure.secret_codec", "SecretCodec", "SecretCodecPort"),
 ]
 
 

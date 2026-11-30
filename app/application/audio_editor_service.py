@@ -179,6 +179,8 @@ class AudioEditorService:
         self._user_locale = "zh-CN"
         self._rerun_jobs: dict[str, dict[str, Any]] = {}
         self._rerun_jobs_lock = threading.RLock()
+        # 工程保存的“检查基准版本 + 写入”需要原子化，避免 AI 提交与手动保存交错。
+        self._save_lock = threading.RLock()
         # MIDI 编曲渲染放在后台线程，前端轮询进度，避免长请求卡住桥接调用。
         self._midi_render_jobs: dict[str, dict[str, Any]] = {}
         self._midi_render_jobs_lock = threading.RLock()
@@ -1593,29 +1595,40 @@ class AudioEditorService:
         self._repo.add({**project, "history": [], "future": []})
         return self._public(project)
 
-    def save(self, project: dict[str, Any], push_history: bool = True) -> dict[str, Any] | None:
+    def save(
+        self,
+        project: dict[str, Any],
+        push_history: bool = True,
+        expected_updated_at: str | None = None,
+    ) -> dict[str, Any] | None:
         if not project or not project.get("id"):
             return None
         project_id = str(project["id"])
-        current = self._repo.get(project_id)
-        cleaned = self._clean(project)
-        cleaned["updated_at"] = self._now()
-        cleaned["duration"] = self._project_duration(cleaned)
-        if current:
-            history = list(current.get("history", []) or [])
-            if push_history:
-                history.append(self._snapshot(current))
-                history = history[-self._HISTORY_LIMIT :]
-            cleaned["history"] = history
-            cleaned["future"] = [] if push_history else list(current.get("future", []) or [])
-            self._repo.update(project_id, cleaned)
-        else:
-            now = cleaned.get("created_at") or self._now()
-            cleaned["created_at"] = now
-            cleaned["history"] = []
-            cleaned["future"] = []
-            self._repo.add(cleaned)
-        return self._public(cleaned)
+        with self._save_lock:
+            current = self._repo.get(project_id)
+            if expected_updated_at is not None:
+                if not current:
+                    return None
+                if str(current.get("updated_at") or "") != expected_updated_at:
+                    return None
+            cleaned = self._clean(project)
+            cleaned["updated_at"] = self._now()
+            cleaned["duration"] = self._project_duration(cleaned)
+            if current:
+                history = list(current.get("history", []) or [])
+                if push_history:
+                    history.append(self._snapshot(current))
+                    history = history[-self._HISTORY_LIMIT :]
+                cleaned["history"] = history
+                cleaned["future"] = [] if push_history else list(current.get("future", []) or [])
+                self._repo.update(project_id, cleaned)
+            else:
+                now = cleaned.get("created_at") or self._now()
+                cleaned["created_at"] = now
+                cleaned["history"] = []
+                cleaned["future"] = []
+                self._repo.add(cleaned)
+            return self._public(cleaned)
 
     def undo(self, project_id: str) -> dict[str, Any] | None:
         current = self._repo.get(project_id)

@@ -123,7 +123,7 @@ const enPhrases: Record<string, string> = {
   '上传歌曲 → 选择模型 → 调整参数 → 一键生成翻唱': 'Upload song → Choose model → Adjust settings → Generate cover',
   '拖拽音频到此处': 'Drop audio here', '点击选择或拖拽音频文件': 'Click or drop an audio file',
   '支持 MP3 / WAV / FLAC 等音频格式，不设固定大小上限': 'Supports MP3, WAV, FLAC and more, with no fixed size limit',
-  '从已下载素材选择': 'Choose from downloaded files', '选择音频': 'Choose Audio', '选择模型': 'Choose Model',
+  '从已下载素材选择': 'Choose from downloaded files', '选择音频': 'Choose Audio', '选择模型': 'Choose model',
   '管理模型': 'Manage Models', '导入模型': 'Import Model', '导入 SVC 模型': 'Import SVC Model',
   '模型框架': 'Model Framework', '模型名称': 'Model Name', '模型架构': 'Architecture', '模型简介': 'Description',
   '主模型权重': 'Main Model Weights', '主模型配置': 'Main Model Config', '扩散模型（可选）': 'Diffusion Model (optional)',

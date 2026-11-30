@@ -21,6 +21,7 @@ from typing import Any, Callable, cast
 import config
 from api import dialog_text
 from application import (
+    AiEditorService,
     AudioEditorService,
     AudioImportService,
     DataMaintenanceService,
@@ -62,6 +63,7 @@ class Api:
         hub: ModelHubService,
         workflow_hub: WorkflowHubService,
         editor: AudioEditorService,
+        ai_editor: AiEditorService,
         models_repo: ItemRepository,
         works_repo: ItemRepository,
         editor_repo: ItemRepository,
@@ -83,6 +85,7 @@ class Api:
         self._hub = hub
         self._workflow_hub = workflow_hub
         self._editor = editor
+        self._ai_editor = ai_editor
         self._models_repo = models_repo
         self._works_repo = works_repo
         self._editor_repo = editor_repo
@@ -999,6 +1002,52 @@ class Api:
         return self._reveal(Path(path))
 
     # ---- 音频编辑器 ----
+    # ---- AI 音频编辑助手 ----
+    def get_ai_editor_status(self) -> dict[str, Any]:
+        return self._ai_editor.status()
+
+    def save_ai_connection(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._ai_editor.save_connection(payload or {})
+
+    def delete_ai_connection(self, connection_id: str) -> dict[str, Any]:
+        return self._ai_editor.delete_connection(connection_id)
+
+    def set_active_ai_connection(self, connection_id: str, model: str = "") -> dict[str, Any]:
+        return self._ai_editor.set_active(connection_id, model)
+
+    def list_ai_models(self, connection_id: str = "", payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._ai_editor.list_models(connection_id, payload or {})
+
+    def test_ai_connection(self, connection_id: str = "", payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._ai_editor.test_connection(connection_id, payload or {})
+
+    def refresh_ai_quota(self, connection_id: str = "") -> dict[str, Any]:
+        return self._ai_editor.refresh_quota(connection_id)
+
+    def ai_editor_chat(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        data = payload if isinstance(payload, dict) else {}
+        return self._ai_editor.chat(
+            str(data.get("project_id") or ""),
+            str(data.get("message") or ""),
+            session_id=str(data.get("session_id") or ""),
+            context=data.get("context"),
+            connection_id=str(data.get("connection_id") or ""),
+            model=str(data.get("model") or ""),
+            turn_id=str(data.get("turn_id") or ""),
+        )
+
+    def get_ai_chat_progress(self, turn_id: str = "") -> dict[str, Any] | None:
+        return self._ai_editor.progress(turn_id)
+
+    def get_ai_chat_history(self, project_id: str = "", session_id: str = "") -> dict[str, Any]:
+        return self._ai_editor.chat_history(project_id, session_id)
+
+    def reset_ai_chat(self, project_id: str = "", session_id: str = "") -> dict[str, Any]:
+        return self._ai_editor.reset_chat(session_id, project_id)
+
+    def cancel_ai_chat(self, session_id: str) -> dict[str, Any]:
+        return self._ai_editor.cancel(session_id)
+
     def list_editor_projects(self) -> list[dict[str, Any]]:
         return self._editor.list()
 

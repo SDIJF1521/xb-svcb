@@ -94,73 +94,111 @@
       @import-session="importComposeSession"
     />
 
-    <div class="editor-head" data-guide="editor-toolbar">
-      <div>
+    <div class="editor-head" data-guide="editor-toolbar" :data-locale="locale">
+      <div class="editor-heading">
         <p class="eyebrow">// Audio Editor Lite</p>
         <h1>音频编辑工作台</h1>
       </div>
       <div class="head-actions">
-        <el-button round class="ghost-btn" @click="importAudio">
-          <el-icon class="el-icon--left"><FolderAdd /></el-icon>导入音频
-        </el-button>
-        <el-button :disabled="!project" round class="ghost-btn" @click="addEmptyTrack">
-          <el-icon class="el-icon--left"><FolderAdd /></el-icon>新音轨
-        </el-button>
-        <el-button :disabled="!project" round class="ghost-btn" @click="importAudioToSelectedTrack">
-          <el-icon class="el-icon--left"><FolderAdd /></el-icon>导入到音轨
-        </el-button>
-        <el-button :disabled="!project || pastingAudio" :loading="pastingAudio" round class="ghost-btn" @click="pasteAudioToSelectedTrack">
-          <el-icon class="el-icon--left"><CopyDocument /></el-icon>粘贴音频
-        </el-button>
-        <el-button :disabled="!project" round class="ghost-btn" @click="undo">
-          <el-icon class="el-icon--left"><RefreshLeft /></el-icon>撤销
-        </el-button>
-        <el-button :disabled="!project" round class="ghost-btn" @click="redo">
-          <el-icon class="el-icon--left"><RefreshRight /></el-icon>重做
-        </el-button>
-        <el-button :disabled="!project || (previewing && !playing)" round class="cta-btn editor-play-btn" @click="playMix">
-          <el-icon class="el-icon--left" :class="{ spin: playbackBuffering }"><component :is="playbackBuffering ? Loading : playing ? VideoPause : VideoPlay" /></el-icon>
-          {{ playing ? (playbackBuffering ? '缓冲中' : '暂停') : '播放' }}
-        </el-button>
-        <el-button
-          :disabled="!project"
-          :loading="savingToWorks"
-          round
-          class="ghost-btn"
-          title="把当前成品渲染并保存到我的作品"
-          @click="saveToWorks"
-        >
-          <el-icon class="el-icon--left"><Files /></el-icon>保存到作品
-        </el-button>
-        <el-dropdown :disabled="!project" trigger="click" @command="(cmd: string | number | object) => handleExportCommand(String(cmd))">
-          <el-button :disabled="!project" round class="ghost-btn">
-            <el-icon class="el-icon--left"><Download /></el-icon>{{ exportLabel }}
+        <div class="action-group">
+          <el-button round class="ghost-btn" @click="importAudio">
+            <el-icon class="el-icon--left"><FolderAdd /></el-icon>导入音频
           </el-button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item command="wav">WAV</el-dropdown-item>
-              <el-dropdown-item command="mp3">MP3</el-dropdown-item>
-              <el-dropdown-item command="flac">FLAC</el-dropdown-item>
-              <el-dropdown-item command="project" divided>工程文件 (.xbproject)</el-dropdown-item>
-              <el-dropdown-item command="track-wav" divided :disabled="!canExportTrack">
-                导出选中音轨 WAV
-              </el-dropdown-item>
-              <el-dropdown-item command="track-mp3" :disabled="!canExportTrack">导出选中音轨 MP3</el-dropdown-item>
-              <el-dropdown-item command="track-flac" :disabled="!canExportTrack">导出选中音轨 FLAC</el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
-        <el-button round class="ghost-btn" @click="exitEditor">
-          <el-icon class="el-icon--left"><Close /></el-icon>退出
-        </el-button>
-        <el-button :disabled="!project" round class="danger-btn" @click="discardProject">
-          <el-icon class="el-icon--left"><Delete /></el-icon>放弃工程
-        </el-button>
+          <el-button :disabled="!project" round class="ghost-btn" @click="addEmptyTrack">
+            <el-icon class="el-icon--left"><FolderAdd /></el-icon>新音轨
+          </el-button>
+          <el-button :disabled="!project" round class="ghost-btn" @click="importAudioToSelectedTrack">
+            <el-icon class="el-icon--left"><FolderAdd /></el-icon>导入到音轨
+          </el-button>
+          <el-button :disabled="!project || pastingAudio" :loading="pastingAudio" round class="ghost-btn" @click="pasteAudioToSelectedTrack">
+            <el-icon class="el-icon--left"><CopyDocument /></el-icon>粘贴音频
+          </el-button>
+        </div>
+        <div class="action-group">
+          <el-tooltip :content="translateUiText('撤销')" placement="bottom">
+            <el-button :disabled="!project" round class="ghost-btn icon-action" :aria-label="translateUiText('撤销')" @click="undo">
+              <el-icon class="action-icon"><RefreshLeft /></el-icon>
+              <span class="action-label">{{ translateUiText('撤销') }}</span>
+            </el-button>
+          </el-tooltip>
+          <el-tooltip :content="translateUiText('重做')" placement="bottom">
+            <el-button :disabled="!project" round class="ghost-btn icon-action" :aria-label="translateUiText('重做')" @click="redo">
+              <el-icon class="action-icon"><RefreshRight /></el-icon>
+              <span class="action-label">{{ translateUiText('重做') }}</span>
+            </el-button>
+          </el-tooltip>
+        </div>
+        <div class="action-group">
+          <el-button
+            :disabled="!project"
+            round
+            class="ghost-btn inspector-entry-btn"
+            :class="{ active: inspectorDrawerOpen }"
+            @click="inspectorDrawerOpen = !inspectorDrawerOpen"
+          >
+            <el-icon class="el-icon--left"><Operation /></el-icon>{{ translateUiText('工程与角色') }}
+          </el-button>
+          <el-button :disabled="!project" round class="ghost-btn ai-entry-btn" @click="toggleAiPanel">
+            <el-icon class="el-icon--left"><MagicStick /></el-icon>{{ translateUiText('AI 助手') }}
+          </el-button>
+        </div>
+        <div class="action-group">
+          <el-button :disabled="!project || (previewing && !playing)" round class="cta-btn editor-play-btn" @click="playMix">
+            <el-icon class="el-icon--left" :class="{ spin: playbackBuffering }"><component :is="playbackBuffering ? Loading : playing ? VideoPause : VideoPlay" /></el-icon>
+            {{ playing ? (playbackBuffering ? '缓冲中' : '暂停') : '播放' }}
+          </el-button>
+        </div>
+        <div class="action-group action-group-output">
+          <el-dropdown :disabled="!project" trigger="click" @command="(cmd: string | number | object) => handleExportCommand(String(cmd))">
+            <el-button :disabled="!project" round class="ghost-btn">
+              <el-icon class="el-icon--left"><Download /></el-icon>{{ exportLabel }}
+            </el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="wav">WAV</el-dropdown-item>
+                <el-dropdown-item command="mp3">MP3</el-dropdown-item>
+                <el-dropdown-item command="flac">FLAC</el-dropdown-item>
+                <el-dropdown-item command="project" divided>工程文件 (.xbproject)</el-dropdown-item>
+                <el-dropdown-item command="track-wav" divided :disabled="!canExportTrack">
+                  导出选中音轨 WAV
+                </el-dropdown-item>
+                <el-dropdown-item command="track-mp3" :disabled="!canExportTrack">导出选中音轨 MP3</el-dropdown-item>
+                <el-dropdown-item command="track-flac" :disabled="!canExportTrack">导出选中音轨 FLAC</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+          <el-dropdown trigger="click" @command="handleMoreCommand">
+            <el-button round class="ghost-btn">
+              <el-icon class="el-icon--left"><MoreFilled /></el-icon>{{ translateUiText('更多') }}
+            </el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="save" :disabled="!project">
+                  <el-icon><Files /></el-icon>{{ translateUiText('保存到作品') }}
+                </el-dropdown-item>
+                <el-dropdown-item command="exit" divided>
+                  <el-icon><Close /></el-icon>{{ translateUiText('退出') }}
+                </el-dropdown-item>
+                <el-dropdown-item command="discard" :disabled="!project" divided>
+                  <el-icon><Delete /></el-icon>{{ translateUiText('放弃工程') }}
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
       </div>
     </div>
 
-    <div v-if="project" class="editor-shell">
+    <div class="editor-body" :class="{ 'ai-maximized': aiPanelMaximized }">
+      <div class="editor-main">
+        <div v-if="project" class="editor-shell" :class="{ 'inspector-closed': !inspectorDrawerOpen }">
       <aside class="inspector glass" data-guide="editor-inspector">
+        <div class="inspector-drawer-head">
+          <span>{{ translateUiText('工程与角色') }}</span>
+          <button class="inspector-close" :title="translateUiText('关闭')" @click="inspectorDrawerOpen = false">
+            <el-icon><Close /></el-icon>
+          </button>
+        </div>
         <div class="project-block">
           <label>工程</label>
           <input v-model="project.title" class="title-input" @change="saveProject" />
@@ -1256,6 +1294,23 @@
         <el-icon class="el-icon--left"><FolderAdd /></el-icon>导入音频
       </el-button>
     </div>
+      </div>
+      <aside v-if="project" class="ai-dock" :class="{ closed: !aiPanelOpen, maximized: aiPanelMaximized }">
+        <AiEditorPanel
+          v-model="aiPanelOpen"
+          :maximized="aiPanelMaximized"
+          :project="project"
+          :selection="aiSelectionContext"
+          :get-playhead="currentPlayhead"
+          :time-range="aiTimeRange"
+          :ensure-saved="flushProjectSaves"
+          @close="aiPanelOpen = false"
+          @toggle-maximize="toggleAiMaximized"
+          @started="onAiStarted"
+          @applied="onAiProjectApplied"
+        />
+      </aside>
+    </div>
   </div>
 </template>
 
@@ -1280,6 +1335,7 @@ import {
   MagicStick,
   Mouse,
   Mute,
+  MoreFilled,
   Operation,
   Plus,
   RefreshLeft,
@@ -1296,10 +1352,11 @@ import EditorImportTrackDialog from '@/components/editor/EditorImportTrackDialog
 import ClipWaveform from '@/components/editor/ClipWaveform.vue'
 import EditorPluginDialog from '@/components/editor/EditorPluginDialog.vue'
 import EditorRoleManager from '@/components/editor/EditorRoleManager.vue'
+import AiEditorPanel from '@/components/editor/AiEditorPanel.vue'
 import MidiEditorDialog from '@/components/editor/MidiEditorDialog.vue'
 import TimelineTemplatePanel from '@/components/editor/TimelineTemplatePanel.vue'
 import { api } from '@/api'
-import { translateLogText, translatePymssCategory, translatePymssTargetStem, translateUiText } from '@/i18n'
+import { translateLogText, translatePymssCategory, translatePymssTargetStem, translateUiText, useI18n } from '@/i18n'
 import { useModelsStore } from '@/stores/models'
 import { useSystemStore } from '@/stores/system'
 import { f0MethodsForFramework, normalizeF0Method } from '@/utils/f0'
@@ -1307,6 +1364,7 @@ import { isDeleteShortcut, isTextEditingTarget } from '@/utils/keyboard'
 import { createFrameTask } from '@/utils/frame'
 import type { MidiNote } from '@/utils/midi'
 import type {
+  AiEditorSelectionContext,
   EditorClip,
   EditorClipChannel,
   EditorClipEffect,
@@ -1418,6 +1476,7 @@ interface EffectDefinition {
 
 const router = useRouter()
 const route = useRoute()
+const { locale } = useI18n()
 const modelsStore = useModelsStore()
 const systemStore = useSystemStore()
 const { models } = storeToRefs(modelsStore)
@@ -1474,6 +1533,18 @@ const lyricHasTimestamps = computed(() => /\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]/.
 const importTrackDialogOpen = ref(false)
 const importTargetTrackId = ref('')
 const pluginDialogOpen = ref(false)
+const aiPanelOpen = ref(false)
+const aiPanelMaximized = ref(false)
+watch(aiPanelOpen, (open) => {
+  if (!open) aiPanelMaximized.value = false
+})
+// 本地编辑序号：AI 请求开始时记下，AI 结果返回时若已变化，就说明人和 AI 同时改了工程。
+let localEditSeq = 0
+let aiBaseLocalSeq = 0
+const inspectorDrawerOpen = ref(localStorage.getItem('xb-editor-inspector-open') !== '0')
+watch(inspectorDrawerOpen, (open) => {
+  localStorage.setItem('xb-editor-inspector-open', open ? '1' : '0')
+})
 const activePluginEffectId = ref('')
 const pluginHostStatus = ref<EditorPluginHostStatus | null>(null)
 const pluginInspectResult = ref<EditorPluginInspectResult | null>(null)
@@ -1841,6 +1912,41 @@ const selectedClipRoleId = computed(() =>
 )
 const selectedTrackRoleId = computed(() => roleIdFromMetadata(selectedTrack.value?.metadata))
 const selectedEffectRole = computed(() => roleById(effectRoleId.value || selectedClipRoleId.value))
+const aiSelectionContext = computed<AiEditorSelectionContext>(() => {
+  const clip = selectedClip.value
+  const track = selectedTrack.value
+  const roleId = (effectScope.value === 'role' ? effectRoleId.value : '') || selectedClipRoleId.value
+  const roleName = roleId ? roleById(roleId)?.name : ''
+  if (clip && track) {
+    return {
+      kind: 'clip',
+      track_id: track.id,
+      track_name: track.name,
+      clip_id: clip.id,
+      clip_name: clip.name,
+      ...(roleId ? { role_id: roleId, role_name: roleName } : {}),
+    }
+  }
+  if (track) {
+    return {
+      kind: 'track',
+      track_id: track.id,
+      track_name: track.name,
+      ...(roleId ? { role_id: roleId, role_name: roleName } : {}),
+    }
+  }
+  if (roleId) return { role_id: roleId, role_name: roleName }
+  return {}
+})
+const aiTimeRange = computed(() => {
+  const clip = selectedClip.value
+  if (!clip) return undefined
+  return { start: clip.start, end: clip.end }
+})
+// 播放头每帧变化；用函数按需读取，避免把 playhead 作为 prop 让父组件按帧渲染。
+function currentPlayhead() {
+  return playhead.value
+}
 const activeEffects = computed(() => {
   if (effectScope.value === 'track') return selectedTrack.value?.effects || []
   if (effectScope.value === 'role') return selectedEffectRole.value?.effects || []
@@ -2139,6 +2245,7 @@ function snapshot(options: { withWaveformCache?: boolean } = {}): EditorProject 
   return JSON.parse(raw) as EditorProject
 }
 function pushHistory() {
+  localEditSeq += 1
   const snap = snapshot({ withWaveformCache: false })
   if (!snap) return
   history.value.push(snap)
@@ -2171,6 +2278,57 @@ function applyProject(next: EditorProject | null) {
     void loadWaveforms()
   })
   requestLiveMixRefresh()
+}
+
+function onAiStarted() {
+  aiBaseLocalSeq = localEditSeq
+}
+
+function toggleAiPanel() {
+  if (aiPanelOpen.value) {
+    aiPanelMaximized.value = false
+    aiPanelOpen.value = false
+    return
+  }
+  aiPanelOpen.value = true
+}
+
+function toggleAiMaximized() {
+  if (!aiPanelOpen.value) return
+  aiPanelMaximized.value = !aiPanelMaximized.value
+}
+
+async function onAiProjectApplied(next: EditorProject) {
+  if (!next) return
+  if (project.value && next.id !== project.value.id) return
+  if (localEditSeq !== aiBaseLocalSeq) {
+    try {
+      await ElMessageBox.confirm(
+        translateUiText('AI 工作期间你手动修改了工程。应用 AI 结果会覆盖这些手动修改；保留修改则本轮 AI 结果不应用。'),
+        translateUiText('检测到同时修改'),
+        {
+          confirmButtonText: translateUiText('应用 AI 结果'),
+          cancelButtonText: translateUiText('保留我的修改'),
+          type: 'warning',
+          showClose: false,
+        },
+      )
+    } catch {
+      ElMessage.info(translateUiText('已保留你的手动修改，AI 本轮结果未应用'))
+      return
+    }
+    // 用户在确认框打开期间又改了工程，不能再覆盖第二次。
+    if (localEditSeq !== aiBaseLocalSeq) {
+      ElMessage.warning(translateUiText('确认期间工程又被修改，AI 结果未应用'))
+      return
+    }
+  }
+  stopPlayback()
+  // AI 的一整轮修改在本地历史里只占一个撤销点；用户之后仍可正常手动编辑。
+  pushHistory()
+  renderedPath.value = ''
+  applyProject(next)
+  ElMessage.success(translateUiText('AI 修改已应用，可用「撤销」恢复或继续手动调整'))
 }
 
 function syncSeparationPrefsFromProject(next: EditorProject) {
@@ -2332,19 +2490,20 @@ async function updateRole(id: string, patch: Partial<EditorRole>) {
 
 async function removeRole(id: string) {
   if (!project.value || projectRoles.value.length <= 1) {
-    ElMessage.info('至少保留一个角色')
+    ElMessage.info(translateUiText('至少保留一个角色'))
     return
   }
   const role = roleById(id)
   if (!role) return
   try {
     await ElMessageBox.confirm(
-      `删除角色「${role.name}」后，已分配给它的片段会变为未分配。`,
-      '删除角色？',
+      translateUiText(`删除角色「${role.name}」后，已分配给它的片段会变为未分配。`),
+      translateUiText('删除角色？'),
       {
-        confirmButtonText: '删除角色',
-        cancelButtonText: '取消',
+        confirmButtonText: translateUiText('删除角色'),
+        cancelButtonText: translateUiText('取消'),
         type: 'warning',
+        showClose: false,
       },
     )
   } catch {
@@ -2707,6 +2866,7 @@ async function pasteAudioToTrack(trackId?: string | null) {
 
 function queueLiveControlSave() {
   renderedPath.value = ''
+  localEditSeq += 1
   if (liveControlSaveTimer) clearTimeout(liveControlSaveTimer)
   liveControlSaveTimer = setTimeout(() => {
     liveControlSaveTimer = null
@@ -2727,6 +2887,7 @@ async function flushLiveControlSave() {
 }
 
 function saveProject(): Promise<void> {
+  localEditSeq += 1
   projectSaveChain = projectSaveChain
     .catch(() => undefined)
     .then(async () => {
@@ -2743,8 +2904,18 @@ function saveProject(): Promise<void> {
   return projectSaveChain
 }
 
+async function flushProjectSaves() {
+  try {
+    if (liveControlSaveTimer) await flushLiveControlSave()
+    await projectSaveChain
+  } catch {
+    // 保存失败由 saveProject 自己的提示负责；这里只负责让 AI 从已落盘状态开始。
+  }
+}
+
 async function undo() {
   if (!project.value) return
+  localEditSeq += 1
   const prev = history.value.pop()
   if (prev) {
     const cur = snapshot({ withWaveformCache: false })
@@ -2762,6 +2933,7 @@ async function undo() {
 
 async function redo() {
   if (!project.value) return
+  localEditSeq += 1
   const next = future.value.pop()
   if (next) {
     const cur = snapshot({ withWaveformCache: false })
@@ -3307,12 +3479,13 @@ async function deleteTrack(track: EditorTrack) {
   if (!project.value || track.locked) return
   try {
     await ElMessageBox.confirm(
-      `删除音轨「${track.name}」会从当前工程移除该轨道上的所有片段，但不会删除原始音频文件。`,
-      '删除音轨',
+      translateUiText(`删除音轨「${track.name}」会从当前工程移除该轨道上的所有片段，但不会删除原始音频文件。`),
+      translateUiText('删除音轨'),
       {
-        confirmButtonText: '删除音轨',
-        cancelButtonText: '取消',
+        confirmButtonText: translateUiText('删除音轨'),
+        cancelButtonText: translateUiText('取消'),
         type: 'warning',
+        showClose: false,
       },
     )
   } catch {
@@ -3321,7 +3494,7 @@ async function deleteTrack(track: EditorTrack) {
   stopPlayback()
   const res = await api.deleteEditorTrack(project.value.id, track.id)
   if (!res.ok || !res.project) {
-    ElMessage.error(res.error || '删除音轨失败')
+    ElMessage.error(res.error ? translateUiText(res.error) : translateUiText('删除音轨失败'))
     return
   }
   history.value = []
@@ -3329,7 +3502,7 @@ async function deleteTrack(track: EditorTrack) {
   renderedPath.value = ''
   if (selected.value?.trackId === track.id) selected.value = null
   applyProject(res.project)
-  ElMessage.success('已删除音轨')
+  ElMessage.success(translateUiText('已删除音轨'))
 }
 function toggleClipMute() {
   if (!selectedClip.value) return
@@ -3773,6 +3946,7 @@ async function syncPluginNativeEditor() {
       }
     }
     if (res.project) {
+      if (res.project.updated_at !== project.value?.updated_at) localEditSeq += 1
       renderedPath.value = ''
       applyProject(res.project)
     }
@@ -4878,6 +5052,13 @@ async function handleExportCommand(command: string) {
   await exportMix(command)
 }
 
+function handleMoreCommand(command: string | number | object) {
+  const action = String(command)
+  if (action === 'save') void saveToWorks()
+  else if (action === 'exit') void exitEditor()
+  else if (action === 'discard') void discardProject()
+}
+
 /** 导出指定音轨的音频文件（只渲染该轨的片段与整轨效果）。 */
 async function exportTrackAudio(track: EditorTrack | null | undefined, fmt = 'wav') {
   if (!project.value || !track) return
@@ -4937,12 +5118,13 @@ async function discardProject() {
   if (!current) return
   try {
     await ElMessageBox.confirm(
-      '放弃后会删除当前编辑工程和导入到工程里的编辑素材，原始歌曲与翻唱作品不会删除。',
-      '放弃这个工程？',
+      translateUiText('放弃后会删除当前编辑工程和导入到工程里的编辑素材，原始歌曲与翻唱作品不会删除。'),
+      translateUiText('放弃这个工程？'),
       {
-        confirmButtonText: '放弃工程',
-        cancelButtonText: '继续编辑',
+        confirmButtonText: translateUiText('放弃工程'),
+        cancelButtonText: translateUiText('继续编辑'),
         type: 'warning',
+        showClose: false,
       },
     )
   } catch {
@@ -4951,7 +5133,7 @@ async function discardProject() {
   stopPlayback()
   const ok = await api.deleteEditorProject(current.id)
   if (!ok) {
-    ElMessage.error('放弃工程失败')
+    ElMessage.error(translateUiText('放弃工程失败'))
     return
   }
   project.value = null
@@ -4959,7 +5141,7 @@ async function discardProject() {
   history.value = []
   future.value = []
   renderedPath.value = ''
-  ElMessage.success('已放弃编辑工程')
+  ElMessage.success(translateUiText('已放弃编辑工程'))
   await router.push('/editor/projects')
 }
 
@@ -6007,9 +6189,14 @@ onUnmounted(() => {
 .editor-head {
   display: flex;
   justify-content: space-between;
-  align-items: flex-end;
+  align-items: center;
   gap: 18px;
   margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+.editor-heading {
+  flex: 0 0 auto;
+  min-width: max-content;
 }
 .eyebrow {
   margin: 0 0 8px;
@@ -6019,15 +6206,54 @@ onUnmounted(() => {
 }
 .editor-head h1 {
   margin: 0;
-  font-size: 30px;
+  font-size: clamp(26px, 2.2vw, 32px);
   font-weight: 800;
+  line-height: 1.15;
+  white-space: nowrap;
 }
 .head-actions {
   display: flex;
+  flex: 1 1 900px;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
   justify-content: flex-end;
+  min-width: 0;
+}
+.action-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.action-group + .action-group {
+  padding-left: 10px;
+  border-left: 1px solid var(--xb-border);
+}
+.head-actions :deep(.el-button) {
+  height: 34px;
+  padding: 7px 12px;
+  font-size: 12px;
+}
+.head-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+.head-actions :deep(.icon-action) {
+  width: 34px;
+  padding: 0;
+}
+.action-label {
+  display: none;
+}
+:global(html[data-locale='zh-CN'] .editor-head .icon-action),
+:global(html[data-locale='en-US'] .editor-head .icon-action) {
+  width: auto;
+  padding: 0 12px;
+}
+:global(html[data-locale='zh-CN'] .editor-head .icon-action .action-label),
+:global(html[data-locale='en-US'] .editor-head .icon-action .action-label) {
+  display: inline;
+  margin-left: 5px;
 }
 .glass {
   background: var(--xb-panel);
@@ -6062,20 +6288,69 @@ onUnmounted(() => {
   font-weight: 700;
 }
 .editor-shell {
-  display: grid;
-  grid-template-columns: clamp(340px, 27vw, 400px) minmax(0, 1fr);
+  display: flex;
+  align-items: flex-start;
   gap: 14px;
-  align-items: start;
 }
 .inspector {
-  border-radius: 6px;
-  padding: 18px;
-  container-type: inline-size;
+  flex: 0 0 auto;
   position: sticky;
   top: 18px;
+  width: clamp(340px, 27vw, 400px);
+  min-width: 0;
   max-height: calc(100vh - 36px);
+  border-radius: 8px;
+  padding: 18px;
+  container-type: inline-size;
   overflow: auto;
   scrollbar-gutter: stable;
+  transition: width 0.24s ease, padding 0.24s ease, opacity 0.18s ease, border-width 0.18s ease;
+  will-change: width;
+}
+.editor-shell.inspector-closed {
+  gap: 0;
+}
+.editor-shell.inspector-closed .inspector {
+  width: 0;
+  padding-left: 0;
+  padding-right: 0;
+  border-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  scrollbar-gutter: auto;
+}
+.timeline {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.inspector-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: -2px 0 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--xb-border);
+  color: var(--xb-text);
+  font-size: 12px;
+  font-weight: 800;
+}
+.inspector-close {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--xb-border);
+  border-radius: 8px;
+  background: rgba(var(--xb-fill-rgb), 0.04);
+  color: var(--xb-text);
+  cursor: pointer;
+}
+.inspector-close:hover {
+  border-color: rgba(var(--xb-primary-rgb), 0.5);
+  color: var(--xb-primary);
 }
 .project-block label,
 .stem-box label,
@@ -7196,8 +7471,32 @@ onUnmounted(() => {
 }
 .timeline-scroll {
   position: relative;
-  overflow: auto;
-  max-height: 720px;
+  overflow-x: auto;
+  overflow-y: auto;
+  max-height: min(720px, calc(100vh - 250px));
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--xb-primary-rgb), 0.38) transparent;
+}
+.timeline-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.timeline-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.timeline-scroll::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: rgba(var(--xb-primary-rgb), 0.38);
+  background-clip: padding-box;
+}
+.timeline-scroll:hover::-webkit-scrollbar-thumb {
+  background: rgba(var(--xb-primary-rgb), 0.62);
+  background-clip: padding-box;
+}
+.timeline-scroll::-webkit-scrollbar-corner {
+  background: transparent;
 }
 .editor-context-menu {
   position: fixed;
@@ -7589,8 +7888,20 @@ onUnmounted(() => {
 }
 @media (max-width: 1080px) {
   .editor-head {
-    align-items: flex-start;
+    align-items: stretch;
     flex-direction: column;
+  }
+  .head-actions {
+    flex-basis: auto;
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .action-group {
+    flex-wrap: wrap;
+  }
+  .action-group + .action-group {
+    padding-left: 0;
+    border-left: 0;
   }
   .editor-shell {
     grid-template-columns: 1fr;
@@ -7605,8 +7916,24 @@ onUnmounted(() => {
   .editor-page {
     padding-inline: 10px;
   }
+  .editor-shell {
+    display: block;
+  }
   .inspector {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 35;
+    width: min(400px, 100vw);
+    max-height: none;
+    border-radius: 0;
     padding: 14px;
+  }
+  .editor-shell.inspector-closed .inspector {
+    width: 0;
+    padding-left: 0;
+    padding-right: 0;
   }
   .inspector-tabs button {
     font-size: 11px;
@@ -7623,6 +7950,91 @@ onUnmounted(() => {
   }
   .timeline-main-tools {
     gap: 10px;
+  }
+}
+.ai-entry-btn {
+  border-color: rgba(var(--xb-primary-rgb), 0.45) !important;
+  color: var(--xb-primary) !important;
+}
+.ai-entry-btn :deep(svg) {
+  color: var(--xb-primary);
+}
+.inspector-entry-btn.active {
+  border-color: rgba(var(--xb-primary-rgb), 0.45) !important;
+  color: var(--xb-primary) !important;
+}
+.editor-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 0;
+}
+.editor-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ai-dock {
+  flex: 0 0 440px;
+  width: 440px;
+  margin-left: 14px;
+  height: calc(100vh - 190px);
+  min-height: 520px;
+  max-height: 920px;
+  position: sticky;
+  top: 18px;
+  overflow: hidden;
+  border: 1px solid var(--xb-border);
+  border-radius: 8px;
+  background: linear-gradient(160deg, rgba(var(--xb-bg-rgb), 0.98), rgba(var(--xb-bg-rgb), 0.9));
+  backdrop-filter: blur(18px);
+  box-shadow: 0 18px 55px rgba(0, 0, 0, 0.18);
+  transition: flex-basis 0.24s ease, width 0.24s ease, opacity 0.18s ease, border-width 0.18s ease;
+}
+.ai-dock.closed {
+  flex-basis: 0;
+  width: 0;
+  margin-left: 0;
+  opacity: 0;
+  pointer-events: none;
+  border-width: 0;
+}
+.editor-body.ai-maximized .editor-main {
+  display: none;
+}
+.ai-dock.maximized {
+  flex: 1 1 100%;
+  width: 100%;
+  max-width: 100%;
+  height: calc(100vh - 190px);
+  max-height: none;
+  margin-left: 0;
+}
+.ai-dock .ai-panel {
+  height: 100%;
+}
+@media (max-width: 1280px) {
+  .editor-body {
+    display: block;
+  }
+  .ai-dock {
+    position: fixed;
+    right: 0;
+    top: 64px;
+    bottom: 0;
+    z-index: 2000;
+    width: min(440px, 100vw);
+    height: auto;
+    min-height: 0;
+    max-height: none;
+    margin-left: 0;
+    border-radius: 0;
+  }
+  .ai-dock.maximized {
+    top: 64px;
+    width: 100vw;
+    height: calc(100vh - 64px);
+  }
+  .ai-dock.closed {
+    width: 0;
   }
 }
 </style>

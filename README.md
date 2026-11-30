@@ -72,6 +72,7 @@ XB-SVCB 是一个 Windows 本地优先的 AI 翻唱与音频创作工具。它�
 - 按模型音域自动进行高音保护，对掉音或错误音高区域局部降调重试并恢复原调；升回原调后再由 Snake-HiFiGAN / NSF-HiFiGAN 高音声码器重建已确认高音区的超高频带，弥补 PSOLA 在高音上的气声与谐波缺失。
 - 通过歌词或静音检测切分歌曲，在可视化时间轴中分配模型，支持多人混唱和一句多模型合唱。
 - 使用 Audio Editor Lite 进行多轨编辑、剪切、淡化、声道分配、效果处理和 WAV / MP3 / FLAC 导出；内置 MIDI 子编辑器（钢琴卷帘）可对片段做音符级音高编辑，播放与试听始终使用片段音频而非 MIDI 音源；删掉的音符会让对应演唱区间在试听和应用后静音，音高曲线按笔分段、可只改一小段或从端点续画。
+- 音频编辑器内置 AI 编辑助手：支持 DeepSeek / Kimi / 硅基流动 / OpenRouter / OpenAI / Claude / Gemini 等多家模型，用户自填 API Key（Windows DPAPI 加密保存），保存连接后自动获取厂商可用模型列表（无需手填模型名），可查看余额或本地 token 用量；AI 通过工具调用直接编辑片段、音轨、角色、效果链与 VST3，VST3 保留为可继续调整的插件节点，一轮 AI 修改可撤销并可在其后继续手动编辑。
 - 编辑器成品可一键保存到「我的作品」，与 AI 翻唱作品共用播放器、下载和二次编辑。
 - 支持 TXT / LRC 歌词导入、角色管理和独唱、对唱、和声等时间轴模板。
 - 通过 WASAPI 回环或 VB-CABLE 对播放器音频进行实时人声转换，伴奏保持原样。
@@ -227,6 +228,7 @@ flowchart LR
 主程序环境只负责桌面壳、API 和业务编排，不会把所有模型权重加载到同一个 Python 进程。模型 Worker 通过 <code>runtime.json</code> 路由到实际解释器：CUDA126/CUDA128 使用 <code>runtimes/core-</code> 与 <code>runtimes/svc-</code>；ROCm 10 的 SVC/RVC/Vocal 使用 <code>runtimes/svc-rocm10</code>，其余组件和 CPU/DirectML 采用隔离环境。详细的 Python 后端、启动链路和模型加载时机见：
 
 - [系统架构说明](docs/architecture.md)
+- [AI 音频编辑助手](docs/ai-editor.md)
 - [启动与模型推理链路](docs/startup-chain.md)
 - [系统架构图（含连接解释）](docs/archify/xb-svcb-system.architecture.html)
 - [启动与推理时序图](docs/archify/xb-svcb-startup-inference.sequence.html)

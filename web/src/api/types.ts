@@ -1664,3 +1664,231 @@ export interface EditorLyricSplitResult {
   lines?: EditorLyricLine[]
   timing?: 'timestamp' | 'auto'
 }
+
+// ---- AI 音频编辑助手 ----
+
+export type AiProtocol = 'openai' | 'anthropic' | 'gemini'
+
+export interface AiProviderInfo {
+  id: string
+  label: string
+  protocol: AiProtocol
+  base_url: string
+  docs_url: string
+  key_required: boolean
+  models: string[]
+  balance_supported: boolean
+  balance_currency: string
+  hint: string
+}
+
+export interface AiConnection {
+  id: string
+  provider: string
+  provider_label?: string
+  label: string
+  protocol: AiProtocol
+  base_url: string
+  model: string
+  models: string[]
+  models_source?: string
+  models_updated_at?: string
+  balance_url?: string
+  balance_path?: string
+  balance_currency?: string
+  has_key: boolean
+  key_hint: string
+  key_required: boolean
+  balance_supported: boolean
+  created_at?: string
+  updated_at?: string
+}
+
+export interface AiUsage {
+  input_tokens?: number
+  output_tokens?: number
+  total_tokens?: number
+  requests?: number
+  last_at?: string
+  models?: Record<string, { input_tokens: number; output_tokens: number; requests: number }>
+}
+
+export interface AiQuota {
+  ok?: boolean
+  supported?: boolean
+  remaining?: number | null
+  total?: number | null
+  used?: number | null
+  currency?: string
+  message?: string
+  status?: number
+  fetched_at?: string
+  connection_id?: string
+  provider_label?: string
+  usage?: AiUsage
+}
+
+export interface AiSecretStatus {
+  available: boolean
+  scheme: string
+  message: string
+}
+
+export interface AiEditorLimits {
+  max_steps: number
+  max_commands: number
+  rerun_timeout_seconds: number
+}
+
+export interface AiEditorStatus {
+  ok: boolean
+  ready: boolean
+  providers: AiProviderInfo[]
+  connections: AiConnection[]
+  active: { connection_id: string; model: string } | null
+  quota: AiQuota
+  usage: AiUsage
+  secrets: AiSecretStatus
+  limits: AiEditorLimits
+  vst3_host?: EditorPluginHostStatus
+}
+
+export interface AiActionResult {
+  tool: string
+  ok: boolean
+  summary: string
+  error?: string
+  at?: string
+}
+
+export interface AiChoiceOption {
+  id: string
+  label: string
+  description?: string
+}
+
+export interface AiChoice {
+  question: string
+  options: AiChoiceOption[]
+  allow_custom?: boolean
+  answered?: boolean
+  answer?: string
+}
+
+export interface AiChatMessage {
+  role: 'user' | 'assistant'
+  content: string
+  actions?: AiActionResult[]
+  choice?: AiChoice
+  activities?: AiProgressTask[]
+  activity_phase?: string
+  streaming?: boolean
+  error?: boolean
+  at?: string
+}
+
+export interface AiProgressTask {
+  id: string
+  title: string
+  status: 'running' | 'done' | 'failed' | string
+  detail?: string
+  output?: string
+}
+
+export interface AiChatProgress {
+  turn_id: string
+  project_id?: string
+  phase: 'thinking' | 'tool' | 'waiting' | 'done' | 'error' | string
+  tasks: AiProgressTask[]
+  text?: string
+  error?: string
+  updated_at?: string
+}
+
+export interface AiEditorSelectionContext {
+  kind?: 'clip' | 'track' | ''
+  track_id?: string
+  track_name?: string
+  clip_id?: string
+  clip_name?: string
+  role_id?: string
+  role_name?: string
+}
+
+export interface AiEditorContextPayload {
+  selection?: AiEditorSelectionContext
+  playhead?: number
+  time_range?: { start: number; end: number }
+}
+
+export interface AiChatPayload {
+  project_id: string
+  message: string
+  session_id?: string
+  connection_id?: string
+  model?: string
+  turn_id?: string
+  context?: AiEditorContextPayload
+}
+
+export interface AiChatResult {
+  ok: boolean
+  code?: string
+  error?: string
+  session_id?: string
+  message?: string
+  actions?: AiActionResult[]
+  project?: EditorProject | null
+  usage?: { input_tokens: number; output_tokens: number; total_tokens: number }
+  connection_id?: string
+  model?: string
+  quota?: AiQuota
+  steps?: number
+  turn_id?: string
+  choice?: AiChoice
+}
+
+export interface AiChatHistory {
+  ok: boolean
+  session_id?: string
+  project_id?: string
+  messages: AiChatMessage[]
+}
+
+export interface AiConnectionSavePayload {
+  id?: string
+  provider?: string
+  label?: string
+  protocol?: AiProtocol
+  base_url?: string
+  model?: string
+  models?: string[]
+  api_key?: string
+  clear_key?: boolean
+  balance_url?: string
+  balance_path?: string
+  balance_currency?: string
+  activate?: boolean
+}
+
+export interface AiModelOption {
+  id: string
+  label: string
+}
+
+export interface AiModelListResult {
+  ok: boolean
+  models?: AiModelOption[]
+  error?: string
+  message?: string
+  connection?: AiConnection
+}
+
+export interface AiConnectionTestResult {
+  ok: boolean
+  models?: AiModelOption[]
+  latency_ms?: number
+  message?: string
+  error?: string
+  connection?: AiConnection
+}

@@ -148,6 +148,7 @@ import {
 import 'element-plus/es/components/message-box/style/css'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, type EditorProjectSummary } from '@/api'
+import { translateUiText } from '@/i18n'
 
 defineOptions({ name: 'EditorProjectsPage' })
 
@@ -296,13 +297,14 @@ async function deleteSelected() {
   if (!ids.length || batchDeleting.value) return
   try {
     await ElMessageBox.confirm(
-      `确定删除选中的 ${ids.length} 个工程吗？删除后无法从工程列表恢复。原始歌曲和翻唱作品不会删除。`,
-      '批量删除编辑工程？',
+      translateUiText(`确定删除选中的 ${ids.length} 个工程吗？删除后无法从工程列表恢复。原始歌曲和翻唱作品不会删除。`),
+      translateUiText('批量删除编辑工程？'),
       {
-        confirmButtonText: '删除选中',
-        cancelButtonText: '取消',
+        confirmButtonText: translateUiText('删除选中'),
+        cancelButtonText: translateUiText('取消'),
         type: 'warning',
         customClass: 'editor-delete-confirm',
+        showClose: false,
       },
     )
   } catch {
@@ -326,9 +328,9 @@ async function deleteSelected() {
       }
     }
     selectedIds.value = new Set()
-    if (failed === 0) ElMessage.success(`已删除 ${removed} 个工程`)
-    else if (removed === 0) ElMessage.error('删除工程失败，请稍后重试')
-    else ElMessage.warning(`已删除 ${removed} 个工程，${failed} 个失败`)
+    if (failed === 0) ElMessage.success(translateUiText(`已删除 ${removed} 个工程`))
+    else if (removed === 0) ElMessage.error(translateUiText('删除工程失败，请稍后重试'))
+    else ElMessage.warning(translateUiText(`已删除 ${removed} 个工程，${failed} 个失败`))
     if (failed > 0) await loadProjects()
   } finally {
     batchDeleting.value = false
@@ -338,13 +340,14 @@ async function deleteProject(item: EditorProjectSummary) {
   if (isDeleting(item.id)) return
   try {
     await ElMessageBox.confirm(
-      `删除后无法从工程列表恢复「${item.title}」。原始歌曲和翻唱作品不会删除。`,
-      '删除编辑工程？',
+      translateUiText(`删除后无法从工程列表恢复「${item.title}」。原始歌曲和翻唱作品不会删除。`),
+      translateUiText('删除编辑工程？'),
       {
-        confirmButtonText: '删除工程',
-        cancelButtonText: '取消',
+        confirmButtonText: translateUiText('删除工程'),
+        cancelButtonText: translateUiText('取消'),
         type: 'warning',
         customClass: 'editor-delete-confirm',
+        showClose: false,
       },
     )
   } catch {
@@ -354,15 +357,15 @@ async function deleteProject(item: EditorProjectSummary) {
   try {
     const ok = await api.deleteEditorProject(item.id)
     if (!ok) {
-      ElMessage.error('删除工程失败')
+      ElMessage.error(translateUiText('删除工程失败'))
       await loadProjects()
       return
     }
     projects.value = projects.value.filter((p) => p.id !== item.id)
     if (selectedIds.value.has(item.id)) toggleSelect(item.id)
-    ElMessage.success('已删除编辑工程')
+    ElMessage.success(translateUiText('已删除编辑工程'))
   } catch {
-    ElMessage.error('删除工程失败')
+    ElMessage.error(translateUiText('删除工程失败'))
   } finally {
     setDeleting(item.id, false)
   }

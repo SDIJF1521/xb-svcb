@@ -85,6 +85,19 @@ import type {
   EditorLyricSplitOptions,
   EditorLyricSplitResult,
   EditorLyricLine,
+  AiEditorStatus,
+  AiConnection,
+  AiConnectionSavePayload,
+  AiChatPayload,
+  AiChatResult,
+  AiChatHistory,
+  AiChatMessage,
+  AiChatProgress,
+  AiQuota,
+  AiUsage,
+  AiModelListResult,
+  AiConnectionTestResult,
+  AiProviderInfo,
   DataDirSwitchResult,
   DataMigrationResult,
   DataMigrationProgress,
@@ -810,6 +823,94 @@ function mockTrackDuration(project: EditorProject, track: EditorProject['tracks'
 const mockEditorHistory: Record<string, EditorProject[]> = {}
 const mockEditorFuture: Record<string, EditorProject[]> = {}
 const mockMinRerunClipSeconds = 1
+// ---- AI 助手（浏览器开发环境）----
+const mockAiProviders: AiProviderInfo[] = [
+  {
+    id: 'deepseek',
+    label: 'DeepSeek 深度求索',
+    protocol: 'openai',
+    base_url: 'https://api.deepseek.com/v1',
+    docs_url: 'https://platform.deepseek.com/api_keys',
+    key_required: true,
+    models: ['deepseek-chat', 'deepseek-reasoner'],
+    balance_supported: true,
+    balance_currency: 'CNY',
+    hint: '余额接口可查；支持工具调用。',
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    protocol: 'openai',
+    base_url: 'https://api.openai.com/v1',
+    docs_url: 'https://platform.openai.com/api-keys',
+    key_required: true,
+    models: ['gpt-4.1', 'gpt-4o', 'o4-mini'],
+    balance_supported: false,
+    balance_currency: '',
+    hint: '官方未提供普通 Key 的余额接口。',
+  },
+  {
+    id: 'anthropic',
+    label: 'Anthropic Claude',
+    protocol: 'anthropic',
+    base_url: 'https://api.anthropic.com/v1',
+    docs_url: 'https://console.anthropic.com/settings/keys',
+    key_required: true,
+    models: ['claude-sonnet-4-5', 'claude-haiku-4-5'],
+    balance_supported: false,
+    balance_currency: '',
+    hint: '官方未提供余额接口。',
+  },
+  {
+    id: 'custom',
+    label: '自定义 / 中转站',
+    protocol: 'openai',
+    base_url: '',
+    docs_url: '',
+    key_required: true,
+    models: [],
+    balance_supported: false,
+    balance_currency: '',
+    hint: '任意 OpenAI 兼容地址。',
+  },
+]
+let mockAiConnections: AiConnection[] = [
+  {
+    id: 'aic_mock',
+    provider: 'deepseek',
+    provider_label: 'DeepSeek 深度求索',
+    label: 'DeepSeek 深度求索',
+    protocol: 'openai',
+    base_url: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+    models: ['deepseek-chat', 'deepseek-reasoner'],
+    models_source: 'api',
+    has_key: true,
+    key_hint: 'sk-d…demo',
+    key_required: true,
+    balance_supported: true,
+  },
+]
+let mockAiActiveId = 'aic_mock'
+let mockAiQuota: AiQuota = {
+  ok: true,
+  supported: true,
+  remaining: 42.5,
+  currency: 'CNY',
+  message: '',
+  fetched_at: now(),
+}
+let mockAiUsage: AiUsage = {
+  input_tokens: 1820,
+  output_tokens: 460,
+  total_tokens: 2280,
+  requests: 3,
+  last_at: now(),
+}
+let mockAiMessages: AiChatMessage[] = []
+let mockAiSessionId = ''
+let mockAiProgress: Record<string, AiChatProgress> = {}
+
 const mockWorkflowKeys: CreateWorkflow[] = [
   'auto_mix',
   'auto_vocal_merge',
@@ -2270,6 +2371,164 @@ export const mock = {
     delete mockJobs[key]
     delete mockProgress[key]
     return true
+  },
+
+  // ---- AI 音频编辑助手（浏览器开发环境模拟）----
+  getAiEditorStatus(): AiEditorStatus {
+    const active = mockAiConnections.find((item) => item.id === mockAiActiveId) || mockAiConnections[0] || null
+    return {
+      ok: true,
+      ready: mockAiConnections.length > 0,
+      providers: mockAiProviders,
+      connections: mockAiConnections,
+      active: active ? { connection_id: active.id, model: active.model } : null,
+      quota: mockAiQuota,
+      usage: mockAiUsage,
+      secrets: {
+        available: true,
+        scheme: 'mock',
+        message: '浏览器开发环境不会保存真实 API Key',
+      },
+      limits: { max_steps: 16, max_commands: 60, rerun_timeout_seconds: 900 },
+      vst3_host: { ok: false, ready: false, host_path: '', protocol: 1, schema: '', message: '浏览器环境未连接 JUCE Host' },
+    }
+  },
+  saveAiConnection(payload: AiConnectionSavePayload): { ok: boolean; connection: AiConnection } {
+    const provider = mockAiProviders.find((item) => item.id === payload.provider) || mockAiProviders[0]!
+    const existing = payload.id ? mockAiConnections.find((item) => item.id === payload.id) : undefined
+    const next: AiConnection = {
+      id: existing?.id || rid('aic_'),
+      provider: provider.id,
+      provider_label: provider.label,
+      label: payload.label || existing?.label || provider.label,
+      protocol: payload.protocol || provider.protocol,
+      base_url: payload.base_url || existing?.base_url || provider.base_url,
+      model: payload.model || existing?.model || '',
+      models: payload.models?.length ? payload.models : (existing?.models?.length ? existing.models : []),
+      models_source: existing?.models_source || '',
+      balance_url: payload.balance_url || existing?.balance_url,
+      balance_path: payload.balance_path || existing?.balance_path,
+      balance_currency: payload.balance_currency || existing?.balance_currency || provider.balance_currency,
+      has_key: payload.clear_key ? false : (!!payload.api_key || !!existing?.has_key),
+      key_hint: payload.api_key ? `${payload.api_key.slice(0, 4)}…${payload.api_key.slice(-4)}` : (existing?.key_hint || ''),
+      key_required: provider.key_required,
+      balance_supported: provider.balance_supported,
+    }
+    if (existing) {
+      mockAiConnections = mockAiConnections.map((item) => (item.id === next.id ? next : item))
+    } else {
+      mockAiConnections = [...mockAiConnections, next]
+    }
+    if (payload.activate || !mockAiActiveId) mockAiActiveId = next.id
+    if (mockAiActiveId === next.id) mockAiQuota = { ...mockAiQuota, fetched_at: now() }
+    return { ok: true, connection: next }
+  },
+  deleteAiConnection(connectionId: string): { ok: boolean; status: AiEditorStatus } {
+    mockAiConnections = mockAiConnections.filter((item) => item.id !== connectionId)
+    if (mockAiActiveId === connectionId) mockAiActiveId = mockAiConnections[0]?.id || ''
+    return { ok: true, status: this.getAiEditorStatus() }
+  },
+  setActiveAiConnection(connectionId: string, model = ''): { ok: boolean; status: AiEditorStatus } {
+    mockAiActiveId = connectionId
+    mockAiConnections = mockAiConnections.map((item) =>
+      item.id === connectionId ? { ...item, model: model || item.model } : item,
+    )
+    return { ok: true, status: this.getAiEditorStatus() }
+  },
+  listAiModels(connectionId = '', _payload: Record<string, unknown> = {}): AiModelListResult {
+    const connection = mockAiConnections.find((item) => item.id === (connectionId || mockAiActiveId))
+    const provider = mockAiProviders.find((item) => item.id === connection?.provider)
+    const models = (provider?.models || []).map((id) => ({ id, label: id }))
+    if (connection) {
+      connection.models = models.map((item) => item.id)
+      connection.models_source = 'api'
+      if (!connection.models.includes(connection.model)) connection.model = connection.models[0] || ''
+    }
+    return { ok: true, models, connection }
+  },
+  testAiConnection(connectionId = '', _payload: Record<string, unknown> = {}): AiConnectionTestResult {
+    const connection = mockAiConnections.find((item) => item.id === (connectionId || mockAiActiveId))
+    return {
+      ok: true,
+      latency_ms: 320,
+      message: '连接成功（浏览器模拟）',
+      models: (connection?.models || []).map((id) => ({ id, label: id })),
+      connection,
+    }
+  },
+  refreshAiQuota(_connectionId = ''): AiQuota {
+    mockAiQuota = { ...mockAiQuota, remaining: Math.max(0, Number(mockAiQuota.remaining || 0) - 0.02), fetched_at: now() }
+    return mockAiQuota
+  },
+  aiEditorChat(payload: AiChatPayload): AiChatResult {
+    const text = String(payload.message || '').trim()
+    if (!text) return { ok: false, error: '请输入指令', code: 'empty_message' }
+    if (!mockAiSessionId) mockAiSessionId = rid('ais_')
+    const turnId = String(payload.turn_id || rid('turn_'))
+    mockAiProgress[turnId] = {
+      turn_id: turnId,
+      phase: 'done',
+      tasks: [
+        { id: 'task_1', title: '理解需求', status: 'done' },
+        { id: 'task_2', title: '规划编辑', status: 'done' },
+        { id: 'task_3', title: '整理回复', status: 'done' },
+      ],
+      text: '这是浏览器开发环境的模拟回复。桌面版会读取工程、调用编辑命令，并在完成后把工程回传。',
+      updated_at: now(),
+    }
+    mockAiMessages = [
+      ...mockAiMessages,
+      { role: 'user', content: text, at: now() },
+      {
+        role: 'assistant',
+        content: '这是浏览器开发环境的模拟回复。桌面版会读取工程、调用编辑命令，并在完成后把工程回传。',
+        actions: [
+          {
+            tool: 'get_editor_state',
+            ok: true,
+            summary: '读取工程状态',
+            at: now(),
+          },
+        ],
+        at: now(),
+      },
+    ]
+    mockAiUsage = {
+      ...mockAiUsage,
+      input_tokens: Number(mockAiUsage.input_tokens || 0) + 120,
+      output_tokens: Number(mockAiUsage.output_tokens || 0) + 40,
+      total_tokens: Number(mockAiUsage.total_tokens || 0) + 160,
+      requests: Number(mockAiUsage.requests || 0) + 1,
+      last_at: now(),
+    }
+    return {
+      ok: true,
+      session_id: mockAiSessionId,
+      message: mockAiMessages[mockAiMessages.length - 1]?.content,
+      actions: mockAiMessages[mockAiMessages.length - 1]?.actions,
+      usage: { input_tokens: 120, output_tokens: 40, total_tokens: 160 },
+      quota: mockAiQuota,
+      turn_id: turnId,
+    }
+  },
+  getAiChatProgress(turnId: string): AiChatProgress | null {
+    return mockAiProgress[turnId] || null
+  },
+  getAiChatHistory(_projectId = '', sessionId = ''): AiChatHistory {
+    return {
+      ok: true,
+      session_id: sessionId || mockAiSessionId,
+      messages: [...mockAiMessages],
+    }
+  },
+  resetAiChat(_projectId = '', _sessionId = ''): AiChatHistory {
+    mockAiMessages = []
+    mockAiSessionId = ''
+    mockAiProgress = {}
+    return { ok: true, session_id: '', messages: [] }
+  },
+  cancelAiChat(_sessionId: string): { ok: boolean } {
+    return { ok: true }
   },
 
   // ---- 音频编辑器（浏览器开发环境模拟）----

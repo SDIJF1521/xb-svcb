@@ -27,7 +27,7 @@ describe('application localization', () => {
 
   it('only translates complete known UI phrases and preserves whitespace', () => {
     setLocale('en-US')
-    expect(translateUiText('  选择模型  ')).toBe('  Choose Model  ')
+    expect(translateUiText('  选择模型  ')).toBe('  Choose model  ')
     expect(translateUiText('用户作品名称')).toBe('用户作品名称')
     expect(translateUiText('// 我的作品')).toBe('// My Works')
   })
@@ -43,6 +43,45 @@ describe('application localization', () => {
     expect(translateUiText('已导入 3 个音频资源')).toBe('3件の音声をインポートしました')
     expect(translateUiText('插件包超过 20 MB 限制')).toBe('Plugin package exceeds the 20 MB limit')
   })
+
+  it('translates the editor toolbar for English and Japanese layouts', () => {
+    setLocale('en-US')
+    expect([
+      translateUiText('音频编辑工作台'),
+      translateUiText('导入到音轨'),
+      translateUiText('工程与角色'),
+      translateUiText('保存到作品'),
+      translateUiText('放弃工程'),
+    ]).toEqual([
+      'Audio Editor',
+      'Import to Track',
+      'Project & Roles',
+      'Save to Works',
+      'Discard Project',
+    ])
+    expect(translateUiText('把当前成品渲染并保存到我的作品'))
+      .toBe('Render the current mix and save it to My Works')
+    expect(translateUiText('执行工具：get_editor_state')).toBe('Running tool: get_editor_state')
+    expect(translateUiText('2 条音轨 · 1 个角色')).toBe('2 tracks · 1 roles')
+    expect(translateUiText('任务')).toBe('Tasks')
+    expect(translateUiText('等待选择')).toBe('Waiting for choice')
+
+    setLocale('ja-JP')
+    expect([
+      translateUiText('音频编辑工作台'),
+      translateUiText('导入到音轨'),
+      translateUiText('工程与角色'),
+      translateUiText('保存到作品'),
+      translateUiText('放弃工程'),
+    ]).toEqual([
+      '音声編集ワークスペース',
+      'トラックにインポート',
+      'プロジェクトとロール',
+      '作品に保存',
+      'プロジェクトを破棄',
+    ])
+  })
+
 
   it('translates editor tabs, plugin status, and multi-model parameters', () => {
     setLocale('en-US')
@@ -108,6 +147,110 @@ describe('application localization', () => {
       'ピッチカーブを解析',
       'モデルを読み込んで歌声を変換',
     ])
+  })
+
+  it('translates AI editor panel, providers, and action summaries', () => {
+    setLocale('en-US')
+    expect(
+      [
+        'AI 音频编辑',
+        '先配置一个 AI 模型',
+        '选择模型',
+        '暂无模型，请先在设置中获取',
+        '正在获取模型…',
+        '保存并获取模型',
+        '刷新模型',
+        '本地用量',
+        '余额查询失败',
+        '查看内置效果器',
+        '读取工程状态',
+      ].map((item) => translateUiText(item)),
+    ).toEqual([
+      'AI Audio Editor',
+      'Configure an AI model first',
+      'Choose model',
+      'No models yet. Fetch them in settings.',
+      'Fetching models…',
+      'Save and fetch models',
+      'Refresh models',
+      'Local usage',
+      'Balance check failed',
+      'Viewed built-in effects',
+      'Read project state',
+    ])
+    expect(translateUiText('DeepSeek 深度求索')).toBe('DeepSeek')
+    expect(translateUiText('AI 助手')).toBe('AI Assistant')
+    expect(
+      [
+        '平衡人声和伴奏的响度',
+        '给当前人声加压缩和一点混响',
+        '分析当前片段的响度和静音',
+        '给当前音轨挂一个 VST3 插件',
+        '把当前角色音高提高 2 个半音',
+      ].map((item) => translateUiText(item)),
+    ).toEqual([
+      'Balance vocal and backing loudness',
+      'Add compression and a little reverb to the current vocal',
+      'Analyze the current clip’s loudness and silence',
+      'Insert a VST3 plugin on the current track',
+      'Raise the current role by 2 semitones',
+    ])
+    expect(
+      [
+        'AI 模型与额度',
+        '厂商',
+        '显示名称',
+        '（必填）',
+        '已保存',
+        '，留空表示不修改',
+        '协议',
+        '模型',
+        '余额查询（可选）',
+        '当前额度',
+        '本地用量',
+        '次请求',
+        '删除',
+        '测试连接',
+        '刷新模型',
+        '保存并获取模型',
+        '新增连接',
+        '打开控制台',
+        '未配置 Key',
+        '已配置 Key',
+      ].map((item) => translateUiText(item)),
+    ).toEqual([
+      'AI models and quota',
+      'Provider',
+      'Display name',
+      '(required)',
+      'Saved',
+      '. Leave blank to keep it.',
+      'Protocol',
+      'Model',
+      'Balance check (optional)',
+      'Current quota',
+      'Local usage',
+      'requests',
+      'Delete',
+      'Test connection',
+      'Refresh models',
+      'Save and fetch models',
+      'New connection',
+      'Open console',
+      'No key',
+      'Key configured',
+    ])
+    expect(translateUiText('扫描 VST3 插件（3 个）')).toBe('Scanned VST3 plugins (3)')
+    expect(translateUiText('片段不存在：clp_1')).toBe('Clip not found: clp_1')
+    expect(translateUiText('工程在 AI 编辑期间被手动修改，已放弃本轮写入；请重新发送指令。'))
+      .toContain('discarded')
+
+    setLocale('ja-JP')
+    expect(translateUiText('AI 音频编辑')).toBe('AI音声編集')
+    expect(translateUiText('正在获取模型…')).toBe('モデル取得中…')
+    expect(translateUiText('平衡人声和伴奏的响度')).toBe('ボーカルと伴奏のラウドネスを揃える')
+    expect(translateUiText('扫描 VST3 插件（3 个）')).toBe('VST3 プラグインを 3 個スキャン')
+    expect(translateUiText('音轨「人声」已锁定')).toBe('トラック「人声」はロックされています')
   })
 
   it('translates API documentation, model hub, and re-inference log copy', () => {
