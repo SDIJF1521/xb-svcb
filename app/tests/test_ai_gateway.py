@@ -319,6 +319,116 @@ def test_list_models_openai_and_gemini() -> None:
     assert [item["id"] for item in gemini_models["models"]] == ["gemini-2.5-pro"]
 
 
+def test_reasoning_effort_maps_to_provider_specific_fields() -> None:
+    seen: dict[str, dict] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        host = request.url.host
+        seen[host] = body
+        if "anthropic" in host:
+            return httpx.Response(
+                200,
+                json={"content": [{"type": "text", "text": "ok"}], "usage": {}},
+            )
+        if "generativelanguage" in host:
+            return httpx.Response(
+                200,
+                json={"candidates": [{"content": {"parts": [{"text": "ok"}]}}]},
+            )
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "ok"}}], "usage": {}},
+        )
+
+    client = gateway(handler)
+
+    openai = normalize_connection({"provider": "openai", "model": "o3-mini"})
+    openai["api_key"] = "k"
+    client.chat(openai, "s", [{"role": "user", "content": "u"}], [], reasoning_effort="max")
+    assert seen["api.openai.com"]["reasoning_effort"] == "high"
+
+    anthropic = normalize_connection({"provider": "anthropic", "model": "claude-sonnet-4-5"})
+    anthropic["api_key"] = "k"
+    client.chat(anthropic, "s", [{"role": "user", "content": "u"}], [], reasoning_effort="high")
+    assert seen["api.anthropic.com"]["thinking"] == {"type": "enabled", "budget_tokens": 8192}
+    assert seen["api.anthropic.com"]["max_tokens"] >= 9216
+
+    gemini = normalize_connection({"provider": "google", "model": "gemini-2.5-pro"})
+    gemini["api_key"] = "k"
+    client.chat(gemini, "s", [{"role": "user", "content": "u"}], [], reasoning_effort="max")
+    assert seen["generativelanguage.googleapis.com"]["generationConfig"]["thinkingConfig"] == {
+        "thinkingBudget": 24576
+    }
+
+
+def test_deepseek_reasoning_effort_and_reasoning_content_round_trip() -> None:
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen.append(body)
+        if len(seen) == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "先读取工程。",
+                                "reasoning_content": "需要先确认工程结构。",
+                                "tool_calls": [
+                                    {
+                                        "id": "call_1",
+                                        "type": "function",
+                                        "function": {"name": "get_editor_state", "arguments": "{}"},
+                                    }
+                                ],
+                            }
+                        }
+                    ],
+                    "usage": {},
+                },
+            )
+        return httpx.Response(200, json={"choices": [{"message": {"content": "完成"}}], "usage": {}})
+
+    client = gateway(handler)
+    connection = deepseek_connection()
+    first = client.chat(
+        connection,
+        "s",
+        [{"role": "user", "content": "u"}],
+        [{"name": "get_editor_state", "description": "state", "parameters": {"type": "object"}}],
+        reasoning_effort="max",
+    )
+    assert seen[0]["reasoning_effort"] == "max"
+    assert seen[0]["thinking"] == {"type": "enabled"}
+    assert first["reasoning"] == "需要先确认工程结构。"
+
+    second_messages = [
+        {"role": "user", "content": "u"},
+        {"role": "assistant", "content": "先读取工程。", "reasoning": first["reasoning"], "tool_calls": first["tool_calls"]},
+        {"role": "tool", "tool_call_id": "call_1", "name": "get_editor_state", "content": "{}"},
+    ]
+    client.chat(connection, "s", second_messages, [], reasoning_effort="high")
+    assistant_payload = next(item for item in seen[1]["messages"] if item.get("role") == "assistant")
+    assert assistant_payload["reasoning_content"] == "需要先确认工程结构。"
+
+
+def test_reasoning_effort_is_ignored_for_non_reasoning_models() -> None:
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}], "usage": {}})
+
+    client = gateway(handler)
+    connection = normalize_connection({"provider": "moonshot", "model": "moonshot-v1-8k"})
+    connection["api_key"] = "k"
+    client.chat(connection, "s", [{"role": "user", "content": "u"}], [], reasoning_effort="high")
+    assert "reasoning_effort" not in seen["body"]
+
+
 def test_secret_codec_roundtrip_and_masking() -> None:
     codec = SecretCodec()
     secret = "sk-very-secret-value"

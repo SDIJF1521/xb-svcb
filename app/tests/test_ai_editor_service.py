@@ -583,6 +583,18 @@ def test_ask_user_pauses_with_choice_and_marks_it_answered() -> None:
                     }
                 ],
             },
+            {
+                "text": "",
+                "tool_calls": [
+                    {
+                        "id": "call_apply_choice",
+                        "name": "apply_editor_commands",
+                        "arguments": {
+                            "commands": [{"action": "update_track", "track_id": "trk_1", "volume": 0.8}]
+                        },
+                    }
+                ],
+            },
             {"text": "好的，按方案继续。", "tool_calls": []},
         ]
     )
@@ -603,15 +615,188 @@ def test_ask_user_pauses_with_choice_and_marks_it_answered() -> None:
     session_id = result["session_id"]
     second = service.chat("edt_ai", "降噪", session_id=session_id)
     assert second["ok"] is True
-    followup_user = [
-        item for item in gateway.calls[-1]["messages"] if item.get("role") == "user"
-    ][-1]["content"]
-    assert "[系统提示]" in followup_user
-    assert "立即按该方案执行实际编辑命令" in followup_user
+    followups = [
+        str(item.get("content"))
+        for item in gateway.calls[-1]["messages"]
+        if item.get("role") == "user"
+    ]
+    assert any("[系统提示]" in item for item in followups)
+    assert any("立即按该方案执行实际编辑命令" in item for item in followups)
     history = service.chat_history("edt_ai", session_id)
     choices = [item.get("choice") for item in history["messages"] if item.get("choice")]
     assert choices and choices[-1]["answered"] is True
     assert choices[-1]["answer"] == "降噪"
+
+
+def test_pitch_summary_includes_note_and_semitone_range() -> None:
+    summary = AiEditorService._pitch_summary(
+        {
+            "median_f0_hz": 220.0,
+            "min_f0_hz": 110.0,
+            "p95_f0_hz": 392.0,
+            "max_f0_hz": 440.0,
+            "high_pitch": False,
+            "spectral_centroid_hz": 2400.0,
+            "high_band_ratio": 0.12,
+        }
+    )
+    assert summary["ok"] is True
+    assert summary["median_note"] == "A3"
+    assert summary["max_note"] == "A4"
+    assert summary["median_hz"] == 220.0
+    assert summary["range_semitones"] == 24.0
+
+
+def test_choice_that_only_inspects_retries_and_then_applies_effect() -> None:
+    gateway = FakeGateway(
+        [
+            {
+                "text": "",
+                "tool_calls": [
+                    {
+                        "id": "call_choice",
+                        "name": "ask_user",
+                        "arguments": {
+                            "question": "要执行哪种方案？",
+                            "options": [
+                                {"label": "执行完整效果链"},
+                                {"label": "只分析不修改"},
+                            ],
+                        },
+                    }
+                ],
+            },
+            {
+                "text": "",
+                "tool_calls": [
+                    {
+                        "id": "call_inspect",
+                        "name": "inspect_vst3_plugin",
+                        "arguments": {"path": FAKE_VST3_PATH},
+                    }
+                ],
+            },
+            {
+                "text": "操作已完成。",
+                "tool_calls": [],
+            },
+            {
+                "text": "",
+                "tool_calls": [
+                    {
+                        "id": "call_apply",
+                        "name": "apply_editor_commands",
+                        "arguments": {
+                            "commands": [
+                                {
+                                    "action": "add_effect",
+                                    "scope": "clip",
+                                    "target_id": "clp_1",
+                                    "type": "plugin",
+                                    "params_json": json.dumps({"path": FAKE_VST3_PATH}),
+                                }
+                            ]
+                        },
+                    }
+                ],
+            },
+            {"text": "效果链已应用。", "tool_calls": []},
+        ]
+    )
+    editor = FakeEditor(make_project())
+    service = AiEditorService(editor, MemorySettings(), gateway, SecretCodec(), plugins=FakePlugins())
+    service.save_connection({"provider": "deepseek", "api_key": "sk-test", "model": "deepseek-chat"})
+    first = service.chat("edt_ai", "帮我处理")
+    second = service.chat("edt_ai", "执行完整效果链", session_id=first["session_id"])
+    assert second["ok"] is True
+    assert editor.saved == 1
+    clip = editor.project["tracks"][0]["clips"][0]
+    assert clip["effects"][0]["type"] == "plugin"
+    assert any(
+        ("还没有调用任何实际编辑工具" in str(item.get("content")))
+        or ("不能用内置" in str(item.get("content")))
+        for item in gateway.calls[-1]["messages"]
+        if item.get("role") == "user"
+    )
+
+
+def test_plugin_choice_rejects_builtin_only_execution() -> None:
+    gateway = FakeGateway(
+        [
+            {
+                "text": "",
+                "tool_calls": [
+                    {
+                        "id": "call_choice",
+                        "name": "ask_user",
+                        "arguments": {
+                            "question": "用哪套方案？",
+                            "options": [
+                                {"label": "用 Pro-Q 4 执行全套精修"},
+                                {"label": "不要用插件，只用内置效果"},
+                            ],
+                        },
+                    }
+                ],
+            },
+            {
+                "text": "",
+                "tool_calls": [
+                    {
+                        "id": "call_builtin",
+                        "name": "apply_editor_commands",
+                        "arguments": {
+                            "commands": [
+                                {
+                                    "action": "add_effect",
+                                    "scope": "clip",
+                                    "target_id": "clp_1",
+                                    "type": "eq",
+                                    "params_json": json.dumps({"frequency": 250, "gain_db": -1.5, "q": 1.0}),
+                                }
+                            ]
+                        },
+                    }
+                ],
+            },
+            {"text": "操作已完成。", "tool_calls": []},
+            {
+                "text": "",
+                "tool_calls": [
+                    {
+                        "id": "call_plugin",
+                        "name": "apply_editor_commands",
+                        "arguments": {
+                            "commands": [
+                                {
+                                    "action": "add_effect",
+                                    "scope": "clip",
+                                    "target_id": "clp_1",
+                                    "type": "plugin",
+                                    "params_json": json.dumps({"path": FAKE_VST3_PATH}),
+                                }
+                            ]
+                        },
+                    }
+                ],
+            },
+            {"text": "VST3 效果已添加。", "tool_calls": []},
+        ]
+    )
+    editor = FakeEditor(make_project())
+    service = AiEditorService(editor, MemorySettings(), gateway, SecretCodec(), plugins=FakePlugins())
+    service.save_connection({"provider": "deepseek", "api_key": "sk-test", "model": "deepseek-chat"})
+    first = service.chat("edt_ai", "帮我处理")
+    second = service.chat("edt_ai", "用 Pro-Q 4 执行全套精修", session_id=first["session_id"])
+    print("CALLS", len(gateway.calls), [[str(m.get("content"))[:80] for m in c["messages"] if m.get("role") == "user"] for c in gateway.calls])
+    assert second["ok"] is True
+    clip = editor.project["tracks"][0]["clips"][0]
+    assert any(effect.get("type") == "plugin" for effect in clip["effects"])
+    assert any(
+        "不能用内置" in str(item.get("content"))
+        for item in gateway.calls[-1]["messages"]
+        if item.get("role") == "user"
+    )
 
 
 def test_real_editor_save_and_undo_round_trip_for_one_ai_turn() -> None:

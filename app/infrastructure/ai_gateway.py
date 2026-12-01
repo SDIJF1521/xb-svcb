@@ -69,6 +69,25 @@ def _unwrap_error(payload: Any, fallback: str = "") -> str:
     return _text(fallback) or "请求失败"
 
 
+def _reasoning_level(value: Any) -> str:
+    level = _text(value, 12).lower()
+    return level if level in {"low", "high", "max"} else ""
+
+
+def _supports_openai_reasoning(model: str) -> bool:
+    return bool(re.match(r"^(o[1-9]|gpt-5)", model, re.IGNORECASE))
+
+
+def _supports_anthropic_thinking(model: str) -> bool:
+    value = model.casefold()
+    return "claude-3-7" in value or "claude-4" in value or "claude-sonnet-4" in value or "claude-opus-4" in value
+
+
+def _supports_gemini_thinking(model: str) -> bool:
+    value = model.casefold()
+    return "gemini-2.5" in value or "gemini-3" in value
+
+
 def _merge_url(base: str, suffix: str) -> str:
     root = str(base or "").strip().rstrip("/")
     if not root:
@@ -180,15 +199,16 @@ class AiGateway:
         tools: list[dict[str, Any]],
         *,
         max_tokens: int = 4096,
+        reasoning_effort: str = "",
     ) -> dict[str, Any]:
         protocol = _text(connection.get("protocol"), 20).lower() or "openai"
         started = time.perf_counter()
         if protocol == "anthropic":
-            result = self._chat_anthropic(connection, system, messages, tools, max_tokens)
+            result = self._chat_anthropic(connection, system, messages, tools, max_tokens, reasoning_effort)
         elif protocol == "gemini":
-            result = self._chat_gemini(connection, system, messages, tools, max_tokens)
+            result = self._chat_gemini(connection, system, messages, tools, max_tokens, reasoning_effort)
         else:
-            result = self._chat_openai(connection, system, messages, tools, max_tokens)
+            result = self._chat_openai(connection, system, messages, tools, max_tokens, reasoning_effort)
         result["latency_ms"] = int((time.perf_counter() - started) * 1000)
         result.setdefault("usage", {})
         usage = result["usage"]
@@ -321,11 +341,20 @@ class AiGateway:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
         max_tokens: int,
+        reasoning_effort: str = "",
     ) -> dict[str, Any]:
         body: dict[str, Any] = {
             "model": _text(connection.get("model"), 200),
             "messages": self._openai_messages(system, messages),
         }
+        level = _reasoning_level(reasoning_effort)
+        if level and _supports_openai_reasoning(str(body["model"])):
+            # OpenAI 目前使用 low/medium/high；Max 映射到 high。
+            body["reasoning_effort"] = "high" if level == "max" else level
+        elif level and _text(connection.get("provider"), 40).lower() == "deepseek":
+            # DeepSeek 原生支持 low/high/max；thinking 默认开启，显式传入便于兼容。
+            body["reasoning_effort"] = level
+            body["thinking"] = {"type": "enabled"}
         model_name = str(body["model"])
         token_limit = max(64, min(32000, int(max_tokens)))
         # OpenAI 的 o 系列 / gpt-5 只接受 max_completion_tokens；兼容厂商仍用 max_tokens。
@@ -370,6 +399,7 @@ class AiGateway:
         usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
         return {
             "text": text,
+            "reasoning": _text(message.get("reasoning_content") or message.get("reasoning"), 20000),
             "tool_calls": tool_calls,
             "finish_reason": _text(choice.get("finish_reason"), 60),
             "usage": {
@@ -406,6 +436,9 @@ class AiGateway:
                     "role": "assistant",
                     "content": _text(message.get("content"), 200000) or None,
                 }
+                reasoning = _text(message.get("reasoning") or message.get("reasoning_content"), 200000)
+                if reasoning:
+                    item["reasoning_content"] = reasoning
                 if isinstance(calls, list) and calls:
                     item["tool_calls"] = [
                         {
@@ -441,12 +474,18 @@ class AiGateway:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
         max_tokens: int,
+        reasoning_effort: str = "",
     ) -> dict[str, Any]:
         body: dict[str, Any] = {
             "model": _text(connection.get("model"), 200),
             "max_tokens": max(64, min(32000, int(max_tokens))),
             "messages": self._anthropic_messages(messages),
         }
+        level = _reasoning_level(reasoning_effort)
+        if level and _supports_anthropic_thinking(str(body["model"])):
+            budget = {"low": 2048, "high": 8192, "max": 16384}[level]
+            body["thinking"] = {"type": "enabled", "budget_tokens": budget}
+            body["max_tokens"] = max(int(body["max_tokens"]), min(32000, budget + 1024))
         if system:
             body["system"] = system
         if tools:
@@ -455,12 +494,18 @@ class AiGateway:
         payload = self._post_json(url, body, _headers(connection, "anthropic"))
         content = payload.get("content")
         text_parts: list[str] = []
+        thinking_parts: list[str] = []
+        thinking_blocks: list[dict[str, Any]] = []
         tool_calls: list[dict[str, Any]] = []
         if isinstance(content, list):
             for block in content:
                 if not isinstance(block, dict):
                     continue
-                if block.get("type") == "text" and isinstance(block.get("text"), str):
+                if block.get("type") == "thinking":
+                    if isinstance(block.get("thinking"), str):
+                        thinking_parts.append(block["thinking"])
+                    thinking_blocks.append(dict(block))
+                elif block.get("type") == "text" and isinstance(block.get("text"), str):
                     text_parts.append(block["text"])
                 elif block.get("type") == "tool_use":
                     arguments = block.get("input")
@@ -474,6 +519,8 @@ class AiGateway:
         usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
         return {
             "text": "".join(text_parts),
+            "thinking": "".join(thinking_parts),
+            "thinking_blocks": thinking_blocks,
             "tool_calls": tool_calls,
             "finish_reason": _text(payload.get("stop_reason"), 60),
             "usage": {
@@ -498,6 +545,9 @@ class AiGateway:
             role = _text(message.get("role"), 20)
             if role == "assistant":
                 blocks: list[dict[str, Any]] = []
+                for block in message.get("thinking_blocks") or []:
+                    if isinstance(block, dict) and block.get("type") == "thinking":
+                        blocks.append(dict(block))
                 text = _text(message.get("content"), 200000)
                 if text:
                     blocks.append({"type": "text", "text": text})
@@ -538,6 +588,7 @@ class AiGateway:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
         max_tokens: int,
+        reasoning_effort: str = "",
     ) -> dict[str, Any]:
         model = _text(connection.get("model"), 200)
         if not model:
@@ -552,6 +603,10 @@ class AiGateway:
             "contents": self._gemini_contents(messages),
             "generationConfig": {"maxOutputTokens": max(64, min(32000, int(max_tokens)))},
         }
+        level = _reasoning_level(reasoning_effort)
+        if level and _supports_gemini_thinking(model):
+            budget = {"low": 1024, "high": 8192, "max": 24576}[level]
+            body["generationConfig"]["thinkingConfig"] = {"thinkingBudget": budget}
         if system:
             body["systemInstruction"] = {"parts": [{"text": system}]}
         gemini_tools = _gemini_tools(tools)

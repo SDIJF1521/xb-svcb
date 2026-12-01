@@ -1828,6 +1828,7 @@ export interface AiChatPayload {
   connection_id?: string
   model?: string
   turn_id?: string
+  reasoning_effort?: 'low' | 'high' | 'max' | ''
   context?: AiEditorContextPayload
 }
 

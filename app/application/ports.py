@@ -435,6 +435,7 @@ class AiGatewayPort(Protocol):
         tools: list[dict[str, Any]],
         *,
         max_tokens: int = 4096,
+        reasoning_effort: str = "",
     ) -> dict[str, Any]: ...
 
     def list_models(self, connection: dict[str, Any]) -> dict[str, Any]: ...

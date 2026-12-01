@@ -53,6 +53,15 @@
         >
           <el-option v-for="item in modelOptions" :key="item" :label="item" :value="item" />
         </el-select>
+        <el-select
+          v-model="reasoningEffort"
+          class="reasoning-select"
+          :title="t('推理等级')"
+          :disabled="busy"
+          @change="onReasoningChange"
+        >
+          <el-option v-for="item in reasoningOptions" :key="item.value" :label="item.label" :value="item.value" />
+        </el-select>
         <el-dropdown
           v-if="(status?.connections?.length || 0) > 1"
           trigger="click"
@@ -169,21 +178,26 @@
       </div>
 
       <div class="ai-composer">
-        <el-input
-          v-model="input"
-          type="textarea"
-          :rows="3"
-          resize="none"
-          maxlength="8000"
-          :placeholder="t('例如：把当前片段的人声降噪并加一点混响，再挂一个 Pro-Q 3 修掉 3kHz 的齿音…')"
-          @keydown.enter.exact.prevent="send()"
-        />
-        <div class="composer-actions">
-          <span class="composer-hint">{{ t('Enter 发送 · Shift+Enter 换行') }}</span>
-          <el-button v-if="busy" round class="ghost-btn" @click="stop">{{ stopping ? t('停止中…') : t('停止') }}</el-button>
-          <el-button v-else round class="cta-btn" :disabled="!canSend" @click="send()">
-            <el-icon class="el-icon--left"><Promotion /></el-icon>{{ t('发送') }}
-          </el-button>
+        <div class="composer-inner">
+          <div class="composer-shell">
+            <el-input
+              v-model="input"
+              class="composer-input"
+              type="textarea"
+              :autosize="{ minRows: 2, maxRows: 8 }"
+              resize="none"
+              maxlength="8000"
+              :placeholder="t('例如：把当前片段的人声降噪并加一点混响，再挂一个 Pro-Q 3 修掉 3kHz 的齿音…')"
+              @keydown.enter.exact.prevent="send()"
+            />
+            <div class="composer-actions">
+              <span class="composer-hint">{{ t('Enter 发送 · Shift+Enter 换行') }}</span>
+              <el-button v-if="busy" round class="ghost-btn" @click="stop">{{ stopping ? t('停止中…') : t('停止') }}</el-button>
+              <el-button v-else round class="cta-btn composer-send" :disabled="!canSend" @click="send()">
+                <el-icon class="el-icon--left"><Promotion /></el-icon>{{ t('发送') }}
+              </el-button>
+            </div>
+          </div>
         </div>
       </div>
     </template>
@@ -384,6 +398,8 @@ const status = ref<AiEditorStatus | null>(null)
 const messages = ref<AiChatMessage[]>([])
 const input = ref('')
 const model = ref('')
+type ReasoningEffort = 'auto' | 'low' | 'high' | 'max'
+const reasoningEffort = ref<ReasoningEffort>('auto')
 const sessionId = ref('')
 const busy = ref(false)
 const stopping = ref(false)
@@ -480,6 +496,12 @@ const usageText = computed(() => {
 const canSend = computed(
   () => !!props.project && !!activeConnection.value && !!model.value && !!input.value.trim() && !busy.value && !modelsLoading.value,
 )
+const reasoningOptions = computed(() => [
+  { value: 'auto', label: t('自动') },
+  { value: 'low', label: t('低') },
+  { value: 'high', label: t('高') },
+  { value: 'max', label: t('最高') },
+])
 const quickPrompts = computed(() =>
   [
     '平衡人声和伴奏的响度',
@@ -511,11 +533,41 @@ function scrollToBottom() {
   })
 }
 
+function reasoningStorageKey(connectionId: string) {
+  return `xb-ai-reasoning-${connectionId}`
+}
+
+function loadReasoningEffort(connectionId: string) {
+  if (!connectionId) {
+    reasoningEffort.value = 'auto'
+    return
+  }
+  try {
+    const saved = localStorage.getItem(reasoningStorageKey(connectionId))
+    reasoningEffort.value = saved === 'low' || saved === 'high' || saved === 'max' ? saved : 'auto'
+  } catch {
+    reasoningEffort.value = 'auto'
+  }
+}
+
+function onReasoningChange(value: unknown) {
+  const next = String(value || 'auto')
+  reasoningEffort.value = next === 'low' || next === 'high' || next === 'max' ? next : 'auto'
+  const connectionId = activeConnection.value?.id
+  if (!connectionId) return
+  try {
+    localStorage.setItem(reasoningStorageKey(connectionId), reasoningEffort.value)
+  } catch {
+    // 本地存储不可用时只影响记忆，不影响本轮请求。
+  }
+}
+
 async function loadStatus(autoFetchModels = true) {
   try {
     status.value = await api.getAiEditorStatus()
     const connection = activeConnection.value
     if (connection) {
+      loadReasoningEffort(connection.id)
       const models = connection.models || []
       model.value = models.includes(status.value?.active?.model || '')
         ? (status.value?.active?.model || '')
@@ -852,6 +904,7 @@ async function send(textOverride?: string) {
       connection_id: activeConnection.value?.id || '',
       model: model.value,
       turn_id: turnId,
+      reasoning_effort: reasoningEffort.value === 'auto' ? '' : reasoningEffort.value,
       context: {
         selection: props.selection || {},
         playhead: props.getPlayhead?.() ?? 0,
@@ -1243,10 +1296,13 @@ function openDocs() {
 }
 .ai-model-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) 92px auto;
   gap: 8px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--xb-border);
+}
+.reasoning-select {
+  width: 92px;
 }
 .model-select {
   min-width: 0;
@@ -1669,6 +1725,9 @@ function openDocs() {
   display: flex;
   align-items: center;
   gap: 6px;
+  width: 100%;
+  max-width: 900px;
+  margin: 0 auto;
   padding: 8px 14px 0;
   flex-wrap: wrap;
 }
@@ -1692,7 +1751,10 @@ function openDocs() {
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  margin: 0 12px 8px;
+  width: 100%;
+  max-width: 900px;
+  margin: 0 auto 8px;
+  padding: 0 14px;
   color: var(--xb-muted);
   font-size: 9.5px;
   line-height: 1.45;
@@ -1706,27 +1768,61 @@ function openDocs() {
 .ai-composer {
   padding: 10px 14px 14px;
   display: grid;
-  gap: 8px;
+  gap: 0;
   border-top: 1px solid var(--xb-border);
 }
-.ai-composer :deep(.el-textarea__inner) {
-  border-radius: 12px;
-  background: rgba(var(--xb-fill-rgb), 0.05);
+.composer-inner {
+  width: 100%;
+  max-width: 900px;
+  margin: 0 auto;
+}
+.composer-shell {
+  display: grid;
+  gap: 4px;
+  padding: 7px 8px 6px;
   border: 1px solid var(--xb-border);
+  border-radius: 15px;
+  background: rgba(var(--xb-fill-rgb), 0.04);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+}
+.composer-shell:focus-within {
+  border-color: rgba(var(--xb-primary-rgb), 0.55);
+  background: rgba(var(--xb-fill-rgb), 0.055);
+  box-shadow: 0 0 0 3px rgba(var(--xb-primary-rgb), 0.08);
+}
+.composer-input :deep(.el-textarea__inner) {
+  min-height: 44px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
   color: var(--xb-text);
   box-shadow: none;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.6;
+}
+.composer-input :deep(.el-textarea__inner:focus) {
+  box-shadow: none;
 }
 .composer-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding: 2px 4px 1px;
 }
 .composer-hint {
   color: var(--xb-muted);
   font-size: 10px;
+}
+.composer-send {
+  height: 32px;
+  padding: 0 14px;
+}
+.ai-messages {
+  width: 100%;
+  max-width: 980px;
+  margin-inline: auto;
 }
 .ghost-btn,
 .cta-btn {

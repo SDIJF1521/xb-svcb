@@ -978,6 +978,85 @@ class FfmpegTool:
             return result
         return result
 
+    def measure_audio_stats(self, source: Path) -> dict[str, Any]:
+        """测量 RMS、峰值、波峰因数、DC 偏置、噪声底等客观指标。"""
+        result: dict[str, Any] = {
+            "ok": False,
+            "rms_db": None,
+            "peak_db": None,
+            "crest_factor_db": None,
+            "dc_offset": None,
+            "noise_floor_db": None,
+            "flat_factor": None,
+            "samples": None,
+            "clipping": False,
+        }
+        if not self.ffmpeg or not source.is_file():
+            return result
+        command = [
+            self.ffmpeg,
+            "-hide_banner",
+            "-nostats",
+            "-i",
+            str(source),
+            "-af",
+            "astats=metadata=1:reset=0",
+            "-f",
+            "null",
+            "-",
+        ]
+        try:
+            measured = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=300,
+                **config.subprocess_no_window(),
+            )
+        except (OSError, subprocess.SubprocessError):
+            return result
+        if measured.returncode != 0:
+            return result
+        output = f"{measured.stdout or ''}\n{measured.stderr or ''}"
+        overall_at = output.rfind("Overall")
+        if overall_at < 0:
+            return result
+        overall = output[overall_at:]
+
+        def number(label: str) -> float | None:
+            match = re.search(rf"{re.escape(label)}:\s*(-?(?:inf|nan|\d+(?:\.\d+)?))", overall, re.IGNORECASE)
+            if not match:
+                return None
+            try:
+                value = float(match.group(1))
+            except ValueError:
+                return None
+            return round(value, 3) if math.isfinite(value) else None
+
+        peak_db = number("Peak level dB")
+        rms_db = number("RMS level dB")
+        crest_db = round(peak_db - rms_db, 3) if peak_db is not None and rms_db is not None else None
+        dc_offset = number("DC offset")
+        noise_floor = number("Noise floor dB")
+        flat_factor = number("Flat factor")
+        samples_match = re.search(r"Number of samples:\s*(\d+)", overall)
+        result.update(
+            {
+                "ok": True,
+                "rms_db": rms_db,
+                "peak_db": peak_db,
+                "crest_factor_db": crest_db,
+                "dc_offset": dc_offset,
+                "noise_floor_db": noise_floor,
+                "flat_factor": flat_factor,
+                "samples": int(samples_match.group(1)) if samples_match else None,
+                "clipping": bool(peak_db is not None and peak_db > 0.0),
+            }
+        )
+        return result
+
     def mix_vocals(
         self, inputs: list[Path], dst: Path, sample_rate: int = 44100
     ) -> bool:

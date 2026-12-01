@@ -51,6 +51,29 @@ AI 面板参考 DSH 的交互，提供三类可见反馈：
 - **选择卡片**：模型需要用户在明确方案中做决定时调用 `ask_user` 工具，返回 2-4 个选项；本轮暂停并展示卡片，用户点击后直接把选项作为下一条消息继续。历史记录会保留问题和已选项。
 - **逐字呈现**：回复返回后先清空再按块渲染（尊重 `prefers-reduced-motion`），配合任务流水形成持续反馈；当前不是厂商 token 级 SSE，而是任务轮询 + 前端逐字呈现。
 
+## 音频参考与 F0
+
+`analyze_audio` 除了 LUFS、真峰值和静音区间，还会分析人声 F0：
+
+- 响度：LUFS、真峰值、LRA、RMS、峰值、波峰因数、DC 偏置、噪声底、是否削波；
+- 音轨/片段：片段列表、角色、音量/静音/锁定、淡入淡出、现有效果链摘要；
+- 人声 F0：最低、中位、P95、最高基频、音名、音域半音数、高频比例/频谱质心；
+- 静音区间和总静音比例。
+
+F0 与统计结果按「音频路径 + 修改时间」缓存，同一片段不会重复分析。AI 在参考音频、角色音高、变调、齿音/高频处理前应优先读取这组数据。F0 分析环境不可用时，响度和静音/统计仍然返回，只有 `pitch.ok=false`。
+
+## 推理等级
+
+模型选择旁提供 `Auto / Low / High / Max` 推理等级，按连接保存在本机：
+
+- **DeepSeek**：OpenAI 兼容格式的 `reasoning_effort: low|high|max`，并显式启用 `thinking`；返回的 `reasoning_content` 会保存到会话并在后续工具调用中回传。
+- **OpenAI o 系列 / GPT-5**：`reasoning_effort: low|high`；`Max` 映射为 `high`。
+- **Anthropic Claude 3.7/4**：开启 extended thinking，Low/High/Max 对应 2048/8192/16384 token budget；thinking blocks 连同 signature 会回传，保证带工具的多轮请求可用。
+- **Gemini 2.5/3**：`thinkingConfig.thinkingBudget` 对应 1024/8192/24576。
+- 非推理模型或无法识别的模型会忽略该设置，避免向不支持的接口发送非法字段。
+
+`Auto` 不显式指定，使用厂商默认行为。
+
 ## Markdown 渲染与前端性能
 
 AI 回复按 Markdown 渲染，但做了性能和安全约束：

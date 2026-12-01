@@ -1034,6 +1034,7 @@ class Api:
             connection_id=str(data.get("connection_id") or ""),
             model=str(data.get("model") or ""),
             turn_id=str(data.get("turn_id") or ""),
+            reasoning_effort=str(data.get("reasoning_effort") or ""),
         )
 
     def get_ai_chat_progress(self, turn_id: str = "") -> dict[str, Any] | None:

@@ -1595,6 +1595,20 @@ class AudioEditorService:
         self._repo.add({**project, "history": [], "future": []})
         return self._public(project)
 
+    def analyze_voice_profile(self, source: Path) -> dict[str, Any]:
+        """分析人声 F0/音域/高频特征，供 AI 参考音频和效果建议使用。"""
+        path = Path(source)
+        if not path.is_file():
+            return {"ok": False, "error": "音频文件不存在"}
+        tool = getattr(self, "_vocal_enhancement", None)
+        if tool is None:
+            return {"ok": False, "error": "F0 分析环境未就绪"}
+        try:
+            profile = tool.analyze(path)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"F0 分析失败：{exc}"}
+        return {"ok": True, **dict(profile or {})}
+
     def save(
         self,
         project: dict[str, Any],

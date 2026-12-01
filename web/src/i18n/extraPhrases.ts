@@ -2052,7 +2052,16 @@ Object.assign(enExtraPhrases, {
     'Your manual edits were kept; this AI result was not applied.',
   '确认期间工程又被修改，AI 结果未应用':
     'The project changed again while confirming, so the AI result was not applied.',
+  'AI 本轮没有实际执行效果链修改，效果器面板不会出现新效果；请重新发送并明确要求添加插件。':
+    'AI did not actually modify the effect chain in this turn, so no new effects were added. Please resend and explicitly ask it to add the plugins.',
+  'AI 本轮没有添加任何 VST3 插件效果。请重新发送并要求“用 VST3 插件（如 Pro-Q 4）添加效果”，不要用内置效果替代。':
+    'AI did not add any VST3 plugin effect in this turn. Please resend and ask it to add effects with VST3 plugins (for example Pro-Q 4) instead of built-in effects.',
   '任务': 'Tasks',
+  '推理等级': 'Reasoning level',
+  '自动': 'Auto',
+  '低': 'Low',
+  '高': 'High',
+  '最高': 'Max',
   '最大化面板': 'Maximize panel',
   '还原面板': 'Restore panel',
   '等待选择': 'Waiting for choice',
@@ -2106,7 +2115,16 @@ Object.assign(jaExtraPhrases, {
     '手動の変更を残しました。今回の AI 結果は適用していません。',
   '确认期间工程又被修改，AI 结果未应用':
     '確認中にプロジェクトが再び変更されたため、AI の結果は適用していません。',
+  'AI 本轮没有实际执行效果链修改，效果器面板不会出现新效果；请重新发送并明确要求添加插件。':
+    '今回の AI はエフェクトチェーンを実際に変更していないため、新しいエフェクトは追加されていません。もう一度、プラグイン追加を明示して送信してください。',
+  'AI 本轮没有添加任何 VST3 插件效果。请重新发送并要求“用 VST3 插件（如 Pro-Q 4）添加效果”，不要用内置效果替代。':
+    '今回の AI は VST3 プラグイン効果を追加していません。VST3 プラグイン（例：Pro-Q 4）でエフェクトを追加するよう、もう一度明示して送信してください。',
   '任务': 'タスク',
+  '推理等级': '推論レベル',
+  '自动': '自動',
+  '低': '低',
+  '高': '高',
+  '最高': '最大',
   '最大化面板': 'パネルを最大化',
   '还原面板': 'パネルを元に戻す',
   '等待选择': '選択待ち',
@@ -2184,6 +2202,8 @@ const aiEnDynamicRules: DynamicRule[] = [
   [/^VST3 插件不存在：(.+)$/u, 'VST3 plugin not found: $1'],
   [/^分析片段响度与静音$/u, 'Analyzed clip loudness and silence'],
   [/^分析音轨响度与静音$/u, 'Analyzed track loudness and silence'],
+  [/^分析片段响度、静音与 F0\/音域$/u, 'Analyzed clip loudness, silence, F0 and range'],
+  [/^分析音轨响度、静音与 F0\/音域$/u, 'Analyzed track loudness, silence, F0 and range'],
   [/^执行 (\d+) 条编辑命令$/u, 'Executed $1 editor commands'],
   [/^渲染工程为 (.+)$/u, 'Rendered project as $1'],
   [/^渲染音轨为 (.+)$/u, 'Rendered track as $1'],
@@ -2229,6 +2249,8 @@ const aiJaDynamicRules: DynamicRule[] = [
   [/^VST3 插件不存在：(.+)$/u, 'VST3 プラグインがありません：$1'],
   [/^分析片段响度与静音$/u, 'クリップのラウドネスと無音を分析'],
   [/^分析音轨响度与静音$/u, 'トラックのラウドネスと無音を分析'],
+  [/^分析片段响度、静音与 F0\/音域$/u, 'クリップのラウドネス・無音・F0・音域を分析'],
+  [/^分析音轨响度、静音与 F0\/音域$/u, 'トラックのラウドネス・無音・F0・音域を分析'],
   [/^执行 (\d+) 条编辑命令$/u, '$1 件の編集コマンドを実行'],
   [/^渲染工程为 (.+)$/u, 'プロジェクトを $1 でレンダリング'],
   [/^渲染音轨为 (.+)$/u, 'トラックを $1 でレンダリング'],
