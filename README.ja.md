@@ -160,27 +160,31 @@ app\.venv\Scripts\python.exe app\main.py --dev
 
 ## アーキテクチャ
 
-デスクトップUIとFastAPIは、同じPythonアプリケーションコアを共有します。負荷の高いモデルと音声ツールは、独立したWorkerプロセスで実行されます。
+デスクトップUIとFastAPIは、同じPythonアプリケーションコアを共有します。負荷の高いモデルと音声ツールは、独立したWorkerプロセス、子プロセス、またはネイティブプロセスで実行されます。
 
-```mermaid
-flowchart LR
-    USER[デスクトップユーザー] --> UI[Vue 3 + pywebview]
-    CLIENT[外部クライアント] --> HTTP[FastAPI]
-    UI --> BRIDGE[Bridge API]
-    HTTP --> FACADE[API facade]
-    BRIDGE --> FACADE
-    FACADE --> APP[Application services]
-    APP --> QUEUE[推論キュー]
-    QUEUE --> ROUTER[EngineRegistry]
-    ROUTER --> SVC[So-VITS-SVC worker]
-    ROUTER --> RVC[RVC worker]
-    ROUTER --> SEED[SeedVC worker]
-    ROUTER --> DDSP[DDSP-SVC worker]
-    APP --> UVR[UVR worker]
-    APP --> VOCAL[ボーカル強化 worker]
-    APP --> FFMPEG[FFmpeg]
-    APP <--> DATA[.xb_svcb ユーザーデータ]
-```
+<p align="center">
+  <img src="docs/archify/xb-svcb-system.architecture.svg" width="100%" alt="XB-SVCB システム構成図" />
+</p>
+
+> `docs/archify/xb-svcb-system.architecture.json` から生成：静止画 [`.svg`](docs/archify/xb-svcb-system.architecture.svg)、ガイド付きビューと説明カード付きの[`.html`](docs/archify/xb-svcb-system.architecture.html)。
+
+接続の意味:
+
+| 接続 | 役割 |
+| --- | --- |
+| デスクトップユーザー -> Vue + pywebview | 楽曲、モデル、パラメーターを選び、タスク状態を確認します。 |
+| 外部クライアント -> FastAPI | HTTPでファイル送信、タスク作成、進捗確認、成果物取得を行います。既定では無効です。 |
+| Vue -> Bridge API | pywebview経由でPythonメソッドを呼び出します。 |
+| FastAPI -> Bridge API | HTTP層はデスクトップ入口と同じ`Api`とユースケースサービスを再利用します。 |
+| Bridge API -> ユースケース層 | 作品、変換、モデル、エディター、AI編集、リアルタイム、ストア、プラグインへ振り分けます。 |
+| ユースケース層 -> 推論キュー | 通常タスクとエディターの部分再推論が同じ直列キューを共有し、GPUメモリのピークを抑えます。 |
+| 推論キュー -> EngineRegistry | モデルの`framework`からアダプターを選択します。 |
+| EngineRegistry -> モデルWorker | 分離インタープリターで推論し、checkpointはWorker内でのみ読み込みます。 |
+| ユースケース層 -> 分離 / 強化 / FFmpeg | ボーカル分離、残響除去、強化、ミックス、変換、波形生成を実行します。 |
+| ユースケース層 -> プラグイン実行環境 / VST3 Host | プラグインのアクションはWorker、VST3はネイティブプロセスで実行します。 |
+| AI編集アシスタント -> AIサービス | `AiGateway`経由で外部モデルを呼び、ドメインコマンドだけを生成してファイルを直接変更しません。 |
+| モデルWorker -> モデル資産 / runtime.json | checkpointを読み込み、`runtime.json`から実際のインタープリターを決めます。 |
+| ユースケース層 <-> `.xb_svcb` | モデル記録、タスク、作品、編集プロジェクト、プラグインデータ、設定、ログ、キャッシュを保存します。 |
 
 メインプロセスはデスクトップシェル、API、処理の調整のみを担当し、すべてのモデルを一つのPythonプロセスには読み込みません。`runtime.json`が各コンポーネントと実際のインタープリターを対応付けます。
 

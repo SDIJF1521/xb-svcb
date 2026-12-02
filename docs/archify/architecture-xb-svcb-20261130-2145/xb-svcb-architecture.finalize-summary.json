@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "C:\\Users\\Lkpap\\Desktop\\porject\\翻唱工具\\.archify\\architecture-xb-svcb-20261130-2145\\candidate.json",
+    "sha256": "df55c0cada11c505f8b6b6f59e19307f518b4946cda7ab01f57c0919b59164fa",
+    "bytes": 12955
+  },
+  "artifact": {
+    "path": "C:\\Users\\Lkpap\\Desktop\\porject\\翻唱工具\\.archify\\architecture-xb-svcb-20261130-2145\\xb-svcb-architecture.html",
+    "sha256": "aa7728c5008c619aa3aa9e57c037a151275340c46d07443b5fda1db0a908433e",
+    "bytes": 885829
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "C:\\Users\\Lkpap\\Desktop\\porject\\翻唱工具\\.archify\\architecture-xb-svcb-20261130-2145\\xb-svcb-architecture.finalize.json",
+    "summaryReceipt": "C:\\Users\\Lkpap\\Desktop\\porject\\翻唱工具\\.archify\\architecture-xb-svcb-20261130-2145\\xb-svcb-architecture.finalize-summary.json",
+    "browserCheckReceipt": "C:\\Users\\Lkpap\\Desktop\\porject\\翻唱工具\\.archify\\architecture-xb-svcb-20261130-2145\\xb-svcb-architecture.browser-check.json"
+  },
+  "update": {
+    "status": "update_available",
+    "installedVersion": "3.2.0",
+    "availableVersion": "3.3.2",
+    "releaseNotes": "https://github.com/tt-a1i/archify/releases/tag/v3.3.2",
+    "severity": "normal",
+    "summary": "Includes archify-pr in default installs, adds offline in-page update notices with Agent prompts, speeds slow update checks, and polishes PR diagrams.",
+    "checkedAt": "2026-11-30T13:56:06.725Z",
+    "source": "cache",
+    "noticeRequired": true,
+    "noticeText": "Archify update: 3.2.0 → 3.3.2. A previous check at 2026-11-30T13:56:06.725Z found a newer release. Release notes: https://github.com/tt-a1i/archify/releases/tag/v3.3.2. Would you like me to update Archify?",
+    "eventKey": "archify@sha256:932d915f83fdbf44796cc6b20b085455a763491306e1b8dee92047e11dddc0ea"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 8368,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  },
+  "visualReviewRecommendation": {
+    "action": "inspect-route-readability",
+    "signals": {
+      "resolvedCrossovers": 1
+    },
+    "reason": "Automated gates passed, but crossings or detours still need perceptual review before claiming visual quality.",
+    "affectedRoutes": {
+      "crossings": [
+        {
+          "left": {
+            "id": "convsvc-engines",
+            "from": "convsvc",
+            "to": "engines",
+            "label": "推理",
+            "collectionIndex": 13,
+            "artifactIndex": 14
+          },
+          "right": {
+            "id": "convsvc-enhance",
+            "from": "convsvc",
+            "to": "enhance",
+            "label": "增强",
+            "collectionIndex": 14,
+            "artifactIndex": 15
+          },
+          "point": [
+            339,
+            611
+          ],
+          "sharedNode": "convsvc"
+        }
+      ],
+      "detours": [],
+      "truncated": false
+    },
+    "hints": [
+      "bridge has 4 relationships facing its right side, which fits 3 ports: make that side at least 74px, or move some of those neighbours so they face another side of bridge.",
+      "convsvc → engines and convsvc → enhance cross next to convsvc: move node engines or enhance so the two reach convsvc from different sides (for example one level with it, one directly above or below it)."
+    ],
+    "repair": "Trace these relationships at the desktop viewport. For Architecture, use references/architecture-layout-repair.md: reflow a blocked main path or tangled connected scene, and repair an isolated defect locally only when the surrounding composition is accepted. Preserve all semantic content and user-fixed geometry. Rerun finalize once after the edit."
+  }
+}

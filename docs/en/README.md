@@ -16,7 +16,7 @@ All current Markdown documentation under `docs/` is available in English. Releas
 
 ## Contributors
 
-- [Layering constraints (DDD)](ddd-architecture.md): dependency rules, ports and adapters, the composition root and placement guidance for new features; enforced by `app/tests/test_architecture.py`.
+- [Layering constraints (DDD)](../ddd-architecture.md): dependency rules, ports and adapters, the composition root and placement guidance for new features; enforced by `app/tests/test_architecture.py`.
 - [System architecture](architecture.md): responsibilities and connections between the Python backend, Vue frontend, workers, queues, models, and audio tools.
 - [Startup and inference flow](startup-chain.md): application startup, normal jobs, and real-time processing.
 - [Development and release](development.md): repository layout, tests, frontend builds, JUCE host, and installer builds.
@@ -33,9 +33,10 @@ All current Markdown documentation under `docs/` is available in English. Releas
 
 ## Architecture Artifacts
 
-- [System architecture diagram](../archify/xb-svcb-system.architecture.html)
-- [System architecture JSON](../archify/xb-svcb-system.architecture.json)
-- [Startup and inference sequence diagram](../archify/xb-svcb-startup-inference.sequence.html)
+- [System architecture diagram](../archify/xb-svcb-system.architecture.html): five lanes, isolation boundaries, and explanatory cards; the source data is `archify/xb-svcb-system.architecture.json`.
+- [System architecture SVG](../archify/xb-svcb-system.architecture.svg): static version of the same diagram; the root README embeds this file.
+- [Startup and inference sequence diagram](../archify/xb-svcb-startup-inference.sequence.html) ([static SVG](../archify/xb-svcb-startup-inference.sequence.svg)): startup, cover job, and editor / AI editing phases; the source data is `archify/xb-svcb-startup-inference.sequence.json`.
+- After editing the JSON, run `python docs/archify/render.py` to regenerate both the HTML and the SVG. `python docs/archify/render.py --check` only validates the layout (overlapping nodes, edges crossing nodes, overflowing text) and works well as a pre-commit check.
 
 ## Release Notes
 

@@ -18,8 +18,8 @@
 
 ## 2. 后端装配
 
-`app/composition.py` 的 `build_api()` 是组合根：先创建基础设施适配器（FFmpeg、UVR、PyMSS、各引擎、JSON 仓储、主题媒体/音频导入/工作文件/编辑器工程存储、数据目录搬运），
-再用它们注入 `app/application/` 的用例服务（作品、转换、模型、编辑器与渲染、实时、插件、媒体、数据维护），最后装成 `api/bridge.py` 的 `Api` 外观。
+`app/composition.py` 的 `build_api()` 是组合根：先创建基础设施适配器（FFmpeg、UVR、PyMSS、各引擎、JSON 仓储、主题媒体/音频导入/工作文件/编辑器工程存储、数据目录搬运、AI 网关与密钥保护），
+再用它们注入 `app/application/` 的用例服务（作品、转换、模型、模型站与工作流商城、编辑器与渲染、AI 编辑、实时、插件、媒体、数据维护），最后装成 `api/bridge.py` 的 `Api` 外观。
 用例服务只依赖 `application/ports.py` 声明的端口，不再 import 基础设施；Vue 调用的 `window.pywebview.api.*` 方法最终进入这些用例服务。
 
 分层红线与端口清单见[分层架构约束（DDD）](ddd-architecture.md)，由 `app/tests/test_architecture.py` 自动校验。
@@ -50,6 +50,7 @@ FastAPI 是可选入口。用户在应用内手动启动后，Uvicorn 在 GUI �
 - 多模型任务先解析歌词或时间轴，把片段分配给一个或多个模型。
 - 每个模型在自己的引擎环境中生成对应人声，再由应用服务按时间轴合并和交叉淡化。
 - 编辑器的局部重推理只重新处理目标片段，随后刷新波形、缓存和工程撤销记录。
+- AI 编辑助手把自然语言转成领域工程命令（片段/音轨/角色/效果/VST3 节点），命令由编辑器用例执行并保存，AI 本身不改文件。
 - VST3 效果器通过 native/juce-vst3-host 与 Python 音频服务衔接，不进入模型干声推理过程。
 
 ## 5. 实时任务

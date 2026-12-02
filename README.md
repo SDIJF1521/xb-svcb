@@ -182,48 +182,11 @@ app\.venv\Scripts\python.exe app\main.py --dev
 
 ## 系统架构
 
-XB-SVCB 的核心原则是：桌面 UI 和 FastAPI 共用同一套 Python 业务核心，重型模型与音频工具通过隔离 Worker 执行。
+XB-SVCB 的核心原则是：桌面 UI 和 FastAPI 共用同一套 Python 业务核心，重型模型与音频工具通过隔离 Worker、子进程或原生进程执行。
 
-```mermaid
-flowchart LR
-    USER[桌面用户] --> UI[Vue 3 + pywebview]
-    CLIENT[外部客户端] --> HTTP[FastAPI]
-    UI --> BRIDGE[Bridge API]
-    HTTP --> FACADE[Api Facade]
-    BRIDGE --> FACADE
-    FACADE --> APP[Application Services]
-    APP --> QUEUE[推理队列]
-    QUEUE --> ROUTER[EngineRegistry]
-    ROUTER --> SVC[So-VITS-SVC Worker]
-    ROUTER --> RVC[RVC Worker]
-    ROUTER --> SEED[SeedVC Worker]
-    ROUTER --> DDSP[DDSP-SVC Worker]
-    APP --> UVR[UVR Worker]
-    APP --> VOCAL[Vocal Enhancement Worker]
-    APP --> FFMPEG[FFmpeg]
-    APP <--> DATA[.xb_svcb 用户数据]
-    SVC -.-> ASSETS[随包模型资产]
-    RVC -.-> ASSETS
-    SEED -.-> ASSETS
-    DDSP -.-> ASSETS
-    UVR -.-> ASSETS
-```
-
-上图中各连接的含义：
-
-| 连接                                         | 作用                                                          |
-| -------------------------------------------- | ------------------------------------------------------------- |
-| 桌面用户 → Vue + pywebview                  | 用户选择歌曲、模型、参数，并查看任务状态。                    |
-| 外部客户端 → FastAPI                        | 通过 HTTP 上传文件、创建任务、查询进度和下载结果。            |
-| Vue → Bridge API                            | 前端通过 pywebview 调用 Python 方法。                         |
-| FastAPI → Api Facade                        | HTTP 层复用桌面入口使用的同一个业务契约。                     |
-| Api Facade → Application Services           | 将请求分发到模型、作品、转换、编辑器和插件等业务服务。        |
-| Application Services → 推理队列             | 统一管理普通任务，控制任务状态和 GPU 资源占用。               |
-| 推理队列 → EngineRegistry                   | 根据模型的 framework 选择对应的引擎适配器。                   |
-| EngineRegistry → 模型 Worker                | 启动独立 Python 环境中的实际推理进程。                        |
-| Application Services → UVR / Vocal / FFmpeg | 执行分离、增强、转码、混音和导出等音频处理。                  |
-| Worker → 随包模型资产                       | 优先读取本地 checkpoint、声码器和 F0 模型，缺失时才联网获取。 |
-| Application Services ↔ .xb_svcb             | 保存模型记录、任务、作品、编辑工程、设置、日志和缓存。        |
+<p align="center">
+  <img src="docs/archify/xb-svcb-ai-dark.svg" width="100%" alt="XB-SVCB 系统架构图" />
+</p>
 
 主程序环境只负责桌面壳、API 和业务编排，不会把所有模型权重加载到同一个 Python 进程。模型 Worker 通过 <code>runtime.json</code> 路由到实际解释器：CUDA126/CUDA128 使用 <code>runtimes/core-</code> 与 <code>runtimes/svc-</code>；ROCm 10 的 SVC/RVC/Vocal 使用 <code>runtimes/svc-rocm10</code>，其余组件和 CPU/DirectML 采用隔离环境。详细的 Python 后端、启动链路和模型加载时机见：
 

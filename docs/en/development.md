@@ -105,6 +105,11 @@ Upload the EXE and every BIN part for a release. See `installer/README.md` for r
 - Keep only the project overview, quick start, and documentation links in the root README.
 - Maintain API details only in `docs/api.md` and its translations.
 - Prefer `docs/plugins/` for plugin documentation; the legacy single-file guide remains for compatibility and full-text search.
-- Store architecture source data in `docs/archify/*.json`; HTML files are deliverable viewing artifacts.
+- Store architecture source data in `docs/archify/*.json` (edited by hand). The HTML (interactive) and SVG (static, embedded in the README) files are rendered from it, so do not edit them directly. Regenerate and validate after changing the source:
+
+      python docs/archify/render.py
+      python docs/archify/render.py --check
+
+  `--check` reports overlapping nodes, edges crossing nodes, and overflowing text; `render.py` only needs the standard library and works offline.
 - Keep version notes in `docs/release-notes/`; the README links only the current version. Starting with v0.1.0, maintain matching Simplified Chinese, `.en.md`, and `.ja.md` release notes for every release.
 - Update the corresponding documents when startup behavior, directories, environment names, or API contracts change.

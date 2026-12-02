@@ -2,20 +2,29 @@
 
 # 系统架构
 
-XB-SVCB 是一个本地优先的桌面应用。前端负责交互和状态展示，Python 负责业务编排，重型模型和音频工具通过隔离 Worker 执行。
+XB-SVCB 是一个本地优先的桌面应用。前端负责交互和状态展示，Python 负责业务编排，重型模型和音频工具通过隔离 Worker、子进程或原生进程执行。
 
 ## 总体结构
 
-    桌面用户 -> pywebview + Vue 3 -> Api Facade -> Application Services
-    外部客户端 -> FastAPI -----------------------> Api Facade
-                                                      |
-                                          串行推理队列 / 本地数据
-                                                      |
-                             UVR -> EngineRegistry -> Model Worker -> FFmpeg
-                                                      |
-                                               离线模型资产
+    入口
+      桌面用户 ──▶ pywebview + Vue 3 ──▶ Bridge API
+      外部客户端 ──▶ FastAPI（可选，复用同一个 Api）
+            │
+            ▼
+    用例层 app/application（只依赖 application/ports.py 声明的端口）
+      作品 / 转换 / 模型 · 编辑器 / 渲染 · AI 编辑助手 · 实时翻唱 · 商城 / 插件 / 媒体
+            │                    │                      │
+            ▼                    ▼                      ▼
+    运行时（独立解释器、子进程或原生进程）
+      串行推理队列 → EngineRegistry → 模型 Worker ×4（So-VITS-SVC / RVC / SeedVC / DDSP）
+      分离 Worker（UVR / PyMSS，可常驻）· 增强与音高 Worker · FFmpeg（混音 / 转码 / 波形）
+      插件运行时（受限 iframe + Python Worker）· JUCE VST3 Host（原生进程）
+            │
+            ▼
+    数据与资产
+      .xb_svcb 用户数据 · assets/models 离线模型 · engines/ 引擎源码 · runtimes/ 运行时 · runtime.json
 
-也可以打开[带连接解释的系统架构图](archify/xb-svcb-system.architecture.html)查看完整布局和说明卡片。
+也可以打开[带连接解释的系统架构图](archify/xb-svcb-system.architecture.html)查看完整布局和说明卡片，或查看[启动与推理时序图](archify/xb-svcb-startup-inference.sequence.html)。
 
 ## 连接说明
 
@@ -23,16 +32,19 @@ XB-SVCB 是一个本地优先的桌面应用。前端负责交互和状态展示
 | --- | --- |
 | 桌面用户 -> pywebview + Vue | 用户选择音频、模型、设备和推理参数，并查看任务状态。 |
 | 外部客户端 -> FastAPI | 通过 HTTP 上传音频、创建任务、查询进度和下载成品。服务默认关闭。 |
-| Vue -> Api Facade | 前端通过 window.pywebview.api 调用 Python 方法。 |
-| FastAPI -> Api Facade | HTTP 层复用桌面桥接使用的 Api，避免重复实现业务规则。 |
-| Api Facade -> Application Services | 将界面或 HTTP 请求分发给作品、模型、转换、编辑器等用例服务。 |
-| Application Services -> 串行推理队列 | 创建任务并排队执行，控制 GPU 显存峰值和任务状态。 |
+| Vue -> Bridge API | 前端通过 window.pywebview.api 调用 Python 方法。 |
+| FastAPI -> Bridge API | HTTP 层复用桌面桥接使用的同一个 Api，避免重复实现业务规则。 |
+| Bridge API -> 用例服务 | 将界面或 HTTP 请求分发给作品、转换、模型、编辑器、AI 编辑、实时、商城与插件等用例服务。 |
+| 用例服务 -> 串行推理队列 | 普通任务与编辑器局部重推理共用同一条队列，控制 GPU 显存峰值和任务状态。 |
 | 串行推理队列 -> EngineRegistry | 根据模型的 framework 选择 So-VITS-SVC、RVC、SeedVC 或 DDSP-SVC 适配器。 |
-| Application Services -> UVR Worker | 执行人声与伴奏分离、去混响等前置处理。 |
-| EngineRegistry -> Model Worker | 启动或复用隔离 Worker；真正的 checkpoint 加载发生在 Worker 内。 |
-| Model Worker -> 离线模型资产 | 读取主模型、底模、F0、声码器和框架配置。 |
-| Application Services -> Vocal Enhancement | 按任务配置执行可选的人声修复、对齐、修音和母带增强。 |
-| Model Worker -> FFmpeg | 表示推理结果进入后处理和最终混音流程；FFmpeg 的实际调用由业务流程编排。 |
+| EngineRegistry -> 模型 Worker | 启动或复用隔离 Worker；真正的 checkpoint 加载发生在 Worker 内。 |
+| 用例服务 -> 分离 Worker | 执行人声与伴奏分离、去混响等前置处理；实时模式保持常驻。 |
+| 用例服务 -> 增强与音高 Worker | 按任务配置执行人声增强、F0、高音与 MIDI 音高处理。 |
+| 用例服务 -> FFmpeg | 标准化、LUFS 平衡、混音、转码、波形生成与成品导出。 |
+| 用例服务 -> 插件运行时 / VST3 Host | 插件页面运行在受限 iframe、Python 动作在独立 Worker；VST3 效果器经原生宿主进程加载。 |
+| AI 编辑助手 -> AI Gateway | 经 AiGateway 调用 OpenAI 兼容 / Anthropic / Gemini，只产出领域命令，不直接改文件。 |
+| 模型 Worker -> 离线模型资产 | 读取主模型、底模、F0、声码器和框架配置，并按 runtime.json 选择实际解释器。 |
+| 用例服务 -> 本地用户数据 | 保存模型记录、作品、编辑工程、插件数据、设置、日志和缓存。 |
 
 ## 分层契约
 
@@ -61,18 +73,18 @@ XB-SVCB 是一个本地优先的桌面应用。前端负责交互和状态展示
 
 ### app/application/
 
-用例和业务编排层，包含模型管理、工作流商城（`workflow_hub_service` 负责分页搜索、预览、上传、下载与 PyMSS 依赖同步）、作品管理、音乐资源、音频编辑（`audio_editor_service` 负责工程/片段/插件会话，`editor_render_service` 负责渲染与波形）、媒体试听导出、拖拽音频导入、主题媒体、数据目录维护、实时翻唱、插件（`plugin_service` 与 `plugin_market`）和转换任务等服务。
+用例和业务编排层，包含模型管理、工作流商城（`workflow_hub_service` 负责分页搜索、预览、上传、下载与 PyMSS 依赖同步）、作品管理、音乐资源、音频编辑（`audio_editor_service` 负责工程/片段/插件会话，`editor_render_service` 负责渲染与波形）、AI 编辑助手（`ai_editor_service` 负责连接/额度/会话与工具循环）、媒体试听导出、拖拽音频导入、主题媒体、数据目录维护、实时翻唱、插件（`plugin_service` 与 `plugin_market`）和转换任务等服务。
 
 普通推理任务在 conversion_service.py 中进入串行队列；成品混音按测量到的 LUFS 平衡人声与伴奏。
 本层只依赖 `application/ports.py` 声明的端口，不 import 基础设施。
 
 ### app/domain/
 
-保存编辑工程、任务、模型等领域对象和枚举，以及工作流商城清单规则（`workflow_manifest.py`：清单校验、节点图收敛、PyMSS 依赖与来源信息），尽量不依赖 pywebview、FastAPI 或具体 AI 框架。
+保存编辑工程、任务、模型等领域对象和枚举，工作流商城清单规则（`workflow_manifest.py`：清单校验、节点图收敛、PyMSS 依赖与来源信息），AI 厂商目录与可调用的工程命令（`ai_providers.py`、`ai_editor_commands.py`），尽量不依赖 pywebview、FastAPI 或具体 AI 框架。
 
 ### app/infrastructure/
 
-负责文件存储、路径、FFmpeg、系统音频、UVR、F0、模型引擎适配和 Worker 进程。svc_engine.py、rvc_engine.py、seedvc_engine.py、ddsp_engine.py 是框架适配入口；RVC 适配器加载 `engines/rvc` 内置的官方推理栈，不再依赖第三方 `rvc-python`。工作流商城的 ModelScope 搜索、清单读取与子进程上传位于 `workflow_hub_client.py`，实现 `WorkflowHubGateway` 端口。
+负责文件存储、路径、FFmpeg、系统音频、UVR、F0、模型引擎适配和 Worker 进程。svc_engine.py、rvc_engine.py、seedvc_engine.py、ddsp_engine.py 是框架适配入口；RVC 适配器加载 `engines/rvc` 内置的官方推理栈，不再依赖第三方 `rvc-python`。工作流商城的 ModelScope 搜索、清单读取与子进程上传位于 `workflow_hub_client.py`，实现 `WorkflowHubGateway` 端口；AI 厂商线协议与余额解析在 `ai_gateway.py`，API Key 保护在 `secret_codec.py`，VST3 宿主在 `juce_vst3_host.py`。
 
 ### web/
 

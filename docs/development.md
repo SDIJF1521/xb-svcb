@@ -116,6 +116,11 @@ CUDA 包使用 Git 外部保存的共享核心材料时，构建命令需要额�
 - 根 README 只放项目概览、快速开始和文档链接。
 - API 细节只维护在 docs/api.md。
 - 插件内容优先维护在 docs/plugins/，旧版单文件指南仅作兼容和全文搜索。
-- 架构源数据放在 docs/archify/*.json，HTML 是可交付查看产物。
+- 架构源数据放在 docs/archify/*.json（人工维护），HTML（可交互）与 SVG（静态内嵌，README 用这份）都由它渲染出来，不要手改。改完源数据后重新生成并自检：
+
+      python docs/archify/render.py
+      python docs/archify/render.py --check
+
+  `--check` 会报告节点重叠、连线穿过节点和文字溢出；`render.py` 只依赖标准库，不需要浏览器或联网。
 - 版本更新说明统一放在 `docs/release-notes/`，README 只链接当前版本。从 v0.1.0 开始，每版同步维护简体中文主文件、`.en.md` 和 `.ja.md` 三份内容一致的发布说明。
 - 修改启动流程、目录结构、环境名称或 API 合同时同步更新对应文档。

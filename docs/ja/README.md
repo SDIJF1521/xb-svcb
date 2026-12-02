@@ -16,7 +16,7 @@
 
 ## 開発者向け
 
-- [レイヤー制約（DDD）](ddd-architecture.md): 層の依存ルール、ポートとアダプタ、構成ルート、新機能の配置指針。`app/tests/test_architecture.py`が検証します。
+- [レイヤー制約（DDD）](../ddd-architecture.md): 層の依存ルール、ポートとアダプタ、構成ルート、新機能の配置指針。`app/tests/test_architecture.py`が検証します。
 - [システムアーキテクチャ](architecture.md): Pythonバックエンド、Vueフロントエンド、Worker、キュー、モデル、音声ツールの責務と接続。
 - [起動と推論の流れ](startup-chain.md): アプリ起動、通常タスク、リアルタイム処理。
 - [開発とリリース](development.md): リポジトリ構成、テスト、フロントエンドビルド、JUCE Host、インストーラー作成。
@@ -33,9 +33,10 @@
 
 ## アーキテクチャ資料
 
-- [システムアーキテクチャ図](../archify/xb-svcb-system.architecture.html)
-- [システムアーキテクチャJSON](../archify/xb-svcb-system.architecture.json)
-- [起動・推論シーケンス図](../archify/xb-svcb-startup-inference.sequence.html)
+- [システムアーキテクチャ図](../archify/xb-svcb-system.architecture.html)：5つのレーン、分離境界、説明カード付き。元データは`archify/xb-svcb-system.architecture.json`です。
+- [システムアーキテクチャ SVG](../archify/xb-svcb-system.architecture.svg)：同じ図の静止画版で、ルートREADMEはこちらを直接埋め込みます。
+- [起動・推論シーケンス図](../archify/xb-svcb-startup-inference.sequence.html)（[静止画SVG](../archify/xb-svcb-startup-inference.sequence.svg)）：起動、カバータスク、エディターとAI編集の3段階。元データは`archify/xb-svcb-startup-inference.sequence.json`です。
+- JSONを変更したら`python docs/archify/render.py`でHTMLとSVGを再生成します。`python docs/archify/render.py --check`はレイアウト検証のみ（ノードの重なり、ノードを貫通する接続線、文字のはみ出し）を行うので、コミット前の確認に使えます。
 
 ## リリースノート
 

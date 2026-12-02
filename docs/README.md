@@ -32,9 +32,10 @@
 
 ## 架构图与生成产物
 
-- [系统架构图](archify/xb-svcb-system.architecture.html)
-- [系统架构图 JSON](archify/xb-svcb-system.architecture.json)
-- [启动与推理时序图](archify/xb-svcb-startup-inference.sequence.html)
+- [系统架构图](archify/xb-svcb-system.architecture.html)：五层布局、隔离边界和连接说明卡片；源数据是 `archify/xb-svcb-system.architecture.json`。
+- [系统架构图 SVG](archify/xb-svcb-system.architecture.svg)：同一张图的静态版本，根目录 README 直接内嵌这一份。
+- [启动与推理时序图](archify/xb-svcb-startup-inference.sequence.html)（[SVG 静态版](archify/xb-svcb-startup-inference.sequence.svg)）：启动装配、翻唱任务、编辑器与 AI 编辑三段时序；源数据是 `archify/xb-svcb-startup-inference.sequence.json`。
+- 改完 JSON 后运行 `python docs/archify/render.py` 重新生成 HTML 与 SVG；`python docs/archify/render.py --check` 只做布局校验（节点重叠、连线穿过节点、文字溢出），可放进提交前自检。
 
 ## 版本记录
 

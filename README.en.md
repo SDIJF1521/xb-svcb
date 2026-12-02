@@ -160,27 +160,31 @@ Real-time system-audio mode supports one RVC or SeedVC model. It captures mixed 
 
 ## Architecture
 
-The desktop UI and FastAPI interface share the same Python application core. Heavy models and audio tools execute in isolated worker processes.
+The desktop UI and FastAPI interface share the same Python application core. Heavy models and audio tools execute in isolated worker processes, subprocesses, or a native process.
 
-```mermaid
-flowchart LR
-    USER[Desktop user] --> UI[Vue 3 + pywebview]
-    CLIENT[External client] --> HTTP[FastAPI]
-    UI --> BRIDGE[Bridge API]
-    HTTP --> FACADE[API facade]
-    BRIDGE --> FACADE
-    FACADE --> APP[Application services]
-    APP --> QUEUE[Inference queue]
-    QUEUE --> ROUTER[EngineRegistry]
-    ROUTER --> SVC[So-VITS-SVC worker]
-    ROUTER --> RVC[RVC worker]
-    ROUTER --> SEED[SeedVC worker]
-    ROUTER --> DDSP[DDSP-SVC worker]
-    APP --> UVR[UVR worker]
-    APP --> VOCAL[Vocal enhancement worker]
-    APP --> FFMPEG[FFmpeg]
-    APP <--> DATA[.xb_svcb user data]
-```
+<p align="center">
+  <img src="docs/archify/xb-svcb-system.architecture.svg" width="100%" alt="XB-SVCB system architecture" />
+</p>
+
+> Rendered from `docs/archify/xb-svcb-system.architecture.json`: static [`.svg`](docs/archify/xb-svcb-system.architecture.svg); interactive version with guided views and cards [`.html`](docs/archify/xb-svcb-system.architecture.html).
+
+How to read the connections:
+
+| Connection | Purpose |
+| --- | --- |
+| Desktop user -> Vue + pywebview | Pick songs, models, and parameters, and follow task state. |
+| External client -> FastAPI | Upload files, create tasks, query progress, and download results over HTTP. The service is disabled by default. |
+| Vue -> Bridge API | Call Python methods through pywebview. |
+| FastAPI -> Bridge API | The HTTP layer reuses the same `Api` and the same use-case services as the desktop entry point. |
+| Bridge API -> use cases | Dispatch to works, conversion, models, editor, AI editing, real-time cover, hub, and plugin services. |
+| Use cases -> inference queue | Normal jobs and editor re-inference share one serial queue to bound peak GPU memory. |
+| Inference queue -> EngineRegistry | Select the adapter from the model's `framework`. |
+| EngineRegistry -> model workers | Start inference in an isolated interpreter; checkpoints are only loaded inside the worker. |
+| Use cases -> separation / enhancement / FFmpeg | Vocal separation, dereverb, enhancement, mixing, transcoding, and waveform generation. |
+| Use cases -> plugin runtime / VST3 host | Plugin actions run in a worker; VST3 effects load through the native host process. |
+| AI assistant -> AI providers | `AiGateway` calls hosted models and only produces domain commands, never direct file edits. |
+| Model workers -> assets / runtime.json | Read checkpoints and resolve the actual interpreter from `runtime.json`. |
+| Use cases <-> `.xb_svcb` | Store model records, jobs, works, editor projects, plugin data, settings, logs, and caches. |
 
 The main process owns the desktop shell, API, and application orchestration. It does not load every model into one Python process. `runtime.json` maps each component to its actual interpreter.
 

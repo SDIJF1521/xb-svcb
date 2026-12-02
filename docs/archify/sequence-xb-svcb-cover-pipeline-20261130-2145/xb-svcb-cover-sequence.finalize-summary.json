@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "sequence",
+  "quality": "showcase",
+  "specification": {
+    "path": "C:\\Users\\Lkpap\\Desktop\\porject\\翻唱工具\\.archify\\sequence-xb-svcb-cover-pipeline-20261130-2145\\candidate.json",
+    "sha256": "2fd1e5f0360651c9b2ab468a384a8c23a1935e292c5c0eef6723188a3760837c",
+    "bytes": 8065
+  },
+  "artifact": {
+    "path": "C:\\Users\\Lkpap\\Desktop\\porject\\翻唱工具\\.archify\\sequence-xb-svcb-cover-pipeline-20261130-2145\\xb-svcb-cover-sequence.html",
+    "sha256": "7cf03cf4f1b286495c0e19e1dc7c252db5a673cb8bbf0e4823b2a273713262b0",
+    "bytes": 858120
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "C:\\Users\\Lkpap\\Desktop\\porject\\翻唱工具\\.archify\\sequence-xb-svcb-cover-pipeline-20261130-2145\\xb-svcb-cover-sequence.finalize.json",
+    "summaryReceipt": "C:\\Users\\Lkpap\\Desktop\\porject\\翻唱工具\\.archify\\sequence-xb-svcb-cover-pipeline-20261130-2145\\xb-svcb-cover-sequence.finalize-summary.json",
+    "browserCheckReceipt": "C:\\Users\\Lkpap\\Desktop\\porject\\翻唱工具\\.archify\\sequence-xb-svcb-cover-pipeline-20261130-2145\\xb-svcb-cover-sequence.browser-check.json"
+  },
+  "update": {
+    "status": "update_available",
+    "installedVersion": "3.2.0",
+    "availableVersion": "3.3.2",
+    "releaseNotes": "https://github.com/tt-a1i/archify/releases/tag/v3.3.2",
+    "severity": "normal",
+    "summary": "Includes archify-pr in default installs, adds offline in-page update notices with Agent prompts, speeds slow update checks, and polishes PR diagrams.",
+    "checkedAt": "2026-11-30T13:56:06.725Z",
+    "source": "cache",
+    "noticeRequired": true,
+    "noticeText": "Archify update: 3.2.0 → 3.3.2. A previous check at 2026-11-30T13:56:06.725Z found a newer release. Release notes: https://github.com/tt-a1i/archify/releases/tag/v3.3.2. Would you like me to update Archify?",
+    "eventKey": "archify@sha256:932d915f83fdbf44796cc6b20b085455a763491306e1b8dee92047e11dddc0ea"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 6572,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  }
+}
