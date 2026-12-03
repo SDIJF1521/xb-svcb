@@ -1854,7 +1854,14 @@ class AudioEditorService:
         return self._plugin_host.status()
 
     def inspect_effect_plugin(self, path: str) -> dict[str, Any]:
-        return self._plugin_host.inspect_plugin(path)
+        result = self._plugin_host.inspect_plugin(path)
+        if result.get("ok"):
+            plugin = result.get("plugin") if isinstance(result.get("plugin"), dict) else {}
+            # 前端/AI 只需要元数据与参数；插件完整 state 可能是数百 KB。
+            plugin.pop("state", None)
+            plugin.pop("parameter_values", None)
+            result["plugin"] = plugin
+        return result
 
     def open_effect_plugin_editor(
         self,

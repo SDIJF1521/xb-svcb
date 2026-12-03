@@ -943,6 +943,38 @@ def test_vst3_parameter_display_value_maps_to_normalized() -> None:
     assert tool_result["mapped"][0]["normalized"] == 0.25
 
 
+def test_choice_to_audition_without_edits_is_not_an_error() -> None:
+    gateway = FakeGateway(
+        [
+            {
+                "text": "",
+                "tool_calls": [
+                    {
+                        "id": "call_choice",
+                        "name": "ask_user",
+                        "arguments": {
+                            "question": "齿音还想怎么处理？",
+                            "options": [
+                                {"label": "先这样，我试听"},
+                                {"label": "继续压低齿音"},
+                            ],
+                        },
+                    }
+                ],
+            },
+            {"text": "保持当前设置，直接试听即可。", "tool_calls": []},
+        ]
+    )
+    editor = FakeEditor(make_project())
+    service = AiEditorService(editor, MemorySettings(), gateway, SecretCodec(), plugins=FakePlugins())
+    service.save_connection({"provider": "deepseek", "api_key": "sk-test", "model": "deepseek-chat"})
+    first = service.chat("edt_ai", "先处理一下")
+    second = service.chat("edt_ai", "先这样，我试听", session_id=first["session_id"])
+    assert second["ok"] is True
+    assert second["message"].startswith("保持当前设置")
+    assert editor.saved == 0
+
+
 def test_real_editor_save_and_undo_round_trip_for_one_ai_turn() -> None:
     project = make_project()
     project["waveform_cache"] = {"clp_1|64": [0.1, 0.2]}

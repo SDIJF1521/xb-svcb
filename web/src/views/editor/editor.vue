@@ -582,12 +582,44 @@
                       <el-icon><FolderAdd /></el-icon>
                     </button>
                   </div>
-                  <input
-                    :value="pluginParamJson(effect)"
-                    :disabled="!effectScopeEditable"
-                    placeholder='{"gain":0.5}'
-                    @change="setPluginParamJson(effect, $event)"
-                  />
+                  <div class="plugin-parameters">
+                    <div class="plugin-parameters-head">
+                      <span>{{ translateUiText('参数') }}</span>
+                      <span v-if="pluginParametersLoading(effect)" class="plugin-parameters-status">{{ translateUiText('读取中…') }}</span>
+                      <button :disabled="!effectScopeEditable" @click="togglePluginRawJson(effect.id)">
+                        {{ pluginRawJsonOpen[effect.id] ? translateUiText('隐藏 JSON') : translateUiText('原始 JSON') }}
+                      </button>
+                    </div>
+                    <div v-if="pluginParameters(effect).length" class="plugin-parameter-list">
+                      <div v-for="param in pluginParameters(effect)" :key="param.id || param.index" class="plugin-parameter-row">
+                        <div class="plugin-parameter-label">
+                          <span>{{ param.name || param.id }}</span>
+                          <b>{{ pluginParameterText(effect, param) }}</b>
+                        </div>
+                        <input
+                          type="range"
+                          min="0"
+                          max="1"
+                          step="0.0001"
+                          :value="pluginParameterValue(effect, param)"
+                          :disabled="!effectScopeEditable || !effect.enabled"
+                          @pointerdown="pushHistory"
+                          @input="onPluginParameterInput(effect, param, $event)"
+                          @change="flushLiveControlSave"
+                        />
+                      </div>
+                    </div>
+                    <div v-else class="plugin-parameters-empty">
+                      {{ pluginParametersLoading(effect) ? translateUiText('读取中…') : (pluginParameterError(effect) || translateUiText('暂无参数信息')) }}
+                    </div>
+                    <input
+                      v-if="pluginRawJsonOpen[effect.id]"
+                      :value="pluginParamJson(effect)"
+                      :disabled="!effectScopeEditable"
+                      placeholder='{"gain":0.5}'
+                      @change="setPluginParamJson(effect, $event)"
+                    />
+                  </div>
                   <button
                     class="effect-add-wide"
                     :disabled="!effect.params.path || openingPluginEffectId === effect.id"
@@ -1315,7 +1347,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, onUpdated, ref, shallowRef, watch, type Component } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, onUpdated, reactive, ref, shallowRef, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import {
@@ -1549,6 +1581,22 @@ const activePluginEffectId = ref('')
 const pluginHostStatus = ref<EditorPluginHostStatus | null>(null)
 const pluginInspectResult = ref<EditorPluginInspectResult | null>(null)
 const pluginHostLoading = ref(false)
+interface EditorPluginParameterInfo {
+  id?: string
+  index?: number
+  name?: string
+  value?: number
+  default?: number
+  text?: string
+  discrete?: boolean
+  boolean?: boolean
+  samples?: Array<{ value?: number; text?: string }>
+}
+const pluginParametersByPath = ref<Record<string, EditorPluginParameterInfo[]>>({})
+const pluginParameterLoading = reactive<Record<string, boolean>>({})
+const pluginParameterErrors = reactive<Record<string, string>>({})
+const pluginRawJsonOpen = reactive<Record<string, boolean>>({})
+const pluginInspectPromises = new Map<string, Promise<void>>()
 const pluginWindowSessionId = ref('')
 const openingPluginEffectId = ref('')
 const vst3Plugins = ref<Array<{ name: string; path: string; collection: string }>>([])
@@ -3731,6 +3779,117 @@ function pluginParamJson(effect: EditorClipEffect) {
     return '{}'
   }
 }
+
+function pluginPath(effect: EditorClipEffect) {
+  return String(effect.params?.path || '')
+}
+
+function pluginParameters(effect: EditorClipEffect): EditorPluginParameterInfo[] {
+  return pluginParametersByPath.value[pluginPath(effect)] || []
+}
+
+function pluginParametersLoading(effect: EditorClipEffect) {
+  return !!pluginParameterLoading[pluginPath(effect)]
+}
+
+function pluginParameterError(effect: EditorClipEffect) {
+  return pluginParameterErrors[pluginPath(effect)] || ''
+}
+
+function togglePluginRawJson(effectId: string) {
+  pluginRawJsonOpen[effectId] = !pluginRawJsonOpen[effectId]
+}
+
+async function ensurePluginParameters(path: string) {
+  if (!path || pluginParametersByPath.value[path] || pluginParameterLoading[path]) return
+  const existing = pluginInspectPromises.get(path)
+  if (existing) return existing
+  pluginParameterLoading[path] = true
+  pluginParameterErrors[path] = ''
+  const promise = api.inspectEditorEffectPlugin(path)
+    .then((res) => {
+      if (!res.ok) {
+        pluginParameterErrors[path] = res.error || '插件参数读取失败'
+        return
+      }
+      const raw = res.plugin?.parameters
+      const parameters = Array.isArray(raw)
+        ? raw.filter((item): item is EditorPluginParameterInfo => !!item && typeof item === 'object')
+        : []
+      pluginParametersByPath.value = { ...pluginParametersByPath.value, [path]: parameters }
+      if (!parameters.length) pluginParameterErrors[path] = '插件没有返回可编辑参数'
+    })
+    .catch((error) => {
+      pluginParameterErrors[path] = error instanceof Error ? error.message : '插件参数读取失败'
+    })
+    .finally(() => {
+      pluginParameterLoading[path] = false
+      pluginInspectPromises.delete(path)
+    })
+  pluginInspectPromises.set(path, promise)
+  await promise
+}
+
+function pluginParameterValue(effect: EditorClipEffect, param: EditorPluginParameterInfo) {
+  const parameters = effect.params?.parameters
+  const parameterId = param.id || (param.index != null ? String(param.index) : '')
+  const raw = parameters && typeof parameters === 'object' && parameterId
+    ? (parameters as Record<string, unknown>)[parameterId]
+    : undefined
+  const value = Number(raw ?? param.value ?? param.default ?? 0)
+  return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0
+}
+
+function pluginParameterText(effect: EditorClipEffect, param: EditorPluginParameterInfo) {
+  const value = pluginParameterValue(effect, param)
+  const samples = Array.isArray(param.samples) ? param.samples : []
+  let closest = ''
+  let distance = Number.POSITIVE_INFINITY
+  for (const sample of samples) {
+    const sampleValue = Number(sample?.value)
+    if (!Number.isFinite(sampleValue)) continue
+    const nextDistance = Math.abs(sampleValue - value)
+    if (nextDistance < distance) {
+      distance = nextDistance
+      closest = String(sample?.text || '')
+    }
+  }
+  if (closest) return closest
+  return param.text || value.toFixed(3)
+}
+
+function onPluginParameterInput(effect: EditorClipEffect, param: EditorPluginParameterInfo, event: Event) {
+  if (!effectScopeEditable.value) return
+  const parameterId = param.id || (param.index != null ? String(param.index) : '')
+  if (!parameterId) return
+  const raw = Number((event.target as HTMLInputElement).value)
+  if (!Number.isFinite(raw)) return
+  const parameters = effect.params?.parameters
+  effect.params = {
+    ...(effect.params || {}),
+    parameters: {
+      ...(parameters && typeof parameters === 'object' ? parameters : {}),
+      [parameterId]: Math.min(1, Math.max(0, raw)),
+    },
+  }
+  renderedPath.value = ''
+}
+
+const activePluginPathsKey = computed(() => {
+  const paths = activeEffects.value
+    .filter((effect) => effect.type === 'plugin')
+    .map((effect) => pluginPath(effect))
+    .filter(Boolean)
+  return [...new Set(paths)].join('\n')
+})
+
+watch(
+  activePluginPathsKey,
+  (key) => {
+    for (const path of key.split('\n').filter(Boolean)) void ensurePluginParameters(path)
+  },
+  { immediate: true },
+)
 
 async function setPluginParamJson(effect: EditorClipEffect, e: Event) {
   if (!effectScopeEditable.value) return
@@ -6978,6 +7137,85 @@ onUnmounted(() => {
 .plugin-fields {
   display: grid;
   gap: 8px;
+}
+.plugin-parameters {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--xb-border);
+  border-radius: 8px;
+  background: rgba(var(--xb-fill-rgb), 0.025);
+}
+.plugin-parameters-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--xb-muted);
+  font-size: 11px;
+}
+.plugin-parameters-head > span:first-child {
+  color: var(--xb-text);
+  font-weight: 600;
+}
+.plugin-parameters-status {
+  margin-left: auto;
+  font-size: 10px;
+}
+.plugin-parameters-head button {
+  margin-left: auto;
+  padding: 2px 6px;
+  border: 1px solid var(--xb-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--xb-muted);
+  font-size: 10px;
+  cursor: pointer;
+}
+.plugin-parameters-head button:hover {
+  color: var(--xb-text);
+}
+.plugin-parameter-list {
+  display: grid;
+  gap: 7px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding-right: 3px;
+  scrollbar-width: thin;
+}
+.plugin-parameter-row {
+  display: grid;
+  gap: 3px;
+}
+.plugin-parameter-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  color: var(--xb-muted);
+  font-size: 11px;
+}
+.plugin-parameter-label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plugin-parameter-label b {
+  flex: 0 0 auto;
+  color: var(--xb-text);
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  font-size: 11px;
+  font-weight: 500;
+}
+.plugin-parameter-row input[type='range'] {
+  width: 100%;
+  margin: 0;
+}
+.plugin-parameters-empty {
+  padding: 4px 0;
+  color: var(--xb-muted);
+  font-size: 10px;
+  line-height: 1.4;
 }
 .plugin-library-row {
   display: grid;
