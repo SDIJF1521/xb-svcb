@@ -121,7 +121,7 @@ class Api:
         editor = getattr(self, "_editor", None)
         if editor is not None:
             editor.set_ui_locale(_UI_LOCALE)
-        listener = self._ui_locale_listener
+        listener = getattr(self, "_ui_locale_listener", None)
         if listener is not None:
             try:
                 listener(_UI_LOCALE)
