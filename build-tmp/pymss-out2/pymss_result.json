@@ -1,1 +1,0 @@
-{"vocals": "build-tmp\\pymss-out2\\pymss_vocals.wav", "instrumental": "build-tmp\\pymss-out2\\pymss_instrumental.wav", "removed_harmony": null, "device": "cpu", "target_stem": "vocals", "stems": [{"name": "instrumental", "path": "build-tmp\\pymss-out2\\pymss_instrumental.wav"}, {"name": "vocals", "path": "build-tmp\\pymss-out2\\pymss_vocals.wav"}]}

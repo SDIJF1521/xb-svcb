@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable
 from datetime import datetime, timezone
 import re
 import secrets
@@ -3945,7 +3946,22 @@ class HttpApiServer:
         self._server: uvicorn.Server | None = None
         self._thread: threading.Thread | None = None
         self._last_error = ""
+        # 桌面入口用它在服务启停时切换托盘模式（API 运行期间关闭窗口只隐藏）。
+        self._state_listener: Callable[[bool], None] | None = None
         self._ensure_config()
+
+    def set_state_listener(self, listener: Callable[[bool], None] | None) -> None:
+        """注册服务运行状态回调；回调在启停线程中执行，必须是非阻塞的。"""
+        self._state_listener = listener
+
+    def _emit_state(self, running: bool | None = None) -> None:
+        listener = self._state_listener
+        if listener is None:
+            return
+        try:
+            listener(self._is_running() if running is None else running)
+        except Exception:  # noqa: BLE001 - 状态通知失败不应影响服务本身
+            pass
 
     @staticmethod
     def _normalize_domain(value: Any) -> str:
@@ -4173,6 +4189,7 @@ class HttpApiServer:
     def start(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         with self._lock:
             if self._is_running():
+                self._emit_state(True)
                 return {**self.status(), "ok": True, "message": "API 服务已在运行"}
             if payload:
                 configured = self.configure(payload)
@@ -4211,6 +4228,7 @@ class HttpApiServer:
         while time.monotonic() < deadline:
             with self._lock:
                 if self._server and self._server.started:
+                    self._emit_state()
                     return {**self.status(), "ok": True, "message": "API 服务已启动"}
                 if not self._thread or not self._thread.is_alive():
                     break
@@ -4219,6 +4237,8 @@ class HttpApiServer:
             if not self._last_error:
                 self._last_error = "API 服务启动超时"
             self._request_stop()
+        self._emit_state(False)
+        with self._lock:
             return {**self.status(), "ok": False, "error": self._last_error}
 
     def _run(self) -> None:
@@ -4230,6 +4250,7 @@ class HttpApiServer:
         except Exception as exc:  # noqa: BLE001 - 转为可在桌面页显示的启动错误
             with self._lock:
                 self._last_error = f"API 服务异常退出：{exc}"
+            self._emit_state(False)
 
     def stop(self) -> dict[str, Any]:
         with self._lock:
@@ -4238,7 +4259,9 @@ class HttpApiServer:
             if not self._is_running() and not thread_alive:
                 self._server = None
                 self._thread = None
-                return {**self.status(), "ok": True, "message": "API 服务已停止"}
+                result = {**self.status(), "ok": True, "message": "API 服务已停止"}
+                self._emit_state(False)
+                return result
             self._request_stop()
         if thread and thread is not threading.current_thread():
             thread.join(timeout=5.0)
@@ -4250,12 +4273,14 @@ class HttpApiServer:
             if stopped:
                 self._server = None
                 self._thread = None
-            return {
+            result = {
                 **self.status(),
                 "ok": stopped,
                 "message": "API 服务已停止" if stopped else "API 服务停止超时",
                 **({} if stopped else {"error": "API 服务停止超时"}),
             }
+        self._emit_state(False)
+        return result
 
     def _request_stop(self) -> None:
         if self._server:

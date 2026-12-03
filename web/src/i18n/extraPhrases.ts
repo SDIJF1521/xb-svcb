@@ -292,6 +292,7 @@ export const enExtraPhrases: Record<string, string> = {
 
   // API access.
   'FastAPI 服务默认关闭，只在本次软件运行期间由你手动启用。': 'The FastAPI service is off by default and must be started manually for the current app session.',
+  'API 服务运行期间软件处于托盘模式：关闭窗口只会隐藏到系统托盘，请在托盘菜单中选择「退出 XB-SVCB」结束软件。': 'While the API service runs, the app stays in tray mode: closing the window only hides it to the system tray. Choose "Exit XB-SVCB" from the tray menu to quit.',
   '启动服务': 'Start Service',
   '停止服务': 'Stop Service',
   '保存配置': 'Save Configuration',
@@ -1091,6 +1092,7 @@ export const jaExtraPhrases: Record<string, string> = {
   '无法加载这个 MV 文件': 'このMVファイルを読み込めません', '歌词 API 请求失败': '歌詞APIリクエストに失敗しました',
   '歌词搜索失败': '歌詞検索に失敗しました', '自定义 MV': 'カスタムMV',
   'API 接入': 'API連携', '服务运行中': 'サービス稼働中', '服务已停止': 'サービス停止中',
+  'API 服务运行期间软件处于托盘模式：关闭窗口只会隐藏到系统托盘，请在托盘菜单中选择「退出 XB-SVCB」结束软件。': 'APIサービス稼働中はアプリがトレイモードになります。ウィンドウを閉じてもシステムトレイに隠れるだけで、終了するにはトレイメニューの「XB-SVCB を終了」を選んでください。',
   '启动服务': 'サービスを開始', '停止服务': 'サービスを停止', '保存配置': '設定を保存', '推理环境状态': '推論環境の状態',
   '复制地址': 'アドレスをコピー', '连通性测试': '接続テスト', '添加密钥': 'キーを追加', '编辑 API Key': 'APIキーを編集',
   '添加 API Key': 'APIキーを追加', '复制 API 密钥': 'APIキーをコピー', '显示 API 密钥': 'APIキーを表示', '隐藏 API 密钥': 'APIキーを隠す',

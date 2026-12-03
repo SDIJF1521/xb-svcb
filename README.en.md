@@ -192,6 +192,8 @@ The main process owns the desktop shell, API, and application orchestration. It 
 
 FastAPI is disabled by default. Open **Library → API Access** in the application, configure its bind address, port, and API key, and start the service manually.
 
+While the API service is running the app stays in tray mode: closing the main window only hides it to the system tray and the service keeps running in the background. Choose **Exit XB-SVCB** from the tray menu to quit the app and stop the service.
+
 The API supports model management, single-model and multi-model inference, batch jobs, streamed uploads, progress and history queries, presets, result downloads, and Audio Editor Lite project operations. The desktop UI and HTTP clients use the same application services and task queue. See the [English API guide](docs/en/api.md) for the endpoint reference.
 
 ## Plugin System

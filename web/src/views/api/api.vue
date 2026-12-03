@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <div class="api-page">
     <header class="page-head">
       <div>
@@ -31,6 +31,11 @@
         </el-button>
       </div>
     </header>
+
+    <p v-if="status.running" class="tray-notice">
+      <el-icon><Monitor /></el-icon>
+      <span>{{ translateUiText('API 服务运行期间软件处于托盘模式：关闭窗口只会隐藏到系统托盘，请在托盘菜单中选择「退出 XB-SVCB」结束软件。') }}</span>
+    </p>
 
     <section class="control-band" data-guide="api-service">
       <div class="section-title">
@@ -262,6 +267,7 @@ import {
   Delete,
   Edit,
   Hide,
+  Monitor,
   Plus,
   CopyDocument,
   DocumentChecked,
@@ -664,6 +670,20 @@ h2 { margin: 0; font-size: 17px; letter-spacing: 0; }
 .service-state i { width: 8px; height: 8px; border-radius: 50%; background: var(--xb-muted); }
 .service-state.running { color: var(--xb-success); opacity: 1; }
 .service-state.running i { background: var(--xb-success); box-shadow: 0 0 10px rgba(25, 245, 154, 0.55); }
+
+.tray-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 14px 0 18px;
+  padding: 10px 13px;
+  border: 1px solid var(--xb-border);
+  border-left: 2px solid var(--xb-primary);
+  background: rgba(var(--xb-fill-rgb), 0.04);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.tray-notice .el-icon { flex-shrink: 0; margin-top: 1px; color: var(--xb-primary); font-size: 15px; }
 
 .control-band,
 .key-band,

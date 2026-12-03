@@ -584,6 +584,26 @@ class HttpApiServerLifecycleTests(unittest.TestCase):
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
                 probe.bind(("127.0.0.1", port))
 
+    def test_state_listener_tracks_start_and_stop(self) -> None:
+        """托盘模式依赖该回调在 API 启停时收到通知。"""
+        with tempfile.TemporaryDirectory() as temp:
+            settings = SettingsStore(Path(temp) / "settings.json")
+            server = HttpApiServer(_Facade(), settings)
+            states: list[bool] = []
+            server.set_state_listener(states.append)
+            port = self._free_port()
+
+            self.assertTrue(server.start({"scope": "local", "port": port})["ok"])
+            self.assertEqual(states, [True])
+
+            self.assertTrue(server.stop()["ok"])
+            self.assertEqual(states, [True, False])
+
+            server.set_state_listener(None)
+            self.assertTrue(server.start({"scope": "local", "port": port})["ok"])
+            self.assertTrue(server.stop()["ok"])
+            self.assertEqual(states, [True, False])
+
 
 if __name__ == "__main__":
     unittest.main()

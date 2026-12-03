@@ -6,7 +6,7 @@ Applies to XB-SVCB 0.1.2.
 
 ## Startup and Security
 
-FastAPI is disabled by default and does not start with XB-SVCB. Open **Library -> API Access**, configure the listening scope and port, and select **Start service**. Closing XB-SVCB or selecting **Stop service** releases the port.
+FastAPI is disabled by default and does not start with XB-SVCB. Open **Library -> API Access**, configure the listening scope and port, and select **Start service**. While the service is running the app stays in tray mode: closing the main window only hides it to the system tray and the service keeps running; choose **Exit XB-SVCB** from the tray menu to quit the app. Selecting **Stop service** releases the port.
 
 - Local only: listens on `127.0.0.1`, suitable for automation on the same computer.
 - LAN: listens on `0.0.0.0`. Devices on the same network use the LAN address shown in the application. You may enter a domain that already resolves to this computer; switching back to local mode clears it.

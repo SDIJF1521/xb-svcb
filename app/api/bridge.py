@@ -101,6 +101,8 @@ class Api:
         self._cleanup_temp = cleanup_temp or (lambda: None)
         self._apply_window_theme_callable = window_theme or (lambda _title, _theme: False)
         self._window = None
+        # 前端切换界面语言时通知桌面壳（托盘菜单等原生 UI 需要同步翻译）。
+        self._ui_locale_listener: Callable[[str], None] | None = None
         # FastAPI 默认关闭。这里只创建控制器，不监听端口；必须由用户在界面手动启动。
         from .http_server import HttpApiServer
 
@@ -119,6 +121,23 @@ class Api:
         editor = getattr(self, "_editor", None)
         if editor is not None:
             editor.set_ui_locale(_UI_LOCALE)
+        listener = self._ui_locale_listener
+        if listener is not None:
+            try:
+                listener(_UI_LOCALE)
+            except Exception:  # noqa: BLE001 - 原生 UI 同步失败不影响前端
+                pass
+        return True
+
+    def get_ui_locale(self) -> str:
+        """当前界面语言（供桌面壳初始化原生 UI 文案）。"""
+        return _UI_LOCALE
+
+    def set_ui_locale_listener(
+        self, listener: Callable[[str], None] | None
+    ) -> bool:
+        """由桌面入口注入界面语言变化回调。"""
+        self._ui_locale_listener = listener
         return True
 
     def get_system_status(self) -> dict[str, Any]:
@@ -147,6 +166,13 @@ class Api:
 
     def start_http_api(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         return self._http_api.start(payload or {})
+
+    def set_http_api_state_listener(
+        self, listener: Callable[[bool], None] | None
+    ) -> bool:
+        """由桌面入口注入 API 服务启停回调（用于切换托盘模式）。"""
+        self._http_api.set_state_listener(listener)
+        return True
 
     def stop_http_api(self) -> dict[str, Any]:
         return self._http_api.stop()
@@ -244,9 +270,15 @@ class Api:
     def apply_window_theme(self, theme: str) -> bool:
         """让原生窗口标题栏/边框跟随前端主题（cyber / anime）。
 
-        前端在挂载及切换主题时调用；非 Windows 平台静默返回 False。
+        前端在挂载及切换主题时调用；同时记住最近一次的原生窗口主题，
+        供下次启动在页面加载前就给标题栏和窗口底色上色。非 Windows 平台静默返回 False。
         """
         name = theme if theme in ("cyber", "anime") else "cyber"
+        try:
+            if self._settings.get("window_theme") != name:
+                self._settings.set("window_theme", name)
+        except Exception:  # noqa: BLE001 - 记忆失败不影响主题切换
+            pass
         return self._apply_window_theme_callable(config.APP_TITLE, name)
 
     def pick_theme_media_file(self) -> dict[str, Any]:
