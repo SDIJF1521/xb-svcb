@@ -2328,6 +2328,40 @@ function applyProject(next: EditorProject | null) {
   requestLiveMixRefresh()
 }
 
+function mergePluginProjectState(next: EditorProject) {
+  const current = project.value
+  if (!current || current.id !== next.id) {
+    applyProject(next)
+    return
+  }
+  const updateEffects = (target: { effects?: EditorClipEffect[] } | undefined, source: { effects?: EditorClipEffect[] } | undefined) => {
+    if (!target || !source) return
+    const byId = new Map((target.effects || []).map((effect) => [effect.id, effect]))
+    for (const effect of source.effects || []) {
+      const currentEffect = byId.get(effect.id)
+      if (currentEffect) {
+        currentEffect.params = { ...(effect.params || {}) }
+      }
+    }
+  }
+  for (const track of next.tracks || []) {
+    const currentTrack = current.tracks.find((item) => item.id === track.id)
+    if (!currentTrack) continue
+    updateEffects(currentTrack, track)
+    for (const clip of track.clips || []) {
+      const currentClip = currentTrack.clips.find((item) => item.id === clip.id)
+      if (currentClip) updateEffects(currentClip, clip)
+    }
+  }
+  for (const role of next.roles || []) {
+    const currentRole = (current.roles || []).find((item) => item.id === role.id)
+    if (currentRole) updateEffects(currentRole, role)
+  }
+  current.updated_at = next.updated_at
+  renderedPath.value = ''
+  requestLiveMixRefresh()
+}
+
 function onAiStarted() {
   aiBaseLocalSeq = localEditSeq
 }
@@ -3800,34 +3834,45 @@ function togglePluginRawJson(effectId: string) {
   pluginRawJsonOpen[effectId] = !pluginRawJsonOpen[effectId]
 }
 
-async function ensurePluginParameters(path: string) {
-  if (!path || pluginParametersByPath.value[path] || pluginParameterLoading[path]) return
+let pluginParameterQueue: Promise<void> = Promise.resolve()
+const pluginParameterQueued = new Set<string>()
+
+function ensurePluginParameters(path: string) {
+  if (!path || pluginParametersByPath.value[path] || pluginParameterLoading[path]) return Promise.resolve()
   const existing = pluginInspectPromises.get(path)
   if (existing) return existing
+  if (pluginParameterQueued.has(path)) return Promise.resolve()
+  pluginParameterQueued.add(path)
+  const job = pluginParameterQueue.then(() => inspectPluginParameters(path))
+  pluginParameterQueue = job.catch(() => undefined)
+  pluginInspectPromises.set(path, job)
+  void job.finally(() => {
+    pluginParameterQueued.delete(path)
+    pluginInspectPromises.delete(path)
+  })
+  return job
+}
+
+async function inspectPluginParameters(path: string) {
   pluginParameterLoading[path] = true
   pluginParameterErrors[path] = ''
-  const promise = api.inspectEditorEffectPlugin(path)
-    .then((res) => {
-      if (!res.ok) {
-        pluginParameterErrors[path] = res.error || '插件参数读取失败'
-        return
-      }
-      const raw = res.plugin?.parameters
-      const parameters = Array.isArray(raw)
-        ? raw.filter((item): item is EditorPluginParameterInfo => !!item && typeof item === 'object')
-        : []
-      pluginParametersByPath.value = { ...pluginParametersByPath.value, [path]: parameters }
-      if (!parameters.length) pluginParameterErrors[path] = '插件没有返回可编辑参数'
-    })
-    .catch((error) => {
-      pluginParameterErrors[path] = error instanceof Error ? error.message : '插件参数读取失败'
-    })
-    .finally(() => {
-      pluginParameterLoading[path] = false
-      pluginInspectPromises.delete(path)
-    })
-  pluginInspectPromises.set(path, promise)
-  await promise
+  try {
+    const res = await api.inspectEditorEffectPlugin(path)
+    if (!res.ok) {
+      pluginParameterErrors[path] = res.error || '插件参数读取失败'
+      return
+    }
+    const raw = res.plugin?.parameters
+    const parameters = Array.isArray(raw)
+      ? raw.filter((item): item is EditorPluginParameterInfo => !!item && typeof item === 'object')
+      : []
+    pluginParametersByPath.value = { ...pluginParametersByPath.value, [path]: parameters }
+    if (!parameters.length) pluginParameterErrors[path] = '插件没有返回可编辑参数'
+  } catch (error) {
+    pluginParameterErrors[path] = error instanceof Error ? error.message : '插件参数读取失败'
+  } finally {
+    pluginParameterLoading[path] = false
+  }
 }
 
 function pluginParameterValue(effect: EditorClipEffect, param: EditorPluginParameterInfo) {
@@ -3919,7 +3964,22 @@ async function openPluginDialog(effect: EditorClipEffect) {
 }
 
 async function openPluginDirect(effect: EditorClipEffect) {
-  if (!effect.params.path || pluginHostLoading.value || openingPluginEffectId.value) return
+  if (!effect.params.path) {
+    ElMessage.warning('请先选择 VST3 插件')
+    return
+  }
+  if (openingPluginEffectId.value) return
+  if (pluginHostLoading.value) {
+    ElMessage.info('插件状态正在刷新，请稍后再试')
+    return
+  }
+  if (pluginWindowSessionId.value) {
+    await syncPluginNativeEditor()
+    if (pluginWindowSessionId.value) {
+      ElMessage.warning('已有插件窗口打开，请先关闭当前插件窗口')
+      return
+    }
+  }
   openingPluginEffectId.value = effect.id
   activePluginEffectId.value = effect.id
   pluginInspectResult.value = null
@@ -3974,8 +4034,18 @@ async function inspectActivePlugin() {
 }
 
 async function openPluginNativeEditor() {
-  if (!project.value || !activePluginEffect.value || pluginWindowSessionId.value) return
-  if (effectScope.value !== 'role' && !selected.value) return
+  if (!project.value || !activePluginEffect.value) {
+    ElMessage.warning('插件效果不存在，请重新选择效果器')
+    return
+  }
+  if (effectScope.value !== 'role' && !selected.value) {
+    ElMessage.warning('请先选中片段或音轨')
+    return
+  }
+  if (pluginWindowSessionId.value) {
+    ElMessage.warning('已有插件窗口打开，请先关闭当前插件窗口')
+    return
+  }
   pluginHostLoading.value = true
   try {
     const res = await api.openEditorEffectPlugin(
@@ -4107,7 +4177,7 @@ async function syncPluginNativeEditor() {
     if (res.project) {
       if (res.project.updated_at !== project.value?.updated_at) localEditSeq += 1
       renderedPath.value = ''
-      applyProject(res.project)
+      mergePluginProjectState(res.project)
     }
     if (res.closed) {
       if (wasNativeRealtime && playbackMode.value === 'mix') {
@@ -4139,7 +4209,7 @@ async function closePluginNativeEditor() {
   pluginHostStatus.value = res
   if (res.project) {
     renderedPath.value = ''
-    applyProject(res.project)
+    mergePluginProjectState(res.project)
   }
 }
 

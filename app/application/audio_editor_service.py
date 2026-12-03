@@ -2388,6 +2388,18 @@ class AudioEditorService:
         ref: dict[str, str],
         plugin: Any,
     ) -> dict[str, Any] | None:
+        save_lock = self.__dict__.get("_save_lock")
+        if save_lock is None:
+            save_lock = threading.RLock()
+            self.__dict__["_save_lock"] = save_lock
+        with save_lock:
+            return self._apply_plugin_state_locked(ref, plugin)
+
+    def _apply_plugin_state_locked(
+        self,
+        ref: dict[str, str],
+        plugin: Any,
+    ) -> dict[str, Any] | None:
         if not isinstance(plugin, dict):
             return None
         project = self._repo.get(ref.get("project_id", ""))
