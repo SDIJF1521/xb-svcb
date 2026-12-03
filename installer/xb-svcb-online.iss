@@ -2,9 +2,9 @@
 ; complete hardware-specific offline installer set from a public HTTPS directory.
 
 #define MyAppName "XB-SVCB"
-#define MyAppVersion "0.1.2"
+#define MyAppVersion "1.0"
 #ifndef XB_ONLINE_BASE_URL
-  #define XB_ONLINE_BASE_URL "https://invalid.example/xb-svcb/0.1.2"
+  #define XB_ONLINE_BASE_URL "https://invalid.example/xb-svcb/1.0"
 #endif
 #ifndef XB_ONLINE_MANIFEST_SHA256
   #define XB_ONLINE_MANIFEST_SHA256 "0000000000000000000000000000000000000000000000000000000000000000"
@@ -17,7 +17,7 @@
 AppId={{8A5BDAA4-CC5F-45B0-A87F-AACB289713A2}
 AppName={cm:OnlineAppName}
 AppVersion={#MyAppVersion}
-VersionInfoVersion={#MyAppVersion}.0
+VersionInfoVersion={#MyAppVersion}.0.0
 VersionInfoDescription=XB-SVCB Online Setup
 VersionInfoProductName=XB-SVCB Online Setup
 AppPublisher=XB-SVCB

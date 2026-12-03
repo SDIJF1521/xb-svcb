@@ -1,14 +1,24 @@
 # XB-SVCB 应用本体
 
-版本：`0.1.2`
+版本：`1.0`
 
 这里是 XB-SVCB 的桌面应用壳、本地 API、应用服务、领域对象和基础设施适配层。
 
 ## 入口
 
-- `app/main.py` 启动 pywebview 桌面壳。
+- `app/main.py` 启动 pywebview 桌面壳；主窗口先显示启动动画，再在同一窗口进入软件。
 - `app/config.py` 提供应用元信息、路径与运行环境位置。
 - 重型 AI 依赖不打进应用本体。CUDA126/CUDA128 默认放入 `runtimes/core-*` 与 `runtimes/svc-*` 两层共享环境；ROCm 10 的 SVC/RVC/Vocal 共用 `runtimes/svc-rocm10`；CPU、DirectML 和其余 ROCm 组件使用隔离环境。实际解释器路由由 `runtime.json` 决定。
+
+## v1.0 版本说明
+
+- 新增 AI 音频编辑助手：多厂商模型、用户自填 API Key（Windows DPAPI 加密）、工具调用编辑片段/音轨/角色/效果链/VST3、任务流水、选择卡片、人工/AI 并发冲突保护和单轮撤销。
+- 新增 VST3 参数映射：Host 提供 9 点参数显示值采样，`map_vst3_parameters` 把 Hz/dB/Q/枚举值映射为归一化参数；AI 检查过插件但最终未添加时，按默认参数挂载为可继续调整的插件节点。
+- PyMSS 低内存人声分离：内存不足时自动按 485100 → 264600 → 176400 降低分块并重试，支持 `XB_PYMSS_CHUNK_SIZE` / `XB_PYMSS_BATCH_SIZE` 覆盖。
+- 音频编辑器时间轴性能优化：每片段单个 SVG 波形、播放线脱离 Vue 响应式渲染、指针事件按帧合并、撤销栈不再深拷贝波形缓存。
+- 桌面体验：启动动画与主界面共用同一个窗口，读取持久化主题与界面语言；API 服务运行期间关闭窗口只隐藏到系统托盘，只有从托盘菜单「退出 XB-SVCB」才真正结束进程。
+- RVC 环境依赖预检与离线 wheel 补齐（fairseq 运行时依赖），CPU 安装器缺包问题修复；启动失败、主界面加载超时也有可见提示。
+- 详细更新内容见 [v1.0 更新说明](../docs/release-notes/release_notes_v1_0.md)。
 
 ## v0.1.2 版本说明
 

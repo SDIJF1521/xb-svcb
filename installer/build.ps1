@@ -348,6 +348,11 @@ function Assert-AppPayloadFresh {
       $sourceFiles += @(Get-Item -LiteralPath $sourceRoot)
     }
   }
+  # 前端资源（启动动画/托盘图标/主界面）也属于 exe 载荷，先于 exe 重新构建时不能复用旧包。
+  $webDist = Join-Path $Root 'web\dist'
+  if (Test-Path -LiteralPath $webDist -PathType Container) {
+    $sourceFiles += @(Get-ChildItem -LiteralPath $webDist -Recurse -File)
+  }
   $outputTime = (Get-Item -LiteralPath $appExe).LastWriteTimeUtc
   $newer = @($sourceFiles | Where-Object { $_.LastWriteTimeUtc -gt $outputTime })
   if ($newer.Count -gt 0) {
@@ -832,9 +837,9 @@ Require-WorkerContract `
   "Formant pitch worker source" `
   @("--high-threshold", "FORMANT_PITCH_OK") `
   @("--out-npy", "F0_OK")
-Require-File (Join-Path $Root "docs\release-notes\release_notes_v0_1_2.md") "v0.1.2 Simplified Chinese release notes"
-Require-File (Join-Path $Root "docs\release-notes\release_notes_v0_1_2.en.md") "v0.1.2 English release notes"
-Require-File (Join-Path $Root "docs\release-notes\release_notes_v0_1_2.ja.md") "v0.1.2 Japanese release notes"
+Require-File (Join-Path $Root "docs\release-notes\release_notes_v1_0.md") "v1.0 Simplified Chinese release notes"
+Require-File (Join-Path $Root "docs\release-notes\release_notes_v1_0.en.md") "v1.0 English release notes"
+Require-File (Join-Path $Root "docs\release-notes\release_notes_v1_0.ja.md") "v1.0 Japanese release notes"
 Require-File (Join-Path $Root "docs\api.md") "FastAPI integration guide"
 Require-File (Join-Path $Root "install\configure_user_env.py") "User environment helper"
 Require-File (Join-Path $Root "install\detect_python.bat") "Python runtime detector"
@@ -1066,6 +1071,11 @@ if (-not $SkipWebBuild) {
   }
 }
 Require-File (Join-Path $Root "web\dist\index.html") "Frontend entry (build without -SkipWebBuild)"
+# 启动动画与托盘图标同样来自前端构建产物：缺失时 exe 仍能启动，但会没有启动动画/托盘图标，
+# 这里在打包前直接报错，避免 -SkipWebBuild 复用了旧 dist。
+Require-File (Join-Path $Root "web\dist\splash.html") "Startup splash page (web/public/splash.html is copied by the frontend build)"
+Require-File (Join-Path $Root "web\dist\log.png") "Startup splash logo"
+Require-File (Join-Path $Root "web\dist\favicon.ico") "Tray icon"
 
 # 2) Build app exe with PyInstaller
 if (-not $SkipAppBuild) {
@@ -1109,6 +1119,9 @@ if ($SkipAppBuild) {
 $stagedInternal = Join-Path $Root "dist\XB-SVCB\_internal"
 Require-File (Join-Path $stagedInternal "python312.dll") "Staged CPython 3.12 runtime (rebuild app without -SkipAppBuild)"
 Require-File (Join-Path $stagedInternal "web\dist\index.html") "Staged frontend entry"
+Require-File (Join-Path $stagedInternal "web\dist\splash.html") "Staged startup splash page"
+Require-File (Join-Path $stagedInternal "web\dist\log.png") "Staged startup splash logo"
+Require-File (Join-Path $stagedInternal "web\dist\favicon.ico") "Staged tray icon"
 foreach ($worker in $workerFiles) {
   Require-File (Join-Path $stagedInternal "infrastructure\$worker") "Staged worker $worker"
   Require-MatchingFile `

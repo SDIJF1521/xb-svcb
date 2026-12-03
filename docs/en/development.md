@@ -51,11 +51,11 @@ The output should be `engines/juce-vst3-host/xb-juce-vst3-host.exe`. See the ins
 
 Build scripts support `-Help` or `--help` without running preflight checks or packaging.
 
-The v0.1.2 history starts at commit `5afbb7eb522b2bdc244aea9c6daeb8105acb62a5` ("自定义工作流节点优先级添加", 2026-11-20), and that commit is included in v0.1.2. Generate the release commit list with:
+The v1.0 history starts at commit `4761e79c27137377526033489315d588156db597` ("删除片段的快捷键被焦点残留吞掉导致删除快捷键无效bug修复", 2026-11-28), and that commit is included in v1.0. Generate the release commit list with:
 
-    git log --reverse 5afbb7eb522b2bdc244aea9c6daeb8105acb62a5^..HEAD
+    git log --reverse 4761e79c27137377526033489315d588156db597^..HEAD
 
-Use the same inclusive range for audits. Do not use `5afbb7eb522b2bdc244aea9c6daeb8105acb62a5..HEAD`, which omits the starting commit.
+Use the same inclusive range for audits. Do not use `4761e79c27137377526033489315d588156db597..HEAD`, which omits the starting commit.
 
 Lightweight validation:
 

@@ -285,6 +285,25 @@ def test_release_installers_use_the_web_favicon_as_the_canonical_icon() -> None:
     assert "assets" not in spec.split("ICON =", 1)[1].splitlines()[0]
 
 
+def test_release_package_requires_splash_and_tray_assets() -> None:
+    """启动动画/托盘图标来自 web/dist，打包前必须确认它们真的进了前端产物。"""
+    build = (ROOT / "installer" / "build.ps1").read_text(encoding="utf-8")
+    spec = (ROOT / "installer" / "xb-svcb-app.spec").read_text(encoding="utf-8")
+
+    for asset in ("splash.html", "log.png", "favicon.ico"):
+        assert rf'Require-File (Join-Path $Root "web\dist\{asset}")' in build
+        assert rf'Require-File (Join-Path $stagedInternal "web\dist\{asset}")' in build
+
+    assert 'datas += [(str(APP.parent / "web" / "dist"), "web/dist")]' in spec
+    assert "Assert-AppPayloadFresh" in build
+    assert "Get-ChildItem -LiteralPath $webDist -Recurse -File" in build
+
+    splash = (ROOT / "web" / "public" / "splash.html").read_text(encoding="utf-8")
+    assert "./log.png" in splash
+    assert "xb-theme" in splash
+    assert "xb-locale" in splash
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell installer build")
 @pytest.mark.parametrize("flag", ["-Help", "-h", "--help"])
 def test_online_installer_build_help_exits_before_release_checks(

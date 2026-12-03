@@ -1,8 +1,17 @@
 # XB-SVCB Vue 前端
 
-版本：`0.1.2`
+版本：`1.0`
 
 这里是 XB-SVCB 桌面应用的 Vue 3 + Vite 前端。生产构建产物会由 `installer/xb-svcb-app.spec` 打进 `XB-SVCB.exe`。
+
+## v1.0 版本说明
+
+- 新增 AI 音频编辑助手面板：右侧非模态抽屉、任务流水、`ask_user` 选择卡片、Markdown 渲染、逐字呈现、历史任务回显、最大化与自动刷新额度；支持 DeepSeek / Kimi / 硅基流动 / OpenRouter / OpenAI / Claude / Gemini 等连接。
+- AI 回复与任务日志支持中/英/日界面；面板使用 `data-i18n-skip`，切换语言不会反复扫描长对话。
+- 编辑器时间轴性能：波形改为每片段单个 SVG（最多 2 条 path），播放线改用 `transform` + 直接写 DOM，拖拽/播放头指针事件按帧合并，撤销栈不再复制波形缓存。
+- 启动动画与主界面共用同一个窗口，首帧读取 `xb-theme` / `xb-custom-theme` / `xb-locale`，支持品牌、赛博、二次元和自定义主题以及三语文案。
+- API 页面在服务运行期间显示托盘模式提示；托盘菜单、提示气泡随界面语言切换。
+- 详细更新内容见 [v1.0 更新说明](../docs/release-notes/release_notes_v1_0.md)。
 
 ## v0.1.2 版本说明
 

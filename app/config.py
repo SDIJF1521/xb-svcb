@@ -22,7 +22,7 @@ from domain.workflow_manifest import (
 
 APP_NAME = "XB-SVCB"
 APP_TITLE = "XB-SVCB"
-APP_VERSION = "0.1.2"
+APP_VERSION = "1.0"
 APP_BG = "#05060d"
 
 

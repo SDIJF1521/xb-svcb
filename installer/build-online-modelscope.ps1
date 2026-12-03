@@ -32,7 +32,7 @@ Options:
   -Help, -h, --help        Show this help and exit.
 
 Source files:
-  https://www.modelscope.cn/models/lkpp233/xb-svcb-bate/files?version=v0.1.2
+  https://www.modelscope.cn/models/lkpp233/xb-svcb-bate/files?version=v1.0
 
 Example:
   .\installer\build-online-modelscope.ps1

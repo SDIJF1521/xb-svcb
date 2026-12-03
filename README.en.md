@@ -41,7 +41,7 @@ Create a complete AI song cover in one workflow. Supports **So-VITS-SVC and RVC 
 <div align="center">
   <img src="docs/images/xb-svcb-app-en.png" width="100%" alt="XB-SVCB AI cover workspace running in English" />
   <br/>
-  <sub>XB-SVCB 0.1.2 · Actual AI cover workspace in English</sub>
+  <sub>XB-SVCB 1.0 · Actual AI cover workspace in English</sub>
 </div>
 
 ## Overview
@@ -90,7 +90,7 @@ It covers viewing works and jobs, creating and deleting cover jobs, managing voi
 
 ### Installer
 
-For normal use, download the ModelScope edition, `XB-SVCB-Online-Setup-ModelScope.exe`, from the latest GitHub release. It downloads verified offline packages from the ModelScope `v0.1.2` revision. The fallback `XB-SVCB-Online-Setup.exe` is not published on GitHub; contact the developer to obtain it separately.
+For normal use, download the ModelScope edition, `XB-SVCB-Online-Setup-ModelScope.exe`, from the latest GitHub release. It downloads verified offline packages from the ModelScope `v1.0` revision. The fallback `XB-SVCB-Online-Setup.exe` is not published on GitHub; contact the developer to obtain it separately.
 
 1. Run the online installer and use automatic detection, or manually select CPU, ROCm 10, DirectML, CUDA126, or CUDA128.
 2. Wait for the matching complete package to download and pass SHA-256 verification, then select both the application directory and user-data directory.
@@ -356,11 +356,11 @@ CPU separation is slow: a 40-second clip takes about two minutes, and a four-min
 
 ## Roadmap
 
-Current version: **v0.1.2**
+Current version: **v1.0**
 
 The core multi-framework inference workflow, timeline-based multi-singer covers, Audio Editor Lite, ModelScope model hub, FastAPI integration, CUDA / ROCm 10 / DirectML / CPU paths, and plugin runtime are available. Current priorities include automatic lyric recognition, improved automatic timelines, standardized model metadata, project import/export and autosave, more conversion frameworks, video and lyric-video export, and improved Intel GPU / CPU / multi-GPU scheduling.
 
-See the [release-notes directory](docs/release-notes/) for the full version history. The current release is available as [v0.1.2 release notes](docs/release-notes/release_notes_v0_1_2.en.md).
+See the [release-notes directory](docs/release-notes/) for the full version history. The current release is available as [v1.0 release notes](docs/release-notes/release_notes_v1_0.en.md).
 
 ## Contributors
 

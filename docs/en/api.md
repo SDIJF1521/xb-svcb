@@ -2,7 +2,7 @@
 
 # XB-SVCB FastAPI Integration
 
-Applies to XB-SVCB 0.1.2.
+Applies to XB-SVCB 1.0.
 
 ## Startup and Security
 
