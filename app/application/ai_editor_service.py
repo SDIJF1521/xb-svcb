@@ -65,6 +65,7 @@ _TOOL_RESULT_LIMIT = 60000
 _MAX_STEPS = 16
 _RERUN_TIMEOUT_SECONDS = 900
 _VST3_CACHE_SECONDS = 120
+_VST3_INSPECT_SCHEMA = 2
 _MUTATING_TOOLS = {"apply_editor_commands", "process_audio"}
 
 
@@ -1451,7 +1452,7 @@ class AiEditorService:
 4. 锁定（locked）的片段/音轨不能修改；先向用户说明，不要强行解锁，除非用户明确要求。
 5. 修改效果器前可先 list_effects 查看内置效果参数；VST3 必须先 list_vst3_plugins 找路径，再 inspect_vst3_plugin 确认插件可用。你听不到音频本身，不能声称“听过”音质；用户说“美化”但没说明目标或插件时，先列出可用 VST3/内置效果器并询问想要的方向（更亮、更暖、去齿音、更响、去噪等），或给出明确的插件 + 参数建议让用户确认，不要随便挑一个插件直接改。
 6. VST3 用 add_effect，type="plugin"，params_json 形如 {{"path":"C:/.../X.vst3","plugin_name":"X","parameters":{{"参数ID":0.5}}}}。参数值是 0~1 归一化值。**不要把插件渲染/烘焙进音频**：保留为效果节点，用户之后还能打开插件 GUI 调整。调整已有 VST3 用 update_effect + params_json 里的 parameters。后端会在写入前确认插件存在、可加载、不是乐器且有音频输入输出；检查失败就向用户说明，不要换一个同名插件冒充。**用户要求 VST3/插件方案时，必须真正 add_effect type="plugin"；不能用内置 EQ/压缩/混响替代。**
-   **不要手算频率/增益/Q 到 0~1 的归一化映射，也不要在思考里反复推导参数曲线。** inspect 返回的参数只用于确认插件和挑选参数 ID；需要设置具体参数时，先调用 `map_vst3_parameters`，把 "250 Hz" / "-1.5 dB" / "Q=1.0" / "Bell" 这类显示值映射成 normalized，再把返回的 normalized 填入 add_effect 的 parameters。示例：map_vst3_parameters(path, targets=[{{"name":"Band 1 Frequency","value":"250 Hz"}}, {{"name":"Band 1 Gain","value":"-1.5 dB"}}])，然后把 mapped[].id / mapped[].normalized 原样用于 add_effect。不能把 "250" 直接当 0~1 值，也不能因无法精确映射而放弃添加插件。
+   **不要手算频率/增益/Q 到 0~1 的归一化映射，也不要在思考里反复推导参数曲线。** inspect 返回的参数只用于确认插件和挑选参数 ID；需要设置具体参数时，先调用 `map_vst3_parameters`，把 "250 Hz" / "-1.5 dB" / "Q=1.0" / "Bell" 这类显示值映射成 normalized，再把返回的 normalized 填入 add_effect 的 parameters。示例：map_vst3_parameters(path, targets=[{{"name":"Band 1 Frequency","value":"250 Hz"}}, {{"name":"Band 1 Gain","value":"-1.5 dB"}}])，然后把 mapped[].id / mapped[].normalized 原样用于 add_effect。枚举名以 inspect 返回的文本为准（例如 Pro-Q 的 High Pass 实际显示为 Low Cut），映射工具会处理常见别名。不能把 "250" 直接当 0~1 值，也不能因无法精确映射而放弃添加插件。
 7. 需要用户在 2-4 个明确方案中做选择时，调用 ask_user，提供 question、options（label + description）和 allow_custom。调用后本轮会暂停等待用户选择；不要在还没得到选择时假装已经执行。用户选择后你会收到新的用户消息，此时必须立即把选择落实为实际编辑命令并完成，不能再次只检查插件或重复询问。
 8. 需要响度/静音分布或人声 F0/音域时调用 analyze_audio；它会返回 LUFS、真峰值、LRA、RMS/峰值/波峰因数/DC/噪声底、静音区间、轨道片段和效果链摘要，以及最低/中位/P95/最高 F0、音名和音域半音数。涉及参考音频、角色音高、变调、齿音/高频处理时优先看 F0 和频谱数据。需要重推理、分离人声、AI 增强、按静音/歌词切分或合并片段时调用 process_audio。重推理/分离可能耗时较长，调用前先告诉用户。
 9. 一轮完成后用中文（或用户使用的语言）简要总结改了什么、涉及哪些对象，并提醒用户可以撤销本次 AI 操作或继续手动调整。
@@ -1817,16 +1818,16 @@ class AiEditorService:
             "host": self._editor.plugin_host_status(),
         }
 
-    def _inspect_vst3_cached(self, plugin_path: str) -> dict[str, Any]:
+    def _inspect_vst3_cached(self, plugin_path: str, *, force: bool = False) -> dict[str, Any]:
         """确认插件在本机真实可加载（JUCE Host inspect），并按路径 + mtime 缓存。"""
         path = Path(plugin_path).expanduser()
         try:
             stat = path.stat()
-            key = f"{str(path).casefold()}|{stat.st_mtime_ns}|{stat.st_size}"
+            key = f"{str(path).casefold()}|{stat.st_mtime_ns}|{stat.st_size}|v{_VST3_INSPECT_SCHEMA}"
         except OSError:
             return {"ok": False, "error": f"VST3 插件不存在：{plugin_path}"}
         cached = self._vst3_inspect_cache.get(key)
-        if cached:
+        if cached and not force:
             return copy.deepcopy(cached[1])
         result = self._editor.inspect_effect_plugin(str(path))
         if result.get("ok"):
@@ -2007,10 +2008,32 @@ class AiEditorService:
             }
         if textual:
             folded = target_text.casefold()
-            for text, normalized, matched in textual:
-                if folded == text or folded in text:
-                    return {"ok": True, "normalized": round(normalized, 4), "text": matched, "exact": True}
-        return {"ok": False, "error": f"参数「{parameter.get('name') or parameter.get('id')}」没有可用的显示值采样"}
+            aliases = {
+                "high pass": ("low cut", "highpass", "high-pass", "hp"),
+                "highpass": ("low cut", "high pass", "high-pass", "hp"),
+                "low pass": ("high cut", "lowpass", "low-pass", "lp"),
+                "lowpass": ("high cut", "low pass", "low-pass", "lp"),
+                "bell": ("peak",),
+                "peak": ("bell",),
+                "band pass": ("bandpass",),
+                "bandpass": ("band pass",),
+            }
+            candidates = (folded, *aliases.get(folded, ()))
+            for candidate in candidates:
+                for text, normalized, matched in textual:
+                    if candidate == text or candidate in text or text in candidate:
+                        return {
+                            "ok": True,
+                            "normalized": round(normalized, 4),
+                            "text": matched,
+                            "exact": candidate == text,
+                        }
+        available = [text for _, _, text in textual[:12]]
+        return {
+            "ok": False,
+            "error": f"参数「{parameter.get('name') or parameter.get('id')}」没有匹配的显示值采样",
+            "available": available,
+        }
 
     def _tool_map_vst3(self, args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
         path = _text(args.get("path"), 1000)
@@ -2022,6 +2045,12 @@ class AiEditorService:
             return {"ok": False, "error": str(inspected.get("error") or "插件检查失败")}
         plugin = inspected.get("plugin") if isinstance(inspected.get("plugin"), dict) else {}
         parameters = plugin.get("parameters") if isinstance(plugin.get("parameters"), list) else []
+        if not any(isinstance(item, dict) and item.get("samples") for item in parameters):
+            refreshed = self._inspect_vst3_cached(path, force=True)
+            if refreshed.get("ok"):
+                inspected = refreshed
+                plugin = inspected.get("plugin") if isinstance(inspected.get("plugin"), dict) else {}
+                parameters = plugin.get("parameters") if isinstance(plugin.get("parameters"), list) else []
         mapped: list[dict[str, Any]] = []
         failed: list[dict[str, Any]] = []
         for target in targets[:30]:

@@ -917,6 +917,21 @@ def test_vst3_parameter_display_value_maps_to_normalized() -> None:
     assert mapped_hz["ok"] is True
     assert mapped_hz["normalized"] == 0.5
 
+    shape = {
+        "id": "shape",
+        "name": "Band 4 Shape",
+        "samples": [
+            {"value": 0.0, "text": "Bell"},
+            {"value": 0.25, "text": "Low Cut"},
+            {"value": 0.5, "text": "Notch"},
+            {"value": 0.75, "text": "Tilt Shelf"},
+        ],
+    }
+    mapped_shape = service._map_parameter_value(shape, "High Pass")
+    assert mapped_shape["ok"] is True
+    assert mapped_shape["normalized"] == 0.25
+    assert mapped_shape["text"] == "Low Cut"
+
     tool_result = service._tool_map_vst3(
         {
             "path": FAKE_VST3_PATH,
