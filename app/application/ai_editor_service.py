@@ -18,6 +18,7 @@ import copy
 import hashlib
 import json
 import math
+import re
 import threading
 import time
 import uuid
@@ -797,6 +798,90 @@ class AiEditorService:
         finally:
             lock.release()
 
+    @staticmethod
+    def _effect_target(ctx: dict[str, Any]) -> tuple[str, str] | None:
+        selection = ctx["context"].get("selection") if isinstance(ctx["context"].get("selection"), dict) else {}
+        kind = str(selection.get("kind") or "")
+        if kind == "clip" and selection.get("clip_id"):
+            return "clip", str(selection["clip_id"])
+        if kind == "track" and selection.get("track_id"):
+            return "track", str(selection["track_id"])
+        if kind == "role" and selection.get("role_id"):
+            return "role", str(selection["role_id"])
+        for track in ctx["project"].get("tracks", []) or []:
+            if isinstance(track, dict) and track.get("clips"):
+                return "track", str(track.get("id") or "")
+        return None
+
+    def _existing_plugin_paths(self, ctx: dict[str, Any], scope: str, target_id: str) -> set[str]:
+        project = ctx["project"]
+        effects: list[Any] = []
+        if scope == "clip":
+            _, clip = find_clip(project, target_id)
+            effects = clip.get("effects") if clip and isinstance(clip.get("effects"), list) else []
+        elif scope == "track":
+            track = find_track(project, target_id)
+            effects = track.get("effects") if track and isinstance(track.get("effects"), list) else []
+        else:
+            role = find_role(project, target_id)
+            effects = role.get("effects") if role and isinstance(role.get("effects"), list) else []
+        paths: set[str] = set()
+        for effect in effects:
+            if not isinstance(effect, dict):
+                continue
+            params = effect.get("params") if isinstance(effect.get("params"), dict) else {}
+            path = _text(params.get("path") or params.get("plugin_path"), 1000)
+            if path:
+                paths.add(path.casefold())
+        return paths
+
+    def _apply_default_plugins(
+        self,
+        ctx: dict[str, Any],
+        inspected: list[dict[str, Any]],
+        turn_id: str,
+    ) -> tuple[bool, str]:
+        target = self._effect_target(ctx)
+        if not target:
+            return False, "找不到可挂载插件的片段或音轨，请先选中目标。"
+        scope, target_id = target
+        existing = self._existing_plugin_paths(ctx, scope, target_id)
+        commands: list[dict[str, Any]] = []
+        seen = set(existing)
+        for item in inspected:
+            path = _text(item.get("path"), 1000)
+            if not path or path.casefold() in seen:
+                continue
+            seen.add(path.casefold())
+            params: dict[str, Any] = {"path": path}
+            name = _text(item.get("name"), 200)
+            if name:
+                params["plugin_name"] = name
+            commands.append(
+                {
+                    "action": "add_effect",
+                    "scope": scope,
+                    "target_id": target_id,
+                    "type": "plugin",
+                    "params_json": json.dumps(params, ensure_ascii=False),
+                }
+            )
+            if len(commands) >= 3:
+                break
+        if not commands:
+            if existing:
+                return True, "目标上已有 VST3 插件，保留为可继续调整的效果节点。"
+            return False, "没有可用的 VST3 插件可添加。"
+        task_id = self._task_add(turn_id, "添加 VST3 插件")
+        result = self._tool_commands({"commands": commands}, ctx)
+        if not result.get("ok"):
+            self._task_update(turn_id, task_id, "failed", str(result.get("error") or "添加失败"))
+            return False, str(result.get("error") or "添加 VST3 插件失败。")
+        self._task_update(turn_id, task_id, "done", f"已添加 {len(commands)} 个 VST3 插件（默认参数，可继续调整）")
+        action = self._action_record("apply_editor_commands", {"commands": commands}, result)
+        ctx["actions"].append(action)
+        return True, f"已先挂上 {len(commands)} 个 VST3 插件（默认参数）。插件仍可在效果器中打开 GUI 继续调整。"
+
     def _run_chat(
         self,
         session: dict[str, Any],
@@ -846,6 +931,7 @@ class AiEditorService:
         plugin_mutated = False
         plugin_inspected = False
         plugin_attempt_failed = False
+        inspected_plugins: list[dict[str, Any]] = []
         execution_retried = False
         allow_no_edit = bool(
             previous_choice and self._choice_allows_no_edit(previous_choice, prompt)
@@ -976,6 +1062,15 @@ class AiEditorService:
                         plugin_mutated = True
                     if result.get("ok", True) and name == "inspect_vst3_plugin":
                         plugin_inspected = True
+                        plugin_info = result.get("plugin") if isinstance(result.get("plugin"), dict) else {}
+                        plugin_path = _text(result.get("path") or arguments.get("path"), 1000)
+                        if plugin_path:
+                            inspected_plugins.append(
+                                {
+                                    "path": plugin_path,
+                                    "name": _text(plugin_info.get("name"), 200),
+                                }
+                            )
                     if not result.get("ok", True) and name == "inspect_vst3_plugin":
                         plugin_attempt_failed = True
                     if not result.get("ok", True) and name == "apply_editor_commands":
@@ -1033,9 +1128,20 @@ class AiEditorService:
                 and not pending_choice
                 and (plugin_requested or (previous_choice and plugin_inspected))
             ):
-                raise AiEditorError(
-                    "AI 本轮没有添加任何 VST3 插件效果。请重新发送并要求“用 VST3 插件（如 Pro-Q 4）添加效果”，不要用内置效果替代。",
-                    "no_vst3",
+                fallback_ok, fallback_message = self._apply_default_plugins(
+                    ctx, inspected_plugins, turn_id
+                )
+                if not fallback_ok:
+                    raise AiEditorError(
+                        f"AI 本轮没有添加任何 VST3 插件效果：{fallback_message}",
+                        "no_vst3",
+                    )
+                plugin_mutated = True
+                mutated = True
+                final_text = (
+                    f"{final_text}\n\n{fallback_message}".strip()
+                    if final_text
+                    else fallback_message
                 )
 
             if (
@@ -1343,8 +1449,9 @@ class AiEditorService:
 2. 修改统一走 apply_editor_commands，一次可以提交多条命令；命令是原子的，失败不会留下半成品。
 3. 时间单位是秒；音量 0~2；淡入淡出是秒；时间拉伸 0.25~4。`set_volume_envelope` 的 `points[].time` 是**片段内相对时间**，从片段起点算 0。
 4. 锁定（locked）的片段/音轨不能修改；先向用户说明，不要强行解锁，除非用户明确要求。
-5. 修改效果器前可先 list_effects 查看内置效果参数；VST3 必须先 list_vst3_plugins 找路径，再 inspect_vst3_plugin 查看参数 ID/范围。你听不到音频本身，不能声称“听过”音质；用户说“美化”但没说明目标或插件时，先列出可用 VST3/内置效果器并询问想要的方向（更亮、更暖、去齿音、更响、去噪等），或给出明确的插件 + 参数建议让用户确认，不要随便挑一个插件直接改。
+5. 修改效果器前可先 list_effects 查看内置效果参数；VST3 必须先 list_vst3_plugins 找路径，再 inspect_vst3_plugin 确认插件可用。你听不到音频本身，不能声称“听过”音质；用户说“美化”但没说明目标或插件时，先列出可用 VST3/内置效果器并询问想要的方向（更亮、更暖、去齿音、更响、去噪等），或给出明确的插件 + 参数建议让用户确认，不要随便挑一个插件直接改。
 6. VST3 用 add_effect，type="plugin"，params_json 形如 {{"path":"C:/.../X.vst3","plugin_name":"X","parameters":{{"参数ID":0.5}}}}。参数值是 0~1 归一化值。**不要把插件渲染/烘焙进音频**：保留为效果节点，用户之后还能打开插件 GUI 调整。调整已有 VST3 用 update_effect + params_json 里的 parameters。后端会在写入前确认插件存在、可加载、不是乐器且有音频输入输出；检查失败就向用户说明，不要换一个同名插件冒充。**用户要求 VST3/插件方案时，必须真正 add_effect type="plugin"；不能用内置 EQ/压缩/混响替代。**
+   **不要手算频率/增益/Q 到 0~1 的归一化映射，也不要在思考里反复推导参数曲线。** inspect 返回的参数只用于确认插件和挑选参数 ID；需要设置具体参数时，先调用 `map_vst3_parameters`，把 "250 Hz" / "-1.5 dB" / "Q=1.0" / "Bell" 这类显示值映射成 normalized，再把返回的 normalized 填入 add_effect 的 parameters。示例：map_vst3_parameters(path, targets=[{{"name":"Band 1 Frequency","value":"250 Hz"}}, {{"name":"Band 1 Gain","value":"-1.5 dB"}}])，然后把 mapped[].id / mapped[].normalized 原样用于 add_effect。不能把 "250" 直接当 0~1 值，也不能因无法精确映射而放弃添加插件。
 7. 需要用户在 2-4 个明确方案中做选择时，调用 ask_user，提供 question、options（label + description）和 allow_custom。调用后本轮会暂停等待用户选择；不要在还没得到选择时假装已经执行。用户选择后你会收到新的用户消息，此时必须立即把选择落实为实际编辑命令并完成，不能再次只检查插件或重复询问。
 8. 需要响度/静音分布或人声 F0/音域时调用 analyze_audio；它会返回 LUFS、真峰值、LRA、RMS/峰值/波峰因数/DC/噪声底、静音区间、轨道片段和效果链摘要，以及最低/中位/P95/最高 F0、音名和音域半音数。涉及参考音频、角色音高、变调、齿音/高频处理时优先看 F0 和频谱数据。需要重推理、分离人声、AI 增强、按静音/歌词切分或合并片段时调用 process_audio。重推理/分离可能耗时较长，调用前先告诉用户。
 9. 一轮完成后用中文（或用户使用的语言）简要总结改了什么、涉及哪些对象，并提醒用户可以撤销本次 AI 操作或继续手动调整。
@@ -1409,8 +1516,31 @@ class AiEditorService:
                 },
             ),
             self._tool(
+                "map_vst3_parameters",
+                "把用户语义参数（如 250 Hz、-1.5 dB、Q=1.0、Bell）映射成 VST3 的 0~1 归一化值。设置插件参数前调用它，不要手算映射；返回的 normalized 直接用于 add_effect 的 parameters。",
+                {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string", "description": "VST3 插件绝对路径"},
+                        "targets": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "id": {"type": "string"},
+                                    "name": {"type": "string", "description": "参数名称，可只写部分关键字"},
+                                    "value": {"type": ["string", "number"]},
+                                },
+                                "required": ["value"],
+                            },
+                        },
+                    },
+                    "required": ["path", "targets"],
+                },
+            ),
+            self._tool(
                 "inspect_vst3_plugin",
-                "检查一个 VST3 插件，返回厂商、输入输出通道和参数表（参数 ID、名称、默认值、当前值、文本、是否离散）。添加/调试 VST3 前使用。",
+                "检查一个 VST3 插件，返回厂商、输入输出通道和参数表（参数 ID、名称、默认值、当前值、文本、是否离散）。需要把 Hz/dB/Q 等显示值变成 0~1 时，随后调用 map_vst3_parameters；不要手算映射。",
                 {
                     "type": "object",
                     "properties": {
@@ -1576,6 +1706,7 @@ class AiEditorService:
             "list_effects": self._tool_list_effects,
             "list_vst3_plugins": self._tool_list_vst3,
             "inspect_vst3_plugin": self._tool_inspect_vst3,
+            "map_vst3_parameters": self._tool_map_vst3,
             "analyze_audio": self._tool_analyze,
             "apply_editor_commands": self._tool_commands,
             "process_audio": self._tool_process,
@@ -1747,6 +1878,8 @@ class AiEditorService:
                     "value": item.get("value"),
                     "default": item.get("default"),
                     "text": item.get("text"),
+                    "min_text": item.get("min_text"),
+                    "max_text": item.get("max_text"),
                     "discrete": item.get("discrete"),
                     "boolean": item.get("boolean"),
                     "steps": item.get("steps"),
@@ -1828,6 +1961,108 @@ class AiEditorService:
                 oldest = min(self._voice_profile_cache, key=lambda item: self._voice_profile_cache[item][0])
                 self._voice_profile_cache.pop(oldest, None)
         return result
+
+    @staticmethod
+    def _display_number(value: Any) -> float | None:
+        text = str(value or "").strip().casefold()
+        match = re.search(r"-?\d+(?:\.\d+)?", text)
+        if not match:
+            return None
+        try:
+            number = float(match.group(0))
+        except ValueError:
+            return None
+        if "khz" in text:
+            number *= 1000.0
+        elif re.search(r"\d+(?:\.\d+)?\s*k(?:\b|hz)", text):
+            number *= 1000.0
+        return number
+
+    def _map_parameter_value(self, parameter: dict[str, Any], value: Any) -> dict[str, Any]:
+        samples = parameter.get("samples") if isinstance(parameter.get("samples"), list) else []
+        target_text = str(value or "").strip()
+        target_number = self._display_number(target_text)
+        numeric: list[tuple[float, float, str]] = []
+        textual: list[tuple[str, float, str]] = []
+        for sample in samples:
+            if not isinstance(sample, dict):
+                continue
+            try:
+                normalized = float(sample.get("value"))
+            except (TypeError, ValueError):
+                continue
+            text = str(sample.get("text") or "")
+            number = self._display_number(text)
+            if number is not None:
+                numeric.append((number, normalized, text))
+            if text:
+                textual.append((text.casefold(), normalized, text))
+        if target_number is not None and numeric:
+            number, normalized, matched = min(numeric, key=lambda item: abs(item[0] - target_number))
+            return {
+                "ok": True,
+                "normalized": round(normalized, 4),
+                "text": matched,
+                "exact": abs(number - target_number) < 0.001,
+            }
+        if textual:
+            folded = target_text.casefold()
+            for text, normalized, matched in textual:
+                if folded == text or folded in text:
+                    return {"ok": True, "normalized": round(normalized, 4), "text": matched, "exact": True}
+        return {"ok": False, "error": f"参数「{parameter.get('name') or parameter.get('id')}」没有可用的显示值采样"}
+
+    def _tool_map_vst3(self, args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+        path = _text(args.get("path"), 1000)
+        targets = args.get("targets")
+        if not path or not isinstance(targets, list) or not targets:
+            return {"ok": False, "error": "需要 path 和 targets"}
+        inspected = self._inspect_vst3_cached(path)
+        if not inspected.get("ok"):
+            return {"ok": False, "error": str(inspected.get("error") or "插件检查失败")}
+        plugin = inspected.get("plugin") if isinstance(inspected.get("plugin"), dict) else {}
+        parameters = plugin.get("parameters") if isinstance(plugin.get("parameters"), list) else []
+        mapped: list[dict[str, Any]] = []
+        failed: list[dict[str, Any]] = []
+        for target in targets[:30]:
+            if not isinstance(target, dict):
+                continue
+            wanted_id = _text(target.get("id"), 200)
+            wanted_name = _text(target.get("name"), 200).casefold()
+            parameter = next(
+                (
+                    item
+                    for item in parameters
+                    if isinstance(item, dict)
+                    and (
+                        (wanted_id and str(item.get("id") or "") == wanted_id)
+                        or (wanted_name and wanted_name in str(item.get("name") or "").casefold())
+                    )
+                ),
+                None,
+            )
+            if parameter is None:
+                failed.append({"target": target, "error": "找不到参数"})
+                continue
+            result = self._map_parameter_value(parameter, target.get("value"))
+            if result.get("ok"):
+                mapped.append(
+                    {
+                        "id": parameter.get("id"),
+                        "name": parameter.get("name"),
+                        "target": target.get("value"),
+                        **{key: value for key, value in result.items() if key != "ok"},
+                    }
+                )
+            else:
+                failed.append({"target": target, "error": result.get("error")})
+        return {
+            "ok": bool(mapped),
+            "mapped": mapped,
+            "failed": failed,
+            "partial": bool(failed),
+            "note": "把 normalized 直接填入 add_effect 的 parameters；0~1 为插件归一化值。",
+        }
 
     @staticmethod
     def _effect_brief(effect: dict[str, Any]) -> dict[str, Any]:

@@ -101,7 +101,23 @@ class FakeEditor:
                 "inputs": 2,
                 "outputs": 2,
                 "parameters": [
-                    {"id": "0", "name": "Gain", "value": 0.5, "default": 0.5, "text": "0 dB", "discrete": False}
+                    {
+                        "id": "0",
+                        "name": "Gain",
+                        "value": 0.5,
+                        "default": 0.5,
+                        "text": "0 dB",
+                        "min_text": "-24 dB",
+                        "max_text": "+24 dB",
+                        "samples": [
+                            {"value": 0.0, "text": "-24 dB"},
+                            {"value": 0.25, "text": "-12 dB"},
+                            {"value": 0.5, "text": "0 dB"},
+                            {"value": 0.75, "text": "+12 dB"},
+                            {"value": 1.0, "text": "+24 dB"},
+                        ],
+                        "discrete": False,
+                    }
                 ],
             },
         }
@@ -797,6 +813,119 @@ def test_plugin_choice_rejects_builtin_only_execution() -> None:
         for item in gateway.calls[-1]["messages"]
         if item.get("role") == "user"
     )
+
+
+def test_plugin_choice_falls_back_to_default_vst3_nodes() -> None:
+    gateway = FakeGateway(
+        [
+            {
+                "text": "",
+                "tool_calls": [
+                    {
+                        "id": "call_choice",
+                        "name": "ask_user",
+                        "arguments": {
+                            "question": "用哪套方案？",
+                            "options": [
+                                {"label": "用 Pro-Q 4 执行"},
+                                {"label": "只分析不修改"},
+                            ],
+                        },
+                    }
+                ],
+            },
+            {
+                "text": "",
+                "tool_calls": [
+                    {
+                        "id": "call_inspect",
+                        "name": "inspect_vst3_plugin",
+                        "arguments": {"path": FAKE_VST3_PATH},
+                    }
+                ],
+            },
+            {
+                "text": "",
+                "tool_calls": [
+                    {
+                        "id": "call_builtin",
+                        "name": "apply_editor_commands",
+                        "arguments": {
+                            "commands": [
+                                {
+                                    "action": "add_effect",
+                                    "scope": "clip",
+                                    "target_id": "clp_1",
+                                    "type": "eq",
+                                    "params_json": json.dumps({"frequency": 250, "gain_db": -1.5, "q": 1.0}),
+                                }
+                            ]
+                        },
+                    }
+                ],
+            },
+            {"text": "操作已完成。", "tool_calls": []},
+            {"text": "我还是没有添加插件。", "tool_calls": []},
+        ]
+    )
+    editor = FakeEditor(make_project())
+    service = AiEditorService(editor, MemorySettings(), gateway, SecretCodec(), plugins=FakePlugins())
+    service.save_connection({"provider": "deepseek", "api_key": "sk-test", "model": "deepseek-chat"})
+    first = service.chat("edt_ai", "帮我处理")
+    second = service.chat(
+        "edt_ai",
+        "用 Pro-Q 4 执行",
+        session_id=first["session_id"],
+        context={"selection": {"track_id": "trk_1", "clip_id": "clp_1"}},
+    )
+    assert second["ok"] is True
+    clip = editor.project["tracks"][0]["clips"][0]
+    assert any(effect.get("type") == "plugin" for effect in clip["effects"])
+    assert "默认参数" in second["message"]
+
+
+def test_vst3_parameter_display_value_maps_to_normalized() -> None:
+    service = AiEditorService(
+        FakeEditor(make_project()), MemorySettings(), FakeGateway([]), SecretCodec(), plugins=FakePlugins()
+    )
+    gain = {
+        "id": "0",
+        "name": "Gain",
+        "samples": [
+            {"value": 0.0, "text": "-24 dB"},
+            {"value": 0.25, "text": "-12 dB"},
+            {"value": 0.5, "text": "0 dB"},
+            {"value": 0.75, "text": "+12 dB"},
+            {"value": 1.0, "text": "+24 dB"},
+        ],
+    }
+    mapped = service._map_parameter_value(gain, "-12 dB")
+    assert mapped["ok"] is True
+    assert mapped["normalized"] == 0.25
+    assert mapped["exact"] is True
+
+    frequency = {
+        "id": "freq",
+        "name": "Frequency",
+        "samples": [
+            {"value": 0.0, "text": "20 Hz"},
+            {"value": 0.5, "text": "1.0 kHz"},
+            {"value": 1.0, "text": "20 kHz"},
+        ],
+    }
+    mapped_hz = service._map_parameter_value(frequency, "1000 Hz")
+    assert mapped_hz["ok"] is True
+    assert mapped_hz["normalized"] == 0.5
+
+    tool_result = service._tool_map_vst3(
+        {
+            "path": FAKE_VST3_PATH,
+            "targets": [{"name": "Gain", "value": "-12 dB"}],
+        },
+        {},
+    )
+    assert tool_result["ok"] is True
+    assert tool_result["mapped"][0]["normalized"] == 0.25
 
 
 def test_real_editor_save_and_undo_round_trip_for_one_ai_turn() -> None:
