@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -45,9 +46,19 @@ class PluginContext:
     plugin_dir: Path
     data_dir: Path
     config: dict[str, Any] = field(default_factory=dict)
+    environment_dir: Path = field(default_factory=lambda: Path(sys.prefix).absolute())
+    python_executable: Path = field(default_factory=lambda: Path(sys.executable).absolute())
 
     @classmethod
-    def create(cls, plugin_id: str, plugin_dir: str, data_dir: str) -> "PluginContext":
+    def create(
+        cls,
+        plugin_id: str,
+        plugin_dir: str,
+        data_dir: str,
+        *,
+        environment_dir: str = "",
+        python_executable: str = "",
+    ) -> "PluginContext":
         storage = Path(data_dir).resolve()
         storage.mkdir(parents=True, exist_ok=True)
         config_path = storage / "config.json"
@@ -60,6 +71,12 @@ class PluginContext:
             plugin_dir=Path(plugin_dir).resolve(),
             data_dir=storage,
             config=config if isinstance(config, dict) else {},
+            environment_dir=Path(environment_dir).absolute() if environment_dir else Path(sys.prefix).absolute(),
+            python_executable=(
+                Path(python_executable).absolute()
+                if python_executable
+                else Path(sys.executable).absolute()
+            ),
         )
 
     def save_config(self) -> None:

@@ -1,8 +1,8 @@
 """用户扩展插件服务。
 
 插件包是 zip（扩展名可为 .xbplugin），清单中的页面使用受限声明式组件渲染。
-前端插件不会执行包内 JavaScript；Python 和混合插件则由独立 Worker 运行可信的
-Python 入口，并继承当前用户权限。Worker 只提供崩溃隔离，不是安全沙箱。
+前端插件不会执行包内 JavaScript；Python 和混合插件由独立 venv 中的 Worker
+运行可信的 Python 入口，并继承当前用户权限。进程和依赖隔离不是安全沙箱。
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import zipfile
 from pathlib import Path
 from pathlib import PurePosixPath
@@ -31,7 +32,8 @@ from .plugin_market import (
     normalise_market_item,
     parse_market_payload,
 )
-from .ports import SettingsRepository
+from .adapters import plugin_environments
+from .ports import PluginEnvironmentPort, SettingsRepository
 
 
 _MANIFEST_NAME = "xb-svcb-plugin.json"
@@ -41,6 +43,7 @@ _MAX_UNPACKED_BYTES = 50 * 1024 * 1024
 _MAX_FRONTEND_ENTRY_BYTES = 2 * 1024 * 1024
 _MAX_FRONTEND_ASSET_BYTES = 10 * 1024 * 1024
 _MAX_PYTHON_ENTRY_BYTES = 2 * 1024 * 1024
+_MAX_REQUIREMENTS_BYTES = 128 * 1024
 _ALLOWED_COMPONENTS = {"text", "number", "select", "switch", "textarea"}
 _ALLOWED_ACTIONS = {"message", "create_work", "python"}
 _ALLOWED_RUNTIMES = {"frontend", "python", "hybrid"}
@@ -60,8 +63,14 @@ _ALLOWED_PARAMS = {
 class PluginService:
     """安装、配置和执行可审计的声明式插件。"""
 
-    def __init__(self, settings: SettingsRepository) -> None:
+    def __init__(
+        self,
+        settings: SettingsRepository,
+        environments: PluginEnvironmentPort | None = None,
+    ) -> None:
         self._settings = settings
+        self._environments = environments or plugin_environments()
+        self._lock = threading.RLock()
         config.PLUGINS_DIR.mkdir(parents=True, exist_ok=True)
         config.PLUGIN_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -70,7 +79,8 @@ class PluginService:
             "enabled": bool(self._settings.get("plugins_enabled", False)),
             "market_url": str(self._settings.get("plugin_market_url", "") or ""),
             "development_dir": str(config.PLUGINS_DIR),
-            "security": "前端插件页面在沙箱 iframe 中运行，只能通过宿主通信 API 使用受控能力；Python/混合插件会以当前用户权限执行代码，仅应启用可信来源。",
+            "environment_dir": str(config.PLUGIN_ENVS_DIR),
+            "security": "前端插件页面在沙箱 iframe 中运行；Python/混合插件使用各自的独立虚拟环境，但仍以当前用户权限执行代码，仅应安装和启用可信来源。",
         }
 
     def configure(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -84,63 +94,74 @@ class PluginService:
         return {"ok": True, **self.status()}
 
     def list(self) -> list[dict[str, Any]]:
-        states = self._states()
-        result: list[dict[str, Any]] = []
-        try:
-            folders = sorted(config.PLUGINS_DIR.iterdir(), key=lambda item: item.name)
-        except OSError:
+        with self._lock:
+            states = self._states()
+            result: list[dict[str, Any]] = []
+            try:
+                folders = sorted(config.PLUGINS_DIR.iterdir(), key=lambda item: item.name)
+            except OSError:
+                return result
+            for folder in folders:
+                if not folder.is_dir():
+                    continue
+                manifest = self._read_manifest(folder / _MANIFEST_NAME)
+                if not manifest:
+                    continue
+                plugin_id = manifest["id"]
+                state = states.get(plugin_id, {})
+                result.append({
+                    **manifest,
+                    "installed": True,
+                    "enabled": bool(state.get("enabled", False)),
+                    "runtime_status": self._runtime_status(folder, manifest),
+                    "last_error": str(state.get("last_error") or ""),
+                    "path": str(folder),
+                })
             return result
-        for folder in folders:
-            if not folder.is_dir():
-                continue
-            manifest = self._read_manifest(folder / _MANIFEST_NAME)
-            if not manifest:
-                continue
-            plugin_id = manifest["id"]
-            state = states.get(plugin_id, {})
-            result.append({
-                **manifest,
-                "installed": True,
-                "enabled": bool(state.get("enabled", False)),
-                "runtime_status": self._runtime_status(folder, manifest),
-                "last_error": str(state.get("last_error") or ""),
-                "path": str(folder),
-            })
-        return result
 
     def set_enabled(self, plugin_id: str, enabled: bool) -> bool:
-        plugin = self._plugin(plugin_id)
-        if not plugin:
-            return False
-        states = self._states()
-        was_enabled = bool(states.get(plugin_id, {}).get("enabled", False))
-        if (
-            enabled
-            and not was_enabled
-            and plugin.get("runtime") in {"python", "hybrid"}
-        ):
-            lifecycle = self._run_python(plugin, "lifecycle", "on_enable")
-            if not lifecycle.get("ok"):
+        with self._lock:
+            plugin = self._plugin(plugin_id)
+            if not plugin:
+                return False
+            states = self._states()
+            was_enabled = bool(states.get(plugin_id, {}).get("enabled", False))
+            runtime_status = plugin.get("runtime_status") or {}
+            if enabled and not runtime_status.get("ready", False):
                 states[plugin_id] = {
                     **states.get(plugin_id, {}),
                     "enabled": False,
-                    "last_error": str(lifecycle.get("error") or "Python 插件启用失败"),
+                    "last_error": str(runtime_status.get("error") or "插件运行环境未就绪"),
                 }
                 self._settings.set("plugin_states", states)
                 return False
-        states[plugin_id] = {
-            **states.get(plugin_id, {}),
-            "enabled": enabled,
-            "last_error": "",
-        }
-        self._settings.set("plugin_states", states)
-        if (
-            not enabled
-            and was_enabled
-            and plugin.get("runtime") in {"python", "hybrid"}
-        ):
-            self._run_python(plugin, "lifecycle", "on_disable")
-        return True
+            if (
+                enabled
+                and not was_enabled
+                and plugin.get("runtime") in {"python", "hybrid"}
+            ):
+                lifecycle = self._run_python(plugin, "lifecycle", "on_enable")
+                if not lifecycle.get("ok"):
+                    states[plugin_id] = {
+                        **states.get(plugin_id, {}),
+                        "enabled": False,
+                        "last_error": str(lifecycle.get("error") or "Python 插件启用失败"),
+                    }
+                    self._settings.set("plugin_states", states)
+                    return False
+            states[plugin_id] = {
+                **states.get(plugin_id, {}),
+                "enabled": enabled,
+                "last_error": "",
+            }
+            self._settings.set("plugin_states", states)
+            if (
+                not enabled
+                and was_enabled
+                and plugin.get("runtime") in {"python", "hybrid"}
+            ):
+                self._run_python(plugin, "lifecycle", "on_disable")
+            return True
 
     def install_bundle(self, path: str) -> dict[str, Any]:
         source = Path(str(path or "")).expanduser()
@@ -148,22 +169,24 @@ class PluginService:
             return {"ok": False, "error": "插件包不存在。"}
         if source.stat().st_size > _MAX_BUNDLE_BYTES:
             return {"ok": False, "error": "插件包超过 20 MB 限制。"}
-        try:
-            with zipfile.ZipFile(source) as archive:
-                if sum(member.file_size for member in archive.infolist()) > _MAX_UNPACKED_BYTES:
-                    return {"ok": False, "error": "插件包解压后超过 50 MB 限制。"}
-                manifest_member = self._manifest_member(archive)
-                if not manifest_member:
-                    return {"ok": False, "error": "插件包缺少 xb-svcb-plugin.json。"}
-                raw = archive.read(manifest_member)
-                manifest = self._parse_manifest(raw)
-                if not manifest:
-                    return {"ok": False, "error": "插件清单格式无效。"}
-                target = config.PLUGINS_DIR / manifest["id"]
-                staging = Path(tempfile.mkdtemp(prefix="xb-plugin-", dir=config.PLUGINS_DIR))
-                backup: Path | None = None
-                try:
-                    # 当前规范只读取清单，仍安全解压文档等资源以保留包的可检查性。
+        with self._lock:
+            staging: Path | None = None
+            backup: Path | None = None
+            target: Path | None = None
+            environment_token = ""
+            files_replaced = False
+            try:
+                with zipfile.ZipFile(source) as archive:
+                    if sum(member.file_size for member in archive.infolist()) > _MAX_UNPACKED_BYTES:
+                        return {"ok": False, "error": "插件包解压后超过 50 MB 限制。"}
+                    manifest_member = self._manifest_member(archive)
+                    if not manifest_member:
+                        return {"ok": False, "error": "插件包缺少 xb-svcb-plugin.json。"}
+                    manifest = self._parse_manifest(archive.read(manifest_member))
+                    if not manifest:
+                        return {"ok": False, "error": "插件清单格式无效。"}
+                    target = config.PLUGINS_DIR / manifest["id"]
+                    staging = Path(tempfile.mkdtemp(prefix="xb-plugin-", dir=config.PLUGINS_DIR))
                     for member in archive.infolist():
                         member_name = str(member.filename or "").replace("\\", "/")
                         destination = (staging / member_name).resolve()
@@ -177,7 +200,6 @@ class PluginService:
                     normalized_manifest_member = manifest_member.replace("\\", "/")
                     manifest_path = staging / normalized_manifest_member
                     if manifest_path.parent != staging:
-                        # 支持单一顶级目录，安装时将其内容规范化到插件根目录。
                         normalized = Path(tempfile.mkdtemp(prefix="xb-plugin-", dir=config.PLUGINS_DIR))
                         shutil.copytree(manifest_path.parent, normalized, dirs_exist_ok=True)
                         shutil.rmtree(staging, ignore_errors=True)
@@ -197,38 +219,70 @@ class PluginService:
                         if python_path.stat().st_size > _MAX_PYTHON_ENTRY_BYTES:
                             raise ValueError("Python 插件入口超过 2 MB 限制")
                     requirements = str(((manifest.get("python") or {}).get("requirements") or "")).strip()
-                    if requirements and not self._safe_plugin_file(staging, requirements, {".txt"}):
-                        raise ValueError("Python 插件 requirements 文件不存在或路径非法")
+                    if requirements:
+                        requirements_path = self._safe_plugin_file(staging, requirements, {".txt"})
+                        if not requirements_path:
+                            raise ValueError("Python 插件 requirements 文件不存在或路径非法")
+                        if requirements_path.stat().st_size > _MAX_REQUIREMENTS_BYTES:
+                            raise ValueError("Python 插件 requirements 文件超过 128 KB 限制")
+                    prepared = self._environments.prepare(manifest["id"], staging, manifest)
+                    if not prepared.get("ok"):
+                        raise ValueError(str(prepared.get("error") or "插件环境配置失败"))
+                    environment_token = str(prepared.get("transaction") or "")
+                    if not environment_token:
+                        raise ValueError("插件环境事务无效")
                     if target.exists():
                         backup = Path(tempfile.mkdtemp(prefix="xb-plugin-backup-", dir=config.PLUGINS_DIR))
                         backup.rmdir()
                         target.replace(backup)
                     staging.replace(target)
-                except Exception:
-                    if backup and backup.exists() and not target.exists():
+                    files_replaced = True
+                    committed = self._environments.commit(manifest["id"], environment_token)
+                    if not committed.get("ok"):
+                        raise ValueError(str(committed.get("error") or "插件环境提交失败"))
+                    environment_token = ""
+            except (OSError, ValueError, zipfile.BadZipFile) as exc:
+                detail = str(exc)
+                if environment_token and target is not None:
+                    plugin_id = target.name
+                    rolled_back = self._environments.rollback(plugin_id, environment_token)
+                    if not rolled_back.get("ok"):
+                        detail += f"；{rolled_back.get('error')}"
+                if files_replaced and target is not None:
+                    shutil.rmtree(target, ignore_errors=True)
+                if backup and backup.exists() and target is not None and not target.exists():
+                    try:
                         backup.replace(target)
+                    except OSError as restore_error:
+                        detail += f"；恢复旧插件文件失败：{restore_error}"
+                if staging is not None:
                     shutil.rmtree(staging, ignore_errors=True)
-                    raise
-                if backup:
-                    shutil.rmtree(backup, ignore_errors=True)
-        except (OSError, ValueError, zipfile.BadZipFile) as exc:
-            return {"ok": False, "error": f"无法安装插件：{exc}"}
-        states = self._states()
-        states[manifest["id"]] = {**states.get(manifest["id"], {}), "enabled": False, "last_error": ""}
-        self._settings.set("plugin_states", states)
-        installed = self._plugin(manifest["id"])
-        return {
-            "ok": True,
-            "plugin": installed,
-            "message": f"插件已安装到：{installed.get('path') if installed else target}",
-        }
+                return {"ok": False, "error": f"无法安装插件：{detail}"}
+            if staging is not None and staging.exists():
+                shutil.rmtree(staging, ignore_errors=True)
+            if backup:
+                shutil.rmtree(backup, ignore_errors=True)
+            states = self._states()
+            states[manifest["id"]] = {
+                **states.get(manifest["id"], {}),
+                "enabled": False,
+                "last_error": "",
+            }
+            self._settings.set("plugin_states", states)
+            installed = self._plugin(manifest["id"])
+            environment = (installed or {}).get("runtime_status") or {}
+            message = (
+                f"插件及独立 Python 环境已安装到：{environment.get('path')}"
+                if environment.get("managed")
+                else f"插件已安装到：{installed.get('path') if installed else target}"
+            )
+            return {"ok": True, "plugin": installed, "message": message}
 
-    @staticmethod
-    def _runtime_status(folder: Path, manifest: dict[str, Any]) -> dict[str, Any]:
+    def _runtime_status(self, folder: Path, manifest: dict[str, Any]) -> dict[str, Any]:
         """Return cheap, side-effect-free diagnostics for the plugin list UI."""
         runtime = str(manifest.get("runtime") or "frontend")
         if runtime not in {"python", "hybrid"}:
-            return {"ready": True, "error": ""}
+            return self._environments.status(manifest["id"], folder, manifest)
         raw_python = manifest.get("python")
         python_config = raw_python if isinstance(raw_python, dict) else {}
         entry = str(python_config.get("entry") or "").strip()
@@ -252,9 +306,7 @@ class PluginService:
             return {"ready": False, "error": "Python vendor 不是目录"}
         if not config.PLUGIN_WORKER.is_file() or not config.PLUGIN_SDK_DIR.is_dir():
             return {"ready": False, "error": "宿主 Python Worker 或 SDK 缺失"}
-        if not config.PLUGIN_PYTHON or not config.PLUGIN_PYTHON.is_file():
-            return {"ready": False, "error": "未找到 Python 3.12.x 运行环境"}
-        return {"ready": True, "error": ""}
+        return self._environments.status(manifest["id"], folder, manifest)
 
     def install_bundle_bytes(self, name: str, data: bytes) -> dict[str, Any]:
         if not data:
@@ -294,15 +346,24 @@ class PluginService:
             return {"ok": False, "error": f"下载 GitHub 插件失败：{exc}"}
 
     def uninstall(self, plugin_id: str) -> bool:
-        plugin = self._plugin(plugin_id)
-        if not plugin:
-            return False
-        shutil.rmtree(Path(plugin["path"]), ignore_errors=True)
-        shutil.rmtree(config.PLUGIN_DATA_DIR / plugin_id, ignore_errors=True)
-        states = self._states()
-        states.pop(plugin_id, None)
-        self._settings.set("plugin_states", states)
-        return True
+        with self._lock:
+            plugin = self._plugin(plugin_id)
+            if not plugin:
+                return False
+            removed = self._environments.remove(plugin_id)
+            if not removed.get("ok"):
+                self._set_last_error(plugin_id, str(removed.get("error") or "插件环境删除失败"))
+                return False
+            try:
+                shutil.rmtree(Path(plugin["path"]))
+                shutil.rmtree(config.PLUGIN_DATA_DIR / plugin_id, ignore_errors=True)
+            except OSError as exc:
+                self._set_last_error(plugin_id, f"插件文件删除失败：{exc}")
+                return False
+            states = self._states()
+            states.pop(plugin_id, None)
+            self._settings.set("plugin_states", states)
+            return True
 
     def fetch_market(self) -> dict[str, Any]:
         url = str(self._settings.get("plugin_market_url", "") or "").strip()
@@ -427,6 +488,11 @@ class PluginService:
         value = self._settings.get("plugin_states", {})
         return value if isinstance(value, dict) else {}
 
+    def _set_last_error(self, plugin_id: str, message: str) -> None:
+        states = self._states()
+        states[plugin_id] = {**states.get(plugin_id, {}), "last_error": message}
+        self._settings.set("plugin_states", states)
+
     @staticmethod
     def _manifest_member(archive: zipfile.ZipFile) -> str | None:
         matches = []
@@ -483,6 +549,9 @@ class PluginService:
         vendor = str(python_config.get("vendor") or "").strip()
         if vendor and not self._valid_relative_directory(vendor):
             return None
+        environment = str(python_config.get("environment") or "").strip()
+        if environment and environment not in {"isolated", "bundled"}:
+            return None
         if not isinstance(permissions, list) or any(value not in _ALLOWED_PERMISSIONS for value in permissions):
             return None
         if runtime in {"python", "hybrid"} and "python.execute" not in permissions:
@@ -526,8 +595,26 @@ class PluginService:
         values: dict[str, Any] | None = None,
         payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        if not config.PLUGIN_PYTHON or not config.PLUGIN_PYTHON.is_file():
-            return {"ok": False, "error": "未找到 Python 3.12.x 插件运行环境。"}
+        with self._lock:
+            return self._run_python_request(
+                plugin, operation, name, values=values, payload=payload
+            )
+
+    def _run_python_request(
+        self,
+        plugin: dict[str, Any],
+        operation: str,
+        name: str,
+        *,
+        values: dict[str, Any] | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        runtime_status = self._runtime_status(Path(plugin["path"]), plugin)
+        if not runtime_status.get("ready"):
+            return {"ok": False, "error": str(runtime_status.get("error") or "插件环境未就绪")}
+        python = self._environments.python(plugin["id"])
+        if python is None:
+            return {"ok": False, "error": "插件独立虚拟环境缺少 Python 解释器，请重新安装插件。"}
         if not config.PLUGIN_WORKER.is_file() or not config.PLUGIN_SDK_DIR.is_dir():
             return {"ok": False, "error": "Python 插件 Worker 或 SDK 缺失。"}
         plugin_dir = Path(plugin["path"]).resolve()
@@ -559,6 +646,8 @@ class PluginService:
             "entry": str(entry),
             "vendor_path": str(vendor_path) if vendor_path.is_dir() else "",
             "requirements_path": str(requirements_path) if requirements_path else "",
+            "environment_dir": str(python.parent.parent),
+            "python_executable": str(python),
             "operation": operation,
             "name": name,
             "values": values or {},
@@ -566,19 +655,22 @@ class PluginService:
         }
         try:
             env = os.environ.copy()
-            # Do not let a user's global site-packages change plugin behaviour
-            # between machines. Dependencies must be bundled in vendor/.
+            # The selected venv owns site-packages. Global Python paths and user
+            # packages stay invisible, while console subprocesses inherit this venv.
+            env.pop("PYTHONHOME", None)
+            env.pop("PYTHONPATH", None)
             env.update({
                 "PYTHONNOUSERSITE": "1",
                 "PYTHONUTF8": "1",
                 "PYTHONIOENCODING": "utf-8",
+                "VIRTUAL_ENV": str(python.parent.parent),
+                "PATH": str(python.parent) + os.pathsep + str(env.get("PATH") or ""),
                 "XB_PLUGIN_ID": str(plugin["id"]),
             })
             completed = subprocess.run(
                 [
-                    str(config.PLUGIN_PYTHON),
+                    str(python),
                     "-I",
-                    "-S",
                     "-X",
                     "utf8",
                     str(config.PLUGIN_WORKER),

@@ -37,6 +37,7 @@ __all__ = [
     "MidiPitchPort",
     "ModelHubGateway",
     "PymssGateway",
+    "PluginEnvironmentPort",
     "PluginHostPort",
     "SeparationGateway",
     "SettingsRepository",
@@ -81,6 +82,27 @@ class SettingsRepository(Protocol):
 
 
 # ---- 工具与引擎 ----
+
+@runtime_checkable
+class PluginEnvironmentPort(Protocol):
+    """按插件 ID 管理独立 Python 环境及安装事务。"""
+
+    def status(
+        self, plugin_id: str, plugin_dir: Path, manifest: dict[str, Any]
+    ) -> dict[str, Any]: ...
+
+    def python(self, plugin_id: str) -> Path | None: ...
+
+    def prepare(
+        self, plugin_id: str, plugin_dir: Path, manifest: dict[str, Any]
+    ) -> dict[str, Any]: ...
+
+    def commit(self, plugin_id: str, token: str) -> dict[str, Any]: ...
+
+    def rollback(self, plugin_id: str, token: str) -> dict[str, Any]: ...
+
+    def remove(self, plugin_id: str) -> dict[str, Any]: ...
+
 
 @runtime_checkable
 class ToolAdapter(Protocol):

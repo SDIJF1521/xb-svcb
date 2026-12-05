@@ -194,7 +194,8 @@ const pluginHost = usePluginHost({ loadContext: true })
 | `context` | 只读 `Ref<PluginHostContext \| null>` | 插件、当前清单页面和主题 |
 | `plugin` | `ComputedRef<Manifest \| undefined>` | 当前插件清单 |
 | `page` | `ComputedRef<Page \| undefined>` | 当前页面元数据 |
-| `theme` | `ComputedRef<string>` | `cyber`、`anime`、`custom` 或空字符串 |
+| `theme` | `ComputedRef<string>` | 当前主题 ID：`brand`、`cyber`、`anime`、`custom` 或空字符串 |
+| `themeVariables` | `ComputedRef<Record<string, string>>` | 当前主题的白名单 `--xb-*` 变量，随主题切换更新 |
 | `loading` | 只读 `Ref<boolean>` | 至少一个 SDK 请求仍在进行 |
 | `error` | 只读 `Ref<Error \| null>` | 最近一次失败；新请求开始时清空 |
 | `refreshContext()` | 函数 | 手动重新读取上下文 |
@@ -213,29 +214,28 @@ const pluginHost = usePluginHost({ loadContext: true })
 
 ## 7. 主题适配
 
-当前 `context.theme` 可能是 `cyber`、`anime` 或 `custom`。iframe 不会继承宿主 CSS 变量，自定义主题的具体颜色也没有通过 SDK 暴露；插件只能根据主题名称选择自己定义的颜色。
+`context.theme` 可能是 `brand`、`cyber`、`anime` 或 `custom`，`context.themeVariables` 提供当前主题的 `--xb-*` 变量。iframe 不会自动继承宿主 CSS，需要把这些变量应用到插件自己的根元素。
+
+`usePluginHost()` 会自动订阅主题切换，并同步更新 `theme`、`themeVariables` 和已加载的 `context`：
 
 ```vue
 <script setup lang="ts">
-import { computed } from 'vue'
 import { usePluginHost } from '@xb-svcb/plugin-sdk/vue'
 
-const { theme } = usePluginHost()
-const themeClass = computed(() => `theme-${theme.value || 'cyber'}`)
+const { theme, themeVariables } = usePluginHost()
 </script>
 
 <template>
-  <main :class="themeClass">...</main>
+  <main class="plugin" :data-theme="theme || 'brand'" :style="themeVariables">...</main>
 </template>
+
+<style>
+.plugin { color: var(--xb-text); background: var(--xb-bg); }
+.plugin button { color: var(--xb-on-primary); background: var(--xb-brand-gradient); }
+</style>
 ```
 
-```css
-.theme-cyber { color: #e8edf2; background: #15191d; }
-.theme-anime { color: #253247; background: #f7f9ff; }
-.theme-custom { color: #e8edf2; background: #20242a; }
-```
-
-主题切换不会主动向已打开的插件页面推送事件。用户重新打开页面时会取得新主题；不要依赖实时同步。
+非 Vue 页面使用 `host.getContext()` 获取初始主题，再调用 `host.onThemeChange()` 订阅变化。主题变量只包含白名单内的颜色和装饰配置，不包含自定义背景图片、视频或宿主 DOM。
 
 ## 8. 多视图与路由
 

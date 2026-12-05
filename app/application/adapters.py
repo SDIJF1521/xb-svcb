@@ -28,6 +28,7 @@ from .ports import (
     MidiPitchPort,
     ModelHubGateway,
     PymssGateway,
+    PluginEnvironmentPort,
     PluginHostPort,
     SeparationGateway,
     SystemAudioReaderPort,
@@ -74,6 +75,12 @@ def plugin_host() -> PluginHostPort:
     from infrastructure.juce_vst3_host import JuceVst3Host
 
     return JuceVst3Host()
+
+
+def plugin_environments() -> PluginEnvironmentPort:
+    from infrastructure.plugin_environment import PluginEnvironmentManager
+
+    return PluginEnvironmentManager()
 
 
 def vocal_enhancement() -> VocalEnhancementPort:

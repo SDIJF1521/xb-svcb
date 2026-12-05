@@ -1,44 +1,5 @@
 <div align="center">
 
-**简体中文** | [English](README.en.md) | [日本語](README.ja.md)
-
-<img src="assets/icon/xb-svcb.png" width="180" alt="XB-SVCB Logo" />
-
-# 🎤 XB-SVCB · AI 翻唱工具
-
-#### 开箱即用的桌面级 AI 翻唱工作站
-
-**🎵 导入歌曲 ｜ 🎚️ 人声分离 ｜ 🌫️ 去混响 ｜ 🗣️ AI 歌声转换 ｜ 🎧 AI 歌声增强 ｜ 🎼 合并伴奏 ｜ 🎤 成品翻唱**
-
-一条龙完成整首歌的 AI 翻唱 · 支持 **So-VITS-SVC / RVC 多框架推理** · **多人混合翻唱** · **实时系统音频变声** · **AI 歌声增强工程** · **在线曲库** · **模型站** · **工作流商城** · **音频编辑器**
-
-<br/>
-
-[![License](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/SDIJF1521/xb-svcb?include_prereleases&label=release&color=ff6b9d)](https://github.com/SDIJF1521/xb-svcb/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/SDIJF1521/xb-svcb/total?color=brightgreen&label=downloads)](https://github.com/SDIJF1521/xb-svcb/releases)
-[![Stars](https://img.shields.io/github/stars/SDIJF1521/xb-svcb?style=flat&color=yellow)](https://github.com/SDIJF1521/xb-svcb/stargazers)
-
-[![Platform](https://img.shields.io/badge/platform-Windows-0078D6?logo=windows&logoColor=white)](#)
-[![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](#)
-[![Vue](https://img.shields.io/badge/Vue%203-Element%20Plus-42b883?logo=vuedotjs&logoColor=white)](#)
-[![Engines](https://img.shields.io/badge/engines-So--VITS--SVC%20·%20RVC%20·%20SeedVC%20·%20DDSP--SVC-8a2be2)](#architecture)
-[![main](https://github.com/SDIJF1521/xb-svcb/actions/workflows/main.yml/badge.svg?branch=dev)](https://github.com/SDIJF1521/xb-svcb/actions/workflows/main.yml)
-
-<br/>
-
-### ⬇️ [**下载魔搭社区在线安装器 · 自动选择 CPU / AMD / NVIDIA 版本**](https://github.com/SDIJF1521/xb-svcb/releases/latest)
-
-<sub>Windows 一键安装 · 内置前端与底模 · 无需手动配置 Python / Node</sub>
-
-<sub>GitHub Releases 提供 `XB-SVCB-Online-Setup-ModelScope.exe`；备用版 `XB-SVCB-Online-Setup.exe` 不在 GitHub 公开发布，如有需要请联系开发者获取。</sub>
-
-<sub>用户交流 / 反馈 QQ 群：**1038366109**</sub>
-
-<sub>项目官网：**[https://xb-svcb.cn](https://xb-svcb.cn)**</sub>
-<sub>项目文档：**[https://sdijf1521.github.io/xb-svcb/](https://sdijf1521.github.io/xb-svcb/)**</sub>
-</div>
-
 ---
 
 ## 软件界面
@@ -89,7 +50,7 @@ XB-SVCB 是一个 Windows 本地优先的 AI 翻唱与音频创作工具。它�
 ### 系统要求
 
 - Windows 10 1809 及以上或 Windows 11，64 位。
-- **Microsoft Visual C++ 2015-2022 x64 运行库，必须是最新版本**：<https://aka.ms/vs/17/release/vc_redist.x64.exe>。以前装过也要再运行一次并选择「修复」。版本过旧、或被其它软件自带的旧 `msvcp140.dll` 覆盖时，`onnxruntime` 会在导入阶段直接崩溃（`0xC0000005`），安装会停在第 4/12 步或最后的共享运行时校验，详见[常见问题](#安装最后一步失败uvr-探针崩溃)。
+- **Microsoft Visual C++ 2015-2022 x64 运行库，必须是最新版本**：[https://aka.ms/vs/17/release/vc_redist.x64.exe](https://aka.ms/vs/17/release/vc_redist.x64.exe)。以前装过也要再运行一次并选择「修复」。版本过旧、或被其它软件自带的旧 `msvcp140.dll` 覆盖时，`onnxruntime` 会在导入阶段直接崩溃（`0xC0000005`），安装会停在第 4/12 步或最后的共享运行时校验，详见[常见问题](#安装最后一步失败uvr-探针崩溃)。
 - NVIDIA 40 系及以下用 CUDA126，RTX 50 系用 CUDA128，AMD 优先 ROCm 10、可选 DirectML，没有兼容显卡时用 CPU。
 - 64 位 CPython 3.12.x 与 MinGit：安装包已内置，无需另装；源码运行需自行准备 Python 3.12.x，另需 Node.js 20.19+ 或 22.12+。
 
@@ -447,7 +408,6 @@ CPU 分离本身较慢（40 秒音频约 2 分钟），整首 4 分钟歌曲通�
 ## 🤝 贡献者
 
 感谢每一位参与 XB-SVCB 开发和维护的贡献者。
-> <a href="https://github.com/SDIJF1521" title="SDIJF1521 · YGXB"><img src="https://images.weserv.nl/?url=github.com/SDIJF1521.png&amp;mask=circle&amp;w=96&amp;h=96&amp;fit=cover&amp;output=png" width="96" height="96" alt="SDIJF1521" /></a>&nbsp;&nbsp;<a href="https://github.com/emptyelse" title="emptyelse"><img src="https://images.weserv.nl/?url=github.com/emptyelse.png&amp;mask=circle&amp;w=96&amp;h=96&amp;fit=cover&amp;output=png" width="96" height="96" alt="emptyelse" /></a>&nbsp;&nbsp;<a href="https://github.com/GFMAA" title="GFMAA"><img src="https://images.weserv.nl/?url=github.com/GFMAA.png&amp;mask=circle&amp;w=96&amp;h=96&amp;fit=cover&amp;output=png" width="96" height="96" alt="GFMAA" /></a>&nbsp;&nbsp;<a href="https://github.com/SugarCatCat" title="SugarCatCat · 糖猫猫"><img src="https://images.weserv.nl/?url=github.com/SugarCatCat.png&amp;mask=circle&amp;w=96&amp;h=96&amp;fit=cover&amp;output=png" width="96" height="96" alt="SugarCatCat" /></a>
 
 贡献者：**SDIJF1521（YGXB） · emptyelse · GFMAA · SugarCatCat（糖猫猫）**。点击头像可查看个人主页；完整记录见[贡献者页面](https://github.com/SDIJF1521/xb-svcb/graphs/contributors)。欢迎阅读 [贡献指南](CONTRIBUTING.md) 并参与项目。
 

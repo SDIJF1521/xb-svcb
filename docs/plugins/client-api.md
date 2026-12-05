@@ -74,6 +74,7 @@ interface PluginHostContext {
   plugin: Manifest
   page?: Page
   theme?: string
+  themeVariables?: Record<string, string>
 }
 ```
 
@@ -88,8 +89,29 @@ console.log(context.theme)
 
 - 自定义页面没有声明 pages 时，`page` 为 `undefined`。
 - 当前插件中心通常只打开 `pages[0]`。
-- `theme` 是读取时的一次主题 ID 快照，值通常为 `cyber`、`anime`、`custom`。
-- 上下文不包含宿主 CSS 变量、自定义主题颜色或主题变化事件。
+- `theme` 是读取时的主题 ID 快照，值通常为 `brand`、`cyber`、`anime`、`custom`。
+- `themeVariables` 是同一时刻的白名单 `--xb-*` 变量快照，包含自定义主题的实际颜色；iframe 不会自动继承它们，需要应用到插件自己的文档。
+- 主题变量不包含自定义背景图片、视频或宿主 DOM。
+
+### 订阅主题切换
+
+`host.onThemeChange(listener)` 订阅已打开页面的主题变化，返回取消订阅函数。初次加载先用 `getContext()` 获取主题：
+
+```ts
+function applyTheme(name: string, variables: Record<string, string> = {}) {
+  document.documentElement.dataset.theme = name
+  for (const [property, value] of Object.entries(variables)) {
+    document.documentElement.style.setProperty(property, value)
+  }
+}
+
+const context = await host.getContext()
+applyTheme(context.theme || 'brand', context.themeVariables)
+const unsubscribe = host.onThemeChange(({ name, variables }) => applyTheme(name, variables))
+// 页面或组件销毁时：unsubscribe()
+```
+
+插件 CSS 使用 `var(--xb-bg)`、`var(--xb-text)`、`var(--xb-primary)` 等语义变量即可跟随主题，无需为每套主题复制一套配色。
 
 ## 5. `host.runAction()`
 
@@ -433,6 +455,7 @@ const {
   plugin,
   page,
   theme,
+  themeVariables,
   loading,
   error,
   refreshContext,
@@ -453,8 +476,9 @@ const {
 
 行为细节：
 
-- 默认在 `onMounted()` 自动调用 `refreshContext()`。
-- `{ loadContext: false }` 会关闭自动加载。
+- 默认在 `onMounted()` 自动调用 `refreshContext()`，并订阅主题变化；组件作用域销毁时自动取消订阅。
+- `theme` 和 `themeVariables` 随宿主主题切换更新；已加载的 `context` 也同步更新。
+- `{ loadContext: false }` 会关闭上下文的自动加载，不影响主题订阅。
 - 浏览器预览中 `refreshContext()` 返回 `undefined`，不会请求宿主。
 - 每个方法开始时清空共享 `error`。
 - 失败会写入 `error`，然后继续 throw，调用方仍需 try/catch。
@@ -481,6 +505,6 @@ export function useSharedPluginHost() {
 
 ## 13. 当前没有的页面 API
 
-Client 目前不提供：模型列表、作品列表、任务状态查询、文件选择器、宿主路由跳转、插件数据目录直接读写、主题变化订阅、请求取消、通用外部网址播放器和任意自定义 RPC。
+Client 目前不提供：模型列表、作品列表、任务状态查询、文件选择器、宿主路由跳转、插件数据目录直接读写、请求取消、通用外部网址播放器和任意自定义 RPC。
 
 普通配置使用宿主存储；需要插件数据目录、复杂系统操作或加密凭据管理时使用混合插件的 Python 动作。需要宿主新能力时，应先扩展正式 Client 契约，而不是访问内部 Bridge。

@@ -78,21 +78,21 @@ ctx = PluginContext(
 )
 ```
 
-sync/async action、`ActionResult` normalize、不足・不正値、idempotent hook、unknown field保持、config保存、data path、exceptionを検証します。hostと同じPython 3.12 architectureでsyntax/import testします。local testだけではpackage `vendor/`、entry path、worker timeout、host task validationを保証しません。
+sync/async action、`ActionResult` normalize、不足・不正値、idempotent hook、unknown field保持、config保存、data path、exceptionを検証します。hostと同じPython 3.12 architectureでsyntax/import testします。local testだけではrequirements解決、互換package `vendor/`、entry path、worker timeout、host task validationを保証しません。
 
 ## 実host受け入れ
 
 1. final archiveをpackし内容とsizeを確認。
-2. Plugin Centerへ導入しruntime/permissionを確認。
+2. Plugin Centerへ導入しruntime/permissionを確認。Python/hybrid pluginでは専用venvとrequirements導入の完了を確認。
 3. 初期無効を確認しglobalと個別switchを有効化。
 4. page、全action、resource、storage、error pathを確認。
 5. task actionは短い実taskを作りhookが一度適用されることを確認。
 
-同ID更新ではcode置換、plugin無効化、設定/data保持、再有効時のidempotent migrationを確認します。uninstallはcode/dataを削除するため、必要dataは先にexportします。
+同ID更新ではcode置換、専用環境再構築、plugin無効化、設定/data保持、再有効時のidempotent migrationを確認します。依存導入失敗時のrollbackとfrontendのみへの置換も必要に応じてtestします。uninstallはcode/dataと対象plugin環境だけを削除するため、必要dataは先にexportします。
 
 ## Worker debug
 
-`py_compile` -> local import -> handler unit test -> manifest action/handler mapping -> final archive entry/vendor -> lifecycle -> installed action -> app logの順で確認します。各callはfresh processです。local venvだけにある未宣言依存が典型原因です。
+`py_compile` -> local import -> handler unit test -> manifest action/handler mapping -> final archive entry/requirements/vendor -> 環境構築と`pip check` -> lifecycle -> installed action -> app logの順で確認します。各callはfresh processです。local venvだけにある未宣言依存が典型原因です。
 
 ## Release gate
 

@@ -3,7 +3,7 @@
 为「AI 翻唱工具」搭建开箱即用的运行环境，全部组件落在项目目录内、互不污染：
 
   app/.venv      —— 主程序环境（pywebview，桌面壳）
-  .venv-plugins/ —— Python 插件轻量运行环境（插件依赖随插件包携带）
+  .venv-plugins/ —— Python 插件环境引导解释器（各插件 venv 在数据目录单独创建）
   .venv-uvr/     —— 人声分离环境（audio-separator）
   .venv-pymss/   —— 可选 PyMSS 人声分离环境
   .venv-svc/     —— so-vits-svc 4.1 推理环境（torch + fairseq 等）
@@ -2147,11 +2147,11 @@ def step_app(uv: str) -> None:
 
 
 def step_plugins(uv: str) -> None:
-    """Create the small, dependency-free runtime used by Python plugins.
+    """Create the bootstrap interpreter for per-plugin virtual environments.
 
-    Third-party packages are bundled into each plugin's ``vendor`` directory
-    by the SDK. Keeping a dedicated interpreter avoids depending on whichever
-    AI environment happens to be installed on the target machine.
+    The host installs each plugin's dependencies into its own venv under the
+    user data directory. This interpreter stays dependency-free and does not
+    depend on whichever AI environment happens to be installed.
     """
     hr("2/12 Python 插件运行环境 .venv-plugins")
     ensure_venv(uv, PLUGIN_VENV, PYTHON_FOR_ENGINES)

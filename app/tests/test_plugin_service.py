@@ -1,3 +1,7 @@
+import base64
+import csv
+import hashlib
+import io
 import json
 import sys
 import tempfile
@@ -10,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import config
 from application.plugin_service import PluginService
+from infrastructure.plugin_environment import PluginEnvironmentManager
 from infrastructure.storage import SettingsStore
 
 
@@ -48,6 +53,27 @@ FRONTEND_MANIFEST = {
 }
 
 
+def dependency_wheel(value: str) -> bytes:
+    distribution = "plugin_env_probe-1.0.0.dist-info"
+    files = {
+        "plugin_env_probe.py": f"VALUE = {value!r}\n".encode(),
+        f"{distribution}/METADATA": b"Metadata-Version: 2.1\nName: plugin-env-probe\nVersion: 1.0.0\n",
+        f"{distribution}/WHEEL": b"Wheel-Version: 1.0\nGenerator: XB-SVCB tests\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+    }
+    output = io.StringIO()
+    writer = csv.writer(output, lineterminator="\n")
+    for name, content in files.items():
+        digest = base64.urlsafe_b64encode(hashlib.sha256(content).digest()).rstrip(b"=").decode()
+        writer.writerow((name, f"sha256={digest}", len(content)))
+    writer.writerow((f"{distribution}/RECORD", "", ""))
+    files[f"{distribution}/RECORD"] = output.getvalue().encode()
+    archive_bytes = io.BytesIO()
+    with zipfile.ZipFile(archive_bytes, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, content in files.items():
+            archive.writestr(name, content)
+    return archive_bytes.getvalue()
+
+
 class PluginServiceTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -56,13 +82,19 @@ class PluginServiceTests(unittest.TestCase):
         self.settings = SettingsStore(Path(self.temp.name) / "settings.json")
         self.patch = patch.object(config, "PLUGINS_DIR", self.plugins)
         self.data_patch = patch.object(config, "PLUGIN_DATA_DIR", Path(self.temp.name) / "plugin-data")
+        self.env_patch = patch.object(config, "PLUGIN_ENVS_DIR", Path(self.temp.name) / "plugin-environments")
+        self.python_patch = patch.object(config, "PLUGIN_PYTHON", Path(sys.executable))
         self.patch.start()
         self.data_patch.start()
+        self.env_patch.start()
+        self.python_patch.start()
         self.service = PluginService(self.settings)
 
     def tearDown(self):
         self.patch.stop()
         self.data_patch.stop()
+        self.env_patch.stop()
+        self.python_patch.stop()
         self.temp.cleanup()
 
     def install_manifest(self):
@@ -71,6 +103,51 @@ class PluginServiceTests(unittest.TestCase):
             archive.writestr("xb-svcb-plugin.json", json.dumps(MANIFEST))
         result = self.service.install_bundle(str(bundle))
         self.assertTrue(result["ok"])
+
+    def install_dependency_plugin(self, plugin_id: str, value: str):
+        manifest = {
+            **HYBRID_MANIFEST,
+            "id": plugin_id,
+            "python": {
+                "entry": "plugin.py",
+                "requirements": "requirements.txt",
+                "environment": "isolated",
+            },
+        }
+        source = """
+import importlib.util
+import sys
+from plugin_env_probe import VALUE
+from xb_svcb_plugin import Plugin
+
+plugin = Plugin(PLUGIN_ID)
+
+@plugin.action("hello")
+def hello(ctx, values):
+    return {
+        "type": "analysis",
+        "payload": {
+            "value": VALUE,
+            "prefix": sys.prefix,
+            "executable": sys.executable,
+            "environment_dir": str(ctx.environment_dir),
+            "python_executable": str(ctx.python_executable),
+            "host_httpx_visible": importlib.util.find_spec("httpx") is not None,
+        },
+    }
+""".replace("PLUGIN_ID", repr(plugin_id))
+        bundle = Path(self.temp.name) / f"{plugin_id}.xbplugin"
+        with zipfile.ZipFile(bundle, "w") as archive:
+            archive.writestr("xb-svcb-plugin.json", json.dumps(manifest))
+            archive.writestr("plugin.py", source)
+            archive.writestr(
+                "requirements.txt",
+                "--no-index\n--find-links=wheels\nplugin-env-probe==1.0.0\n",
+            )
+            archive.writestr("wheels/plugin_env_probe-1.0.0-py3-none-any.whl", dependency_wheel(value))
+        result = self.service.install_bundle(str(bundle))
+        self.assertTrue(result["ok"], result)
+        return result
 
     def test_install_bundle_uses_manifest_id_directory(self):
         bundle = Path(self.temp.name) / "plugin.xbplugin"
@@ -323,6 +400,125 @@ def add_defaults(ctx, payload):
         item = next(item for item in self.service.list() if item["id"] == "example.ambient-plugin")
         self.assertFalse(item["enabled"])
         self.assertIn("httpx", item["last_error"])
+
+    def test_dependency_environments_are_isolated_and_uninstall_is_targeted(self):
+        first_id = "example.environment-first"
+        second_id = "example.environment-second"
+        self.install_dependency_plugin(first_id, "first")
+        self.install_dependency_plugin(second_id, "second")
+        self.service.configure({"enabled": True})
+        self.assertTrue(self.service.set_enabled(first_id, True))
+        self.assertTrue(self.service.set_enabled(second_id, True))
+
+        first = self.service.run_action(first_id, "hello", {})
+        second = self.service.run_action(second_id, "hello", {})
+        self.assertTrue(first["ok"], first)
+        self.assertTrue(second["ok"], second)
+        self.assertEqual(first["payload"]["value"], "first")
+        self.assertEqual(second["payload"]["value"], "second")
+        self.assertFalse(first["payload"]["host_httpx_visible"])
+        self.assertFalse(second["payload"]["host_httpx_visible"])
+        first_environment = Path(first["payload"]["prefix"])
+        second_environment = Path(second["payload"]["prefix"])
+        self.assertNotEqual(first_environment, second_environment)
+        self.assertEqual(first_environment.parent, Path(self.temp.name) / "plugin-environments" / first_id)
+        self.assertEqual(second_environment.parent, Path(self.temp.name) / "plugin-environments" / second_id)
+        self.assertEqual(Path(first["payload"]["environment_dir"]), first_environment)
+        self.assertEqual(Path(first["payload"]["python_executable"]), Path(first["payload"]["executable"]))
+
+        self.assertTrue(self.service.uninstall(first_id))
+        self.assertFalse(first_environment.parent.exists())
+        self.assertFalse((Path(self.temp.name) / "plugin-data" / first_id).exists())
+        self.assertTrue(second_environment.is_dir())
+        remaining = self.service.run_action(second_id, "hello", {})
+        self.assertTrue(remaining["ok"], remaining)
+        self.assertEqual(remaining["payload"]["value"], "second")
+
+    def test_updating_python_plugin_to_frontend_removes_environment(self):
+        plugin_id = HYBRID_MANIFEST["id"]
+        python_bundle = Path(self.temp.name) / "python-before-frontend.xbplugin"
+        with zipfile.ZipFile(python_bundle, "w") as archive:
+            archive.writestr("xb-svcb-plugin.json", json.dumps(HYBRID_MANIFEST))
+            archive.writestr(
+                "plugin.py",
+                "from xb_svcb_plugin import Plugin\nplugin = Plugin('example.hybrid-plugin')\n",
+            )
+        installed = self.service.install_bundle(str(python_bundle))
+        self.assertTrue(installed["ok"], installed)
+        environment = Path(installed["plugin"]["runtime_status"]["path"])
+        self.assertTrue((environment / "venv").is_dir())
+
+        frontend = {**FRONTEND_MANIFEST, "id": plugin_id}
+        frontend_bundle = Path(self.temp.name) / "frontend-update.xbplugin"
+        with zipfile.ZipFile(frontend_bundle, "w") as archive:
+            archive.writestr("xb-svcb-plugin.json", json.dumps(frontend))
+            archive.writestr("frontend/index.html", "<h1>frontend only</h1>")
+        updated = self.service.install_bundle(str(frontend_bundle))
+
+        self.assertTrue(updated["ok"], updated)
+        self.assertEqual(updated["plugin"]["runtime_status"]["mode"], "none")
+        self.assertFalse(environment.exists())
+        self.assertFalse((self.plugins / plugin_id / "plugin.py").exists())
+        self.assertTrue((self.plugins / plugin_id / "frontend" / "index.html").is_file())
+
+    def test_environment_prepare_failure_keeps_original_error(self):
+        manager = PluginEnvironmentManager(
+            root=Path(self.temp.name) / "prepare-environments",
+            python=Path(sys.executable),
+        )
+        with (
+            patch.object(manager, "_probe_bootstrap", return_value="3.12.9"),
+            patch.object(manager, "_create_environment", side_effect=RuntimeError("依赖安装失败")),
+            patch.object(manager, "_remove_path", side_effect=OSError("文件被占用")),
+        ):
+            result = manager.prepare("example.prepare-failure", self.plugins, HYBRID_MANIFEST)
+        self.assertFalse(result["ok"])
+        self.assertIn("依赖安装失败", result["error"])
+        self.assertIn("文件被占用", result["error"])
+
+    def test_failed_dependency_update_restores_previous_plugin_and_environment(self):
+        plugin_id = "example.environment-rollback"
+        self.install_dependency_plugin(plugin_id, "stable")
+        self.service.configure({"enabled": True})
+        self.assertTrue(self.service.set_enabled(plugin_id, True))
+        environment = Path(self.temp.name) / "plugin-environments" / plugin_id
+        metadata = (environment / "environment.json").read_bytes()
+
+        broken = Path(self.temp.name) / "broken-environment.xbplugin"
+        manifest = {
+            **HYBRID_MANIFEST,
+            "id": plugin_id,
+            "python": {
+                "entry": "plugin.py",
+                "requirements": "requirements.txt",
+                "environment": "isolated",
+            },
+        }
+        with zipfile.ZipFile(broken, "w") as archive:
+            archive.writestr("xb-svcb-plugin.json", json.dumps(manifest))
+            archive.writestr("plugin.py", "raise RuntimeError('new code must not replace stable code')\n")
+            archive.writestr("requirements.txt", "--no-index\nmissing-plugin-dependency==9.9.9\n")
+        result = self.service.install_bundle(str(broken))
+
+        self.assertFalse(result["ok"])
+        self.assertIn("环境配置失败", result["error"])
+        self.assertEqual((environment / "environment.json").read_bytes(), metadata)
+        self.assertNotIn("new code must not replace", (self.plugins / plugin_id / "plugin.py").read_text(encoding="utf-8"))
+        current = self.service.run_action(plugin_id, "hello", {})
+        self.assertTrue(current["ok"], current)
+        self.assertEqual(current["payload"]["value"], "stable")
+
+    def test_uninstall_environment_failure_keeps_plugin_and_reports_error(self):
+        self.install_manifest()
+        plugin_id = MANIFEST["id"]
+        with patch.object(
+            self.service._environments,
+            "remove",
+            return_value={"ok": False, "error": "环境正被占用"},
+        ):
+            self.assertFalse(self.service.uninstall(plugin_id))
+        self.assertTrue((self.plugins / plugin_id).is_dir())
+        self.assertIn("环境正被占用", self.service.list()[0]["last_error"])
 
 
 if __name__ == "__main__":

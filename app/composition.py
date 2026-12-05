@@ -43,6 +43,7 @@ from infrastructure.high_note_vocoder import HighNoteVocoderProcessor
 from infrastructure.midi_pitch import MidiPitchProcessor
 from infrastructure.model_hub_client import ModelHubClient
 from infrastructure.pymss_tool import PymssTool
+from infrastructure.plugin_environment import PluginEnvironmentManager
 from infrastructure.rvc_engine import RvcEngine
 from infrastructure.seedvc_engine import SeedVcEngine
 from infrastructure.secret_codec import SecretCodec
@@ -123,7 +124,7 @@ def build_api() -> Api:
         high_note_vocoder=high_note_vocoder,
         midi_pitch=midi_pitch,
     )
-    plugin_service = PluginService(settings)
+    plugin_service = PluginService(settings, PluginEnvironmentManager())
     ai_editor_service = AiEditorService(
         editor_service,
         settings,

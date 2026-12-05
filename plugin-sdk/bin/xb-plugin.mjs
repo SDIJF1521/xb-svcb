@@ -353,7 +353,7 @@ export default defineConfig({
   } else if (command === 'validate') {
     const directory = resolve(args[0] || '.')
     const result = await validatePluginDirectory(directory)
-    if (!result.ok) { console.error(result.errors.map(item => `- ${item}`).join('\n')); process.exitCode = 1 } else console.log(`插件目录有效：${file}`)
+    if (!result.ok) { console.error(result.errors.map(item => `- ${item}`).join('\n')); process.exitCode = 1 } else console.log(`插件目录有效：${directory}`)
   } else if (command === 'pack') {
     const output = await packPlugin(args[0] || '.', args[1])
     console.log(`已打包：${output}`)

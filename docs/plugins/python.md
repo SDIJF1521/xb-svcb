@@ -98,7 +98,7 @@ source .venv/bin/activate
 python -m pip install --upgrade pip
 ```
 
-`.venv` 只用于本地开发。官方打包器会忽略 `.venv`，宿主也不会使用插件自己的虚拟环境。
+`.venv` 只用于本地开发。官方打包器会忽略 `.venv`，不会把开发机环境复制给用户。安装插件时，宿主会在用户数据目录为每个 Python/混合插件创建独立 venv，并根据清单安装依赖。
 
 ### 3.3 安装本地 Python SDK
 
@@ -246,7 +246,7 @@ my-cover-assistant/
 │  └─ resources.py            # 资源读取等辅助逻辑
 ├─ assets/
 │  └─ defaults.json           # 随插件安装的只读资源
-├─ vendor/                    # 打包的第三方 Python 依赖
+├─ requirements.txt           # 本插件的第三方依赖，默认由宿主安装到独立 venv
 ├─ tests/
 │  └─ test_backend.py
 ├─ src/
@@ -275,7 +275,7 @@ my-hybrid-plugin/
 ├─ dist/
 │  └─ frontend/
 │     └─ index.html           # Vite 单文件构建结果
-├─ vendor/
+├─ requirements.txt
 ├─ tests/
 ├─ src/plugin.ts
 ├─ vite.config.ts
@@ -364,7 +364,7 @@ Python 后端相关的最小清单如下：
 { "entry": "C:/plugins/plugin.py" }
 ```
 
-安装阶段会校验入口路径格式，但当前宿主在启用或实际执行时才确认 Python 文件存在。因此“安装成功但启用失败”时，首先检查包内入口文件。
+安装阶段会校验入口路径格式、确认文件存在并配置独立环境；启用时才实际导入 Python 入口。因此“安装成功但启用失败”时，应继续检查入口代码、依赖导入和生命周期函数。
 
 ### 6.4 `permissions`
 
@@ -853,7 +853,7 @@ def save_history(ctx: PluginContext, records: list[dict[str, Any]]) -> None:
     temporary.replace(target)
 ```
 
-缓存、索引和用户生成数据应写入 `data_dir`，不要写入 `plugin_dir`。重新安装会替换插件目录，但保留数据目录；卸载插件会删除插件目录和该插件的数据目录。
+缓存、索引和用户生成数据应写入 `data_dir`，不要写入 `plugin_dir` 或独立 venv。重新安装会替换插件目录并重建环境，但保留数据目录；卸载插件会删除插件目录、该插件的数据目录和独立环境。
 
 `save_config()` 提供原子替换，但没有跨进程文件锁。如果页面可能快速并发调用多个动作，不要用“读取旧值、递增、保存”实现必须严格准确的计数器；需要时自行使用适合本机的锁或数据库。
 
@@ -948,51 +948,69 @@ Worker 对名为 `__init__.py` 的入口建立包加载上下文，所以 `.rule
 
 不要在顶层下载模型、扫描大型目录、启动服务或修改用户文件。这些操作会在每次动作和钩子调用时重复，并计入 30 秒超时。
 
-## 14. 打包第三方依赖到 `vendor`
+## 14. 第三方依赖与独立虚拟环境
 
-宿主运行插件时不会访问网络、不会执行 `pip install`，也不会使用插件的 `.venv`。新版 SDK 脚手架会创建 `requirements.txt`，并在 `npm run pack` 时使用 Python 3.12 把其中的依赖安装到临时打包目录的 `vendor/`。最终用户拿到的 `.xbplugin` 已经包含依赖。
+SDK 默认使用 `python.environment: "isolated"`。`npm run pack` 只打包插件源码和 `requirements.txt`，不会在发布者机器上下载 Python 依赖。用户在插件中心安装包时，宿主会自动：
+
+1. 使用 Python 3.12 在 `<plugin-environments>/<plugin-id>/venv` 创建插件专属 venv；
+2. 在该环境中执行 `pip install -r requirements.txt` 和 `pip check`；
+3. 保存依赖文件 SHA-256 和环境元数据，运行前检查环境归属及依赖是否匹配；
+4. 使用该插件自己的 Python 解释器启动 Worker。
+
+依赖安装可能需要联网，并遵循当前用户的 pip 镜像配置。安装失败的插件不会替换旧版本；同 ID 升级会重建环境。卸载会删除该插件的代码、数据和环境，其他插件环境不受影响。纯前端插件不创建 Python 环境。
 
 在 `requirements.txt` 中固定依赖版本：
 
-```powershell
+```text
 httpx==0.28.1
 ```
 
-清单同时声明依赖文件：
+清单同时声明依赖文件；`environment` 可省略，默认就是 `isolated`：
 
 ```ts
-.python('plugin.py', { requirements: 'requirements.txt' })
-// 混合插件使用 .hybrid('plugin.py', { requirements: 'requirements.txt' })
+.python('plugin.py', {
+  requirements: 'requirements.txt',
+  environment: 'isolated',
+})
+// 混合插件使用 .hybrid('plugin.py', 同样的配置)
 ```
 
-然后正常运行 `npm run validate` 和 `npm run pack`。需要指定打包解释器时设置 `XB_PLUGIN_BUILD_PYTHON`；解释器必须是 Python 3.12，以匹配正式插件运行时。旧项目也可以保留手工生成的 `vendor/`，没有依赖清单时打包器会原样包含它。
-
-运行时 Worker 会把以下位置加入模块搜索路径：
-
-1. 宿主提供的 Python SDK 目录；
-2. Python 入口所在目录；
-3. 插件根目录；
-4. `vendor`；
-5. Python 标准库。
-
-Worker 使用隔离模式启动，不读取用户的 `PYTHONPATH`、用户 site-packages 或宿主 AI 环境中的第三方包。因此未进入 `vendor/` 的依赖会在开发机和用户机上一致失败，不会再被开发机全局环境意外掩盖。
-
-因此插件代码可以直接导入：
+插件代码直接导入依赖即可：
 
 ```python
 import httpx
 ```
 
-### 14.1 依赖规则
+Worker 使用隔离模式启动，不读取用户的 `PYTHONPATH`、用户 site-packages 或宿主 AI 环境中的第三方包。模块搜索顺序为宿主 SDK、入口目录、插件根目录、兼容 `vendor`（存在时）、当前插件 venv 的 site-packages 和标准库。两个插件可以安装同一包的不同版本，互不覆盖。
 
-- 固定依赖版本，保证构建可复现；
+`PluginContext.python_executable` 是当前插件 venv 的解释器，`PluginContext.environment_dir` 是 venv 根目录。插件需要启动 Python 子进程时，应使用 `str(ctx.python_executable)`，不要复用宿主或全局 `python`。
+
+### 14.1 离线和旧版 `vendor` 兼容
+
+需要离线发布或兼容旧版宿主时，显式声明：
+
+```ts
+.python('plugin.py', {
+  requirements: 'requirements.txt',
+  environment: 'bundled',
+})
+```
+
+此模式的 `npm run pack` 会使用 Python 3.12 将依赖安装到包内 `vendor/`。需要指定打包解释器时设置 `XB_PLUGIN_BUILD_PYTHON`。新版宿主仍会为 `bundled` 插件创建独立 venv，再把包内 `vendor` 加入该 Worker 的模块搜索路径。
+
+旧清单未声明 `environment` 时，显式 `python.vendor` 或包内默认 `vendor/` 会启用兼容模式。新工程不要混用两种依赖方式。
+
+### 14.2 依赖规则
+
+- 固定依赖版本，保证安装可复现；
 - 不要把 `xb_svcb_plugin` 或 `xb-svcb-plugin-sdk` 写入依赖清单；运行时 SDK 由宿主提供；
 - 删除不需要的测试、缓存和文档文件以控制包大小；
-- 含 `.pyd` 或其他本机二进制的依赖必须匹配宿主 Python 版本、Windows 架构和平台；
-- 不要假定宿主已经安装某个 PyPI 包；标准库之外的依赖都应自行打包；
+- 含 `.pyd` 或其他本机二进制的依赖必须匹配宿主 Python 3.12、Windows 架构和平台；
+- 不要假定宿主或其他插件已经安装某个 PyPI 包；标准库之外的依赖都应写入本插件的 requirements，或使用兼容 `vendor`；
+- 第三方安装脚本和插件代码都属于受信任代码，独立 venv 不是安全沙箱；
 - 使用网络、进程或环境变量时，在清单中分别声明 `network`、`process`、`environment`。
 
-插件压缩包最大 20 MB，解压后最大 50 MB。大型模型和运行时不适合直接放入插件包；可以由用户明确触发下载并写入 `ctx.data_dir`，但必须声明网络权限、校验下载内容并处理失败和断点恢复。
+插件压缩包最大 20 MB，解压后最大 50 MB；独立环境安装后的体积不计入插件包限制。大型模型不适合直接放入插件包，可以由用户明确触发下载并写入 `ctx.data_dir`，但必须声明网络权限、校验下载内容并处理失败和断点恢复。
 
 ## 15. 完整的包式后端示例
 
@@ -1298,7 +1316,7 @@ python -m unittest discover -s tests -v
 
 - 每次调用重新导入入口；
 - `Plugin.id` 与清单 ID 校验；
-- `python.entry` 包加载和 `vendor` 路径；
+- `python.entry` 包加载、独立环境依赖安装和兼容 `vendor` 路径；
 - JSON 序列化；
 - 30 秒超时；
 - 全局开关和插件启用状态；
@@ -1358,7 +1376,7 @@ log_path = ctx.data_dir / "error.log"
 3. 解压 `.xbplugin`，确认清单位于包根且入口真实存在；
 4. 确认清单 `id` 与 `Plugin(...)` 完全相同；
 5. 确认 `python.execute` 已声明；
-6. 确认第三方依赖位于根目录 `vendor`；
+6. 确认第三方依赖已写入本插件的固定版本 requirements；离线兼容包则检查根目录 `vendor`；
 7. 在插件中心重新安装，并单独启用；
 8. 查看插件数据目录中的 `error.log`。
 
@@ -1374,7 +1392,7 @@ Worker 的目标是崩溃隔离和协议隔离，不是限制恶意代码。Pyth
 - 启动子进程；
 - 消耗 CPU、内存和磁盘。
 
-只启用可信来源的插件。审查入口、`vendor` 依赖、安装脚本和发布包内容，不要只审查清单。
+只启用可信来源的插件。审查入口、requirements、可选 `vendor` 依赖、安装脚本和发布包内容，不要只审查清单。
 
 ### 18.2 当前硬限制
 
@@ -1392,12 +1410,12 @@ Worker 的目标是崩溃隔离和协议隔离，不是限制恶意代码。Pyth
 
 ### 18.3 数据生命周期
 
-| 操作 | 插件代码目录 | 插件数据目录 | 生命周期 |
-| --- | --- | --- | --- |
-| 首次安装 | 创建 | 不主动创建，第一次上下文使用时创建 | 插件保持禁用 |
-| 重新安装 | 替换 | 保留 | 插件重置为禁用，不保证调用 `on_disable` |
-| 禁用 | 保留 | 保留 | 调用 `on_disable`，失败不阻止禁用 |
-| 卸载 | 删除 | 删除 | 不保证调用 `on_disable` |
+| 操作 | 插件代码目录 | 插件数据目录 | 独立环境 | 生命周期 |
+| --- | --- | --- | --- | --- |
+| 首次安装 | 创建 | 不主动创建，第一次上下文使用时创建 | 创建并安装声明的依赖 | 插件保持禁用 |
+| 重新安装 | 替换 | 保留 | 按新清单重建，失败回滚 | 插件重置为禁用，不保证调用 `on_disable` |
+| 禁用 | 保留 | 保留 | 保留 | 调用 `on_disable`，失败不阻止禁用 |
+| 卸载 | 删除 | 删除 | 只删除当前插件的环境 | 不保证调用 `on_disable` |
 
 重要配置在版本升级前应兼容旧结构。需要迁移时，在 `on_enable` 中读取 `schema_version` 并做可重复迁移。
 
@@ -1574,11 +1592,11 @@ json.dumps(result.to_dict() if hasattr(result, "to_dict") else result)
 
 本地虚拟环境中的依赖不会自动成为运行时依赖。把固定版本写入 `requirements.txt`：
 
-```powershell
+```text
 package-name==1.2.3
 ```
 
-然后运行 `npm run pack`，并检查 `.xbplugin` 内是否存在 `vendor`。Worker 不读取开发机或用户机的全局 site-packages。
+然后运行 `npm run pack` 并重新安装，让宿主在该插件的独立 venv 中安装依赖。Worker 不读取开发机、用户机或其他插件的 site-packages。
 
 ### 20.9 配置修改没有保存
 
@@ -1624,7 +1642,7 @@ package-name==1.2.3
 - [ ] 持久数据只写入 `ctx.data_dir`；
 - [ ] 修改 `ctx.config` 后调用 `save_config()`；
 - [ ] 没有依赖模块全局变量跨调用保存状态；
-- [ ] 第三方依赖已放入 `vendor`，没有打包 `xb_svcb_plugin`；
+- [ ] 第三方依赖已写入固定版本 requirements；离线兼容包已检查 `vendor`，且没有打包 `xb_svcb_plugin`；
 - [ ] 入口顶层没有耗时操作；
 - [ ] 单元测试通过；
 - [ ] `npm run validate` 通过；

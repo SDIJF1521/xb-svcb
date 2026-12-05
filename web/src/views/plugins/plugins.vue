@@ -24,6 +24,7 @@
         <el-button class="install-btn" :loading="localInstalling" @click="installLocal"><el-icon><Upload /></el-icon>{{ translateUiText('安装本地插件包') }}</el-button><input ref="pluginFileInput" class="plugin-file-input" type="file" accept=".xbplugin,.zip,application/zip" @change="installSelectedLocal">
         <span class="dev-path"><span>{{ translateUiText('开发目录') }}</span><code>{{ status.development_dir || translateUiText('加载中…') }}</code></span>
       </div>
+      <p class="environment-note">{{ translateUiText('Python/混合插件安装时会自动创建独立虚拟环境并安装声明的依赖；卸载时会一并移除。') }}<br><code>{{ status.environment_dir }}</code></p>
     </section>
 
     <section v-if="market.length" class="section" data-guide="plugin-market">
@@ -42,13 +43,13 @@
       <div class="section-head"><div class="section-title"><span class="section-kicker">03</span><div><h2>{{ translateUiText('已安装插件') }}</h2><p>{{ translateUiText('每个插件都需要单独授权后才能运行') }}</p></div></div><span class="section-note">LOCAL RUNTIME</span></div>
       <div v-if="plugins.length" class="plugin-grid">
         <article v-for="plugin in plugins" :key="plugin.id" class="plugin-card glass">
-          <div class="plugin-title"><div class="plugin-identity"><div class="plugin-avatar" :class="plugin.runtime"><el-icon><component :is="plugin.runtime === 'frontend' ? Grid : Cpu" /></el-icon></div><div><h3>{{ plugin.name }}</h3><span>{{ plugin.id }} · v{{ plugin.version }}</span></div></div><el-switch :model-value="plugin.enabled" :disabled="plugin.runtime_status?.ready === false" inline-prompt :active-text="translateUiText('开')" :inactive-text="translateUiText('关')" @change="togglePlugin(plugin, $event)" /></div>
-          <div class="runtime-row"><span class="runtime-tag" :class="plugin.runtime">{{ translateUiText(runtimeLabel(plugin.runtime)) }}</span><span v-if="plugin.permissions.length" class="permission-text">{{ translateUiText(permissionSummary(plugin.permissions)) }}</span></div>
+          <div class="plugin-title"><div class="plugin-identity"><div class="plugin-avatar" :class="plugin.runtime"><el-icon><component :is="plugin.runtime === 'frontend' ? Grid : Cpu" /></el-icon></div><div><h3>{{ plugin.name }}</h3><span>{{ plugin.id }} · v{{ plugin.version }}</span></div></div><el-switch :model-value="plugin.enabled" :disabled="plugin.runtime_status?.ready === false && !plugin.enabled" inline-prompt :active-text="translateUiText('开')" :inactive-text="translateUiText('关')" @change="togglePlugin(plugin, $event)" /></div>
+          <div class="runtime-row"><span class="runtime-tag" :class="plugin.runtime">{{ translateUiText(runtimeLabel(plugin.runtime)) }}</span><span v-if="plugin.runtime_status?.managed" class="environment-tag" :class="{ ready: plugin.runtime_status.ready }" :title="plugin.runtime_status.path">{{ translateUiText(environmentLabel(plugin)) }}</span><span v-if="plugin.permissions.length" class="permission-text">{{ translateUiText(permissionSummary(plugin.permissions)) }}</span></div>
           <div v-if="pluginError(plugin)" class="plugin-error" :title="pluginError(plugin)"><el-icon><WarningFilled /></el-icon><span>{{ pluginError(plugin) }}</span></div>
           <p>{{ plugin.description || translateUiText('暂无说明') }}</p>
           <footer>
             <span class="author">{{ plugin.author || translateUiText('未知作者') }}</span>
-            <span class="card-actions"><el-button v-if="plugin.pages.length || plugin.frontend?.entry" size="small" :disabled="!enabled || !plugin.enabled" @click="openPlugin(plugin)">{{ translateUiText('打开') }}</el-button><el-button size="small" type="danger" plain @click="removePlugin(plugin.id)">{{ translateUiText('卸载') }}</el-button></span>
+            <span class="card-actions"><el-button v-if="plugin.pages.length || plugin.frontend?.entry" size="small" :disabled="!enabled || !plugin.enabled" @click="openPlugin(plugin)">{{ translateUiText('打开') }}</el-button><el-button size="small" type="danger" plain :loading="removingPluginId === plugin.id" :disabled="Boolean(removingPluginId)" @click="removePlugin(plugin.id)">{{ translateUiText('卸载') }}</el-button></span>
           </footer>
         </article>
       </div>
@@ -69,7 +70,7 @@ import { translateUiText } from '@/i18n'
 
 defineOptions({ name: 'PluginsPage' })
 const router = useRouter()
-const status = ref<PluginStatus>({ enabled: false, market_url: '', development_dir: '', security: '' })
+const status = ref<PluginStatus>({ enabled: false, market_url: '', development_dir: '', environment_dir: '', security: '' })
 const enabled = ref(false)
 const marketUrl = ref('')
 const plugins = ref<PluginInfo[]>([])
@@ -78,6 +79,7 @@ const saving = ref(false)
 const marketLoading = ref(false)
 const localInstalling = ref(false)
 const installingMarketUrl = ref('')
+const removingPluginId = ref('')
 const pluginFileInput = ref<HTMLInputElement | null>(null)
 
 function errorMessage(error: unknown, fallback: string) {
@@ -103,7 +105,7 @@ const notifyInfo = (message: string) => notify('info', message)
 const notifyError = (message: string) => notify('error', message)
 
 function installSuccessMessage(result: PluginInstallResult) {
-  return result.plugin?.path ? `插件已安装到：${result.plugin.path}` : (result.message || '插件已安装')
+  return result.message || (result.plugin?.path ? `插件已安装到：${result.plugin.path}` : '插件已安装')
 }
 
 function readFileAsBase64(file: File): Promise<string> {
@@ -271,6 +273,12 @@ function runtimeLabel(runtime: PluginInfo['runtime']) {
 function permissionSummary(permissions: string[]) {
   return permissions.includes('python.execute') ? '包含可执行代码' : `${permissions.length} 项权限`
 }
+function environmentLabel(plugin: PluginInfo) {
+  const runtime = plugin.runtime_status
+  if (!runtime?.ready) return '独立环境未就绪'
+  const version = runtime.python_version ? ` · Python ${runtime.python_version}` : ''
+  return `${runtime.mode === 'bundled' ? '独立环境 · 离线依赖' : '独立环境'}${version}`
+}
 function pluginError(plugin: PluginInfo) {
   return plugin.last_error || (plugin.runtime_status?.ready === false ? plugin.runtime_status.error : '')
 }
@@ -280,18 +288,28 @@ function openPlugin(plugin: PluginInfo) {
   else if (plugin.frontend?.entry) router.push(`/plugins/${plugin.id}/app`)
 }
 async function removePlugin(id: string) {
+  if (removingPluginId.value) return
+  const hasEnvironment = Boolean(plugins.value.find((item) => item.id === id)?.runtime_status?.managed)
+  const prompt = hasEnvironment
+    ? '卸载会删除此插件的文件、数据和独立虚拟环境，且不会影响其他插件。是否继续？'
+    : '卸载会删除此插件的文件和数据，是否继续？'
   try {
-    await ElMessageBox.confirm(translateUiText('卸载会删除此插件的本地文件，是否继续？'), translateUiText('卸载插件'), { type: 'warning' })
+    await ElMessageBox.confirm(translateUiText(prompt), translateUiText('卸载插件'), { type: 'warning' })
   } catch { return }
+  removingPluginId.value = id
   try {
     if (await api.uninstallPlugin(id)) {
-      notifySuccess('插件已卸载')
+      notifySuccess(hasEnvironment ? '插件及其独立环境已卸载' : '插件已卸载')
       await load()
     } else {
-      notifyError('卸载插件失败')
+      await load()
+      const current = plugins.value.find((item) => item.id === id)
+      notifyError(current?.last_error || '卸载插件失败，请检查是否有文件正被占用')
     }
   } catch (error) {
     notifyError(errorMessage(error, '卸载插件失败'))
+  } finally {
+    removingPluginId.value = ''
   }
 }
 onMounted(load)
@@ -304,7 +322,8 @@ onMounted(load)
 .status-banner { display: flex; align-items: center; gap: 13px; min-height: 62px; margin-bottom: 25px; padding: 13px 16px; border: 1px solid rgba(var(--xb-warn-rgb), .28); border-left: 3px solid var(--xb-warn); border-radius: 8px; background: rgba(var(--xb-warn-rgb), .065); }.status-banner.active { border-color: rgba(var(--xb-success-rgb), .3); border-left-color: var(--xb-success); background: rgba(var(--xb-success-rgb), .065); }.status-mark { width: 32px; height: 32px; display: grid; place-items: center; flex-shrink: 0; color: var(--xb-warn); font-size: 19px; }.status-banner.active .status-mark { color: var(--xb-success); }.status-copy { display: grid; gap: 4px; flex: 1; }.status-copy strong { color: var(--xb-text); font-size: 13px; }.status-copy span { color: var(--xb-muted); font-size: 12px; }.status-count, .section-note { color: var(--xb-muted); font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .06em; white-space: nowrap; }
 .glass { background: var(--xb-panel); border: 1px solid var(--xb-border); border-radius: 8px; backdrop-filter: blur(15px); }.settings { padding: 22px; }.section { margin-top: 30px; }.section-head { margin-bottom: 15px; }.section-title { display: flex; align-items: center; gap: 11px; }.section-kicker { color: var(--xb-primary); font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; }.section-head h2 { margin-bottom: 5px; font-size: 18px; }.security { color: var(--xb-muted); font-size: 12px; line-height: 1.5; margin: 18px 0 0; padding: 11px 13px; background: rgba(var(--xb-success-rgb), .07); border-left: 3px solid var(--xb-success); }.market-row { margin-top: 18px; }.market-row label { min-width: 108px; color: var(--xb-text); font-size: 12px; font-weight: 650; }.market-row :deep(.el-input) { flex: 1; }.market-row :deep(.el-input__wrapper) { min-height: 40px; background: rgba(var(--xb-fill-rgb), .045); box-shadow: 0 0 0 1px var(--xb-border) inset; }.local-row { justify-content: flex-start; margin-top: 15px; color: var(--xb-muted); font-size: 12px; }.plugin-file-input { display: none; }.install-btn { background: rgba(var(--xb-primary-rgb), .1) !important; border-color: rgba(var(--xb-primary-rgb), .35) !important; color: var(--xb-primary) !important; }.dev-path { display: inline-flex; align-items: center; gap: 9px; min-width: 0; }.dev-path > span { color: var(--xb-muted); }.dev-path code { max-width: 560px; overflow: hidden; color: var(--xb-primary); text-overflow: ellipsis; white-space: nowrap; }code { color: var(--xb-primary); overflow-wrap: anywhere; }.plugin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 15px; }.plugin-card { position: relative; min-height: 188px; padding: 19px; display: flex; flex-direction: column; gap: 15px; overflow: hidden; transition: border-color .2s ease, transform .2s ease, box-shadow .2s ease; }.plugin-card::before { content: ''; position: absolute; inset: 0 0 auto; height: 2px; background: linear-gradient(90deg, var(--xb-primary), transparent 70%); opacity: .65; }.plugin-card:hover { border-color: rgba(var(--xb-primary-rgb), .48); transform: translateY(-2px); box-shadow: 0 10px 26px rgba(0, 0, 0, .14); }.plugin-title h3 { margin-bottom: 4px; font-size: 16px; }.plugin-title span, footer { color: var(--xb-muted); font-size: 11px; }.plugin-identity { display: flex; align-items: center; gap: 11px; min-width: 0; }.plugin-avatar { width: 37px; height: 37px; display: grid; place-items: center; flex-shrink: 0; border: 1px solid rgba(var(--xb-primary-rgb), .3); border-radius: 9px; color: var(--xb-primary); background: rgba(var(--xb-primary-rgb), .1); font-size: 18px; }.plugin-avatar.market { color: var(--xb-accent); border-color: rgba(var(--xb-accent-rgb), .3); background: rgba(var(--xb-accent-rgb), .1); }.tag { padding: 4px 7px; color: var(--xb-primary) !important; border: 1px solid rgba(var(--xb-primary-rgb), .25); border-radius: 5px; background: rgba(var(--xb-primary-rgb), .08); font-size: 10px !important; }.plugin-card p { font-size: 13px; line-height: 1.6; flex: 1; }.plugin-card footer { padding-top: 12px; border-top: 1px solid rgba(var(--xb-fill-rgb), .08); }.author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.card-actions { display: flex; gap: 8px; }.card-actions :deep(.el-button), .plugin-card footer :deep(.el-button) { display: inline-flex; align-items: center; gap: 5px; }.empty { padding: 42px 24px; color: var(--xb-muted); text-align: center; }
 .market-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -4px; }
-.runtime-row { display: flex; align-items: center; gap: 8px; margin-top: -5px; }.runtime-tag { padding: 3px 7px; border: 1px solid var(--xb-border); border-radius: 5px; color: var(--xb-muted); background: rgba(var(--xb-fill-rgb), .045); font-size: 10px; }.runtime-tag.python, .runtime-tag.hybrid { color: var(--xb-warn); border-color: rgba(var(--xb-warn-rgb), .32); background: rgba(var(--xb-warn-rgb), .08); }.plugin-avatar.python, .plugin-avatar.hybrid { color: var(--xb-warn); border-color: rgba(var(--xb-warn-rgb), .3); background: rgba(var(--xb-warn-rgb), .1); }.permission-text { color: var(--xb-muted); font-size: 10px; }
+.environment-note { margin: 14px 0 0; color: var(--xb-muted); font-size: 11px; line-height: 1.7; }.environment-note code { color: var(--xb-primary); overflow-wrap: anywhere; }
+.runtime-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: -5px; }.runtime-tag, .environment-tag { padding: 3px 7px; border: 1px solid var(--xb-border); border-radius: 5px; color: var(--xb-muted); background: rgba(var(--xb-fill-rgb), .045); font-size: 10px; }.environment-tag.ready { color: var(--xb-success); border-color: rgba(var(--xb-success-rgb), .3); background: rgba(var(--xb-success-rgb), .07); }.runtime-tag.python, .runtime-tag.hybrid { color: var(--xb-warn); border-color: rgba(var(--xb-warn-rgb), .32); background: rgba(var(--xb-warn-rgb), .08); }.plugin-avatar.python, .plugin-avatar.hybrid { color: var(--xb-warn); border-color: rgba(var(--xb-warn-rgb), .3); background: rgba(var(--xb-warn-rgb), .1); }.permission-text { color: var(--xb-muted); font-size: 10px; }
 .plugin-error { display: flex; align-items: flex-start; gap: 7px; margin-top: -4px; padding: 8px 10px; color: var(--xb-warn); border-left: 3px solid var(--xb-warn); background: rgba(var(--xb-warn-rgb), .08); font-size: 11px; line-height: 1.45; }.plugin-error .el-icon { margin-top: 2px; flex-shrink: 0; }.plugin-error span { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 @media (max-width: 720px) { .page { padding: 24px 15px 52px; }.page-head, .market-row { align-items: stretch; flex-direction: column; }.master-control { justify-content: space-between; }.status-banner { align-items: flex-start; }.status-count { display: none; }.local-row { align-items: flex-start; flex-direction: column; }.dev-path { width: 100%; align-items: flex-start; flex-direction: column; gap: 4px; }.dev-path code { max-width: 100%; }.section-note { display: none; } }
 </style>

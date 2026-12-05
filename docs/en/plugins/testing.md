@@ -83,23 +83,23 @@ ctx = PluginContext(
 )
 ```
 
-Test synchronous and asynchronous actions, `ActionResult` normalization, missing/invalid values, idempotent hooks, unknown-field preservation, configuration persistence, data paths, and exceptions. Run syntax/import tests with the same Python 3.12 architecture as the host. Local SDK tests cannot prove the packaged `vendor/`, entry path, worker timeout, or host's task validation.
+Test synchronous and asynchronous actions, `ActionResult` normalization, missing/invalid values, idempotent hooks, unknown-field preservation, configuration persistence, data paths, and exceptions. Run syntax/import tests with the same Python 3.12 architecture as the host. Local SDK tests cannot prove requirements resolution, packaged compatibility `vendor/`, entry path, worker timeout, or host task validation.
 
 ## Real Host Acceptance
 
 Fresh install:
 
 1. Pack the final archive and inspect contents and sizes.
-2. Install it in Plugin Center and review runtime/permissions.
+2. Install it in Plugin Center and review runtime/permissions. For Python/hybrid plugins, wait for the dedicated venv and requirements installation to finish.
 3. Confirm it starts disabled; enable global and per-plugin switches.
 4. Open the page and test every action, resource, storage operation, and error path.
 5. For task actions, create a real short test task and verify hooks once.
 
-Same-ID update must replace code, disable the plugin, preserve settings/data, and run an idempotent migration when re-enabled. Uninstall must remove code and plugin data; export anything that must survive first.
+Same-ID update must replace code, rebuild the dedicated environment, disable the plugin, preserve settings/data, and run an idempotent migration when re-enabled. Test dependency failure rollback and replacement with a frontend-only package when applicable. Uninstall must remove code, plugin data, and only this plugin's environment; export anything that must survive first.
 
 ## Worker Debugging
 
-Follow this order: `py_compile` -> local import -> handler unit test -> manifest action/handler mapping -> final archive entry/vendor -> enable lifecycle -> installed action -> application logs. Remember every call imports in a fresh process. A local virtual environment hiding an undeclared dependency is a common cause of “works locally, fails in host.”
+Follow this order: `py_compile` -> local import -> handler unit test -> manifest action/handler mapping -> final archive entry/requirements/vendor -> environment setup and `pip check` -> enable lifecycle -> installed action -> application logs. Remember every call imports in a fresh process. A local virtual environment hiding an undeclared dependency is a common cause of “works locally, fails in host.”
 
 ## Release Gate
 

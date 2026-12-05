@@ -1,6 +1,7 @@
 export type FieldType = 'text' | 'number' | 'select' | 'switch' | 'textarea'
 export type ActionType = 'message' | 'create_work' | 'python'
 export type PluginRuntime = 'frontend' | 'python' | 'hybrid'
+export type PythonEnvironmentMode = 'isolated' | 'bundled'
 export type PluginPermission =
   | 'python.execute'
   | 'filesystem.plugin'
@@ -91,10 +92,12 @@ export interface FrontendConfig {
 
 export interface PythonConfig {
   entry?: string
-  /** Relative requirements file bundled into vendor/ by packPlugin(). */
+  /** Dependencies installed into this plugin's venv by the host. */
   requirements?: string
-  /** Relative dependency directory. Defaults to vendor. */
+  /** Legacy offline dependency directory. Defaults to vendor in bundled mode. */
   vendor?: string
+  /** isolated: host-managed venv; bundled: legacy offline vendor dependencies. */
+  environment?: PythonEnvironmentMode
 }
 
 export interface MessageAction {

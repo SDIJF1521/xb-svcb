@@ -771,6 +771,7 @@ export interface PluginStatus {
   enabled: boolean
   market_url: string
   development_dir: string
+  environment_dir: string
   security: string
   ok?: boolean
   error?: string
@@ -821,6 +822,11 @@ export interface PluginInfo {
   runtime_status?: {
     ready: boolean
     error: string
+    managed?: boolean
+    mode?: 'none' | 'isolated' | 'bundled'
+    path?: string
+    python?: string
+    python_version?: string
   }
   last_error?: string
   path: string

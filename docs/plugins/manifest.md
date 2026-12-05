@@ -76,6 +76,28 @@ Python 入口必须是插件目录内的 `.py` 文件，不能是绝对路径，
 
 自定义页面入口必须是插件目录内的 `.html` 或 `.htm`，通常写 `dist/frontend/index.html`。
 
+### Python 依赖环境
+
+```ts
+// 默认：安装时由宿主创建插件专属 venv，并安装 requirements
+plugin('com.example.python', 'Python').python('plugin.py', {
+  requirements: 'requirements.txt',
+  environment: 'isolated',
+})
+
+// 兼容/离线：发布时把依赖打包进 vendor
+plugin('com.example.offline', 'Offline').python('plugin.py', {
+  requirements: 'requirements.txt',
+  environment: 'bundled',
+})
+```
+
+- `isolated` 是 SDK 默认值。`requirements.txt` 随包发布，安装时可能需要联网；宿主使用 Python 3.12 创建 `<plugin-environments>/<plugin-id>/venv`，不会在插件之间共享 site-packages。
+- `bundled` 使用包内 `vendor/`，打包时需要 Python 3.12；可用 `python.vendor` 指定其他包内相对目录。新版宿主仍为这种插件创建独立 venv。
+- 旧清单没有 `environment` 时，显式 `vendor` 或包内默认 `vendor/` 会按 `bundled` 处理，其余按 `isolated` 处理。
+- 不要把 `xb-svcb-plugin-sdk` 写入 requirements，宿主始终提供匹配版本的 SDK。
+- 同 ID 升级会按新清单重建环境，失败时恢复旧插件；卸载会删除对应环境、代码和数据。纯前端插件不创建 Python 环境。
+
 ## 4. 页面
 
 ```ts
@@ -284,6 +306,7 @@ SDK 校验会检查：
 - 必需元数据和 ID 格式；
 - runtime、permission、field type、action type；
 - Python 和前端入口路径形状；
+- `python.environment` 只能是 `isolated` 或 `bundled`；
 - Python runtime 的 `python.execute`；
 - select 选项非空；
 - Python handler 格式；

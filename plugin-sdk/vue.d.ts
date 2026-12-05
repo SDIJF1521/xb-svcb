@@ -24,6 +24,7 @@ export interface UsePluginHostResult {
   plugin: ComputedRef<Manifest | undefined>
   page: ComputedRef<Page | undefined>
   theme: ComputedRef<string>
+  themeVariables: ComputedRef<Record<string, string>>
   loading: DeepReadonly<Ref<boolean>>
   error: DeepReadonly<Ref<Error | null>>
   refreshContext(): Promise<PluginHostContext | undefined>

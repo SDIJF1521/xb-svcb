@@ -94,7 +94,11 @@ async def _run(request: dict[str, Any]) -> dict[str, Any]:
     if plugin.id != expected_id:
         raise RuntimeError(f"Python Plugin ID 不匹配：期望 {expected_id}，实际 {plugin.id}")
     context = PluginContext.create(
-        expected_id, str(plugin_dir), str(request["data_dir"])
+        expected_id,
+        str(plugin_dir),
+        str(request["data_dir"]),
+        environment_dir=str(request.get("environment_dir") or ""),
+        python_executable=str(request.get("python_executable") or ""),
     )
     operation = str(request.get("operation") or "")
     if operation == "action":

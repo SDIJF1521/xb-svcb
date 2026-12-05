@@ -197,7 +197,7 @@ npm run pack
 
 > **注意**
 >
-> 安装 Python 或混合插件时不会执行 Python。第一次启用插件才会加载入口并调用 `on_enable`；因此启用失败通常表示 Python 入口、插件 ID 或依赖有问题。
+> 安装 Python 或混合插件时不会导入插件入口，但会运行 pip 创建本插件环境并安装依赖。第一次启用插件才会加载入口并调用 `on_enable`；因此启用失败通常表示 Python 入口、插件 ID 或依赖有问题。
 
 插件 ID 只能使用小写字母、数字、`.`、`_`、`-`，长度为 3 到 64 个字符。推荐反向域名：
 
@@ -1283,21 +1283,23 @@ return {"type": "message", "message": "完成"}
 ### 10.3 `PluginContext`
 
 ```python
-ctx.plugin_id     # 插件 ID
-ctx.plugin_dir    # 插件安装目录，只读约定但不是系统强制只读
-ctx.data_dir      # 插件持久化数据目录
-ctx.config        # 从 data_dir/config.json 加载的字典
-ctx.save_config() # 原子写回 config.json
+ctx.plugin_id         # 插件 ID
+ctx.plugin_dir        # 插件安装目录，只读约定但不是系统强制只读
+ctx.data_dir          # 插件持久化数据目录
+ctx.config            # 从 data_dir/config.json 加载的字典
+ctx.environment_dir   # 本插件 venv 的绝对路径
+ctx.python_executable # 本插件 venv 的解释器，供需要 Python 子进程的动作使用
+ctx.save_config()     # 原子写回 config.json
 ```
 
-不要把用户配置写进 `plugin_dir`，插件升级会替换该目录。使用 `ctx.data_dir` 和 `ctx.config`。
+不要把用户配置写进 `plugin_dir` 或独立 venv，插件升级会替换代码并重建环境。使用 `ctx.data_dir` 和 `ctx.config`。
 
 ### 10.4 生命周期与执行模型
 
 Python 插件不是常驻进程。每次生命周期、动作或钩子调用都会启动一个独立 Worker，重新导入入口，构造新的 `PluginContext`，完成后退出：
 
 ```text
-安装插件（不执行 Python）
+安装插件（创建本插件 venv，安装声明依赖，不导入插件入口）
         |
         v
 插件关闭 --单独启用--> 导入入口 -> on_enable -> 插件开启
@@ -1311,7 +1313,7 @@ Python 插件不是常驻进程。每次生命周期、动作或钩子调用都�
                                       |
                          单独停用 -> on_disable（尽力执行）
                                       |
-                              卸载 -> 删除代码和数据
+                              卸载 -> 删除代码、数据和本插件环境
 ```
 
 这带来几个约束：
@@ -1319,8 +1321,8 @@ Python 插件不是常驻进程。每次生命周期、动作或钩子调用都�
 - 模块全局变量不会跨调用保留；持久状态必须写入 `ctx.config` 或 `ctx.data_dir`；
 - `on_enable` 失败时插件保持关闭；
 - 关闭插件总开关只暂停所有插件，不会逐个调用 `on_disable`；
-- 更新同 ID 插件会替换插件目录并将它设为关闭，但保留现有 `plugin-data`；
-- 直接卸载会删除插件目录和数据，不应依赖 `on_disable` 完成关键数据保存。
+- 更新同 ID 插件会替换插件目录、按新清单重建环境并将它设为关闭，但保留现有 `plugin-data`；环境配置失败时恢复旧代码和旧环境；
+- 直接卸载会删除插件目录、数据和本插件环境，不应依赖 `on_disable` 完成关键数据保存。
 
 同步函数和 `async def` 都受支持。单次 Worker 最长运行 30 秒，不适合长期后台服务、常驻监听器或无限循环。
 
@@ -1384,7 +1386,7 @@ def save(ctx: PluginContext, values: dict):
 
 `ctx.config` 在每次 Worker 启动时读取，`save_config()` 会把整个字典原子替换回文件。两个并发调用仍可能发生“后写覆盖先写”，因此它适合小型、低频设置，不适合并发计数或任务队列。需要并发更新时，可以在 `ctx.data_dir` 中使用 SQLite 等具备事务能力的存储。
 
-卸载插件时，当前实现会同时删除该插件的 `plugin-data`。重要数据应提供导出方式，或者在 README 中明确卸载行为。
+卸载插件时，当前实现会同时删除该插件的 `plugin-data` 和 `plugin-environments/<plugin-id>`，不影响其他插件的环境。重要数据应提供导出方式，或者在 README 中明确卸载行为。
 
 ## 13. 权限与安全
 
@@ -1416,17 +1418,17 @@ app.permission(
 - 发布源码和依赖清单，方便用户审查；
 - 不读取无关文件、凭据、Cookie、API Key 或环境变量；
 - 不静默下载和运行程序；
-- 安装插件时不会执行 Python；用户明确启用后才执行生命周期和钩子。
+- 安装时不会导入插件入口，但可能联网下载、构建并安装 requirements；用户明确启用后才执行插件生命周期和钩子。
 
 每次 Worker 调用默认超时 30 秒。超时后进程会被终止并返回错误。
 
 ## 14. 第三方依赖
 
-宿主使用专用 Python 3.12 运行时，只保证标准库和 `xb_svcb_plugin` SDK。不要假设用户安装了 `requests`、`numpy` 等包。
+每个 Python/混合插件都有专用 Python 3.12 虚拟环境，宿主只额外提供 `xb_svcb_plugin` SDK。不要假设可以借用宿主、系统或其他插件安装的 `requests`、`numpy` 等包。
 
 在项目根目录的 `requirements.txt` 固定依赖：
 
-```powershell
+```text
 httpx==0.28.1
 ```
 
@@ -1436,15 +1438,17 @@ httpx==0.28.1
 import httpx
 ```
 
-使用 `.python('plugin.py', { requirements: 'requirements.txt' })` 或 `.hybrid(...)` 声明依赖文件。`npm run pack` 会在开发机使用 Python 3.12 把依赖装入临时 `vendor/` 后再打包；用户安装和启用插件时不会运行 pip 或联网。Worker 以隔离模式运行，只读取宿主 SDK、插件代码、包内 `vendor/` 和标准库。
+使用 `.python('plugin.py', { requirements: 'requirements.txt' })` 或 `.hybrid(...)` 声明依赖文件。新插件默认 `environment: "isolated"`：打包时不运行 pip，用户安装插件后，宿主才在 `<数据目录>/plugin-environments/<plugin-id>/venv` 创建独立环境、安装 requirements 并执行 `pip check`。安装可能需要联网；Worker 以隔离模式运行，读取宿主 SDK、插件代码、本插件 venv 和标准库，不读取宿主或其他插件的第三方包。
+
+需要离线交付或兼容旧版宿主时，显式声明 `environment: "bundled"`。此时 `npm run pack` 会在开发机使用 Python 3.12 把依赖装入包内 `vendor/`；新版宿主仍为其创建独立 venv，并在 Worker 中加入包内 `vendor`。旧清单有显式 `vendor` 或默认 `vendor/` 目录时自动使用此兼容模式。纯前端插件不创建 venv。
 
 发布要求：
 
-- 记录第三方依赖和版本范围；
-- 保留依赖许可证；
-- 不打包平台不兼容的二进制包；
-- 不把 `xb-svcb-plugin-sdk` 加入 requirements；SDK 由宿主提供。
-- 不使用安装时自动执行 `pip install` 的脚本；依赖只在发布打包阶段处理。
+- 记录第三方依赖和版本，保留依赖许可证；
+- 在干净用户环境验证真实安装、依赖解析和插件动作；
+- 说明 isolated 安装需要联网，或 bundled 包支持的平台；
+- 不把 `xb-svcb-plugin-sdk` 加入 requirements；SDK 由宿主提供；
+- 不在 `on_enable` 或入口中自行执行 pip 修改其他环境。
 
 ## 15. 测试与调试
 
@@ -1543,7 +1547,7 @@ node plugin-sdk\bin\xb-plugin.mjs pack .\my-plugin .\my-plugin.xbplugin
 - 包内不能使用 `../` 路径穿越；
 - Python 入口必须是插件目录内的 `.py` 文件。
 
-插件中心安装后默认关闭。Python 代码不会在安装阶段执行。
+插件中心安装后默认关闭。安装阶段不会导入插件 Python 入口，但 `isolated` 插件会创建 venv、联网安装声明依赖并执行 `pip check`。
 
 ### 16.1 安装后的状态
 
@@ -1554,9 +1558,9 @@ node plugin-sdk\bin\xb-plugin.mjs pack .\my-plugin .\my-plugin.xbplugin
 | 插件功能总开关 | 所有插件页面、动作和流程钩子暂停        | 允许已安装插件参与工作流         |
 | 单个插件开关   | 当前插件不显示可用页面，也不执行 Python | 运行该插件声明的页面、动作和钩子 |
 
-开发目录会显示在插件中心的“开发目录”一栏。把每个插件放在这个目录的独立子目录中，并确保根目录包含 `xb-svcb-plugin.json`，即可在列表中检查；修改清单后重新打开插件中心或刷新列表。Python 代码每次调用都会重新导入，修改后建议先停用再启用，以便重新执行生命周期初始化。
+开发目录会显示在插件中心的“开发目录”一栏。把每个插件放在这个目录的独立子目录中，并确保根目录包含 `xb-svcb-plugin.json`，即可在列表中检查；修改清单后重新打开插件中心或刷新列表。直接修改已安装插件的 requirements 不会自动重装依赖，应通过正式包重新安装。Python 代码每次调用都会重新导入，修改后建议先停用再启用，以便重新执行生命周期初始化。
 
-卸载会删除插件目录和 `plugin-data/<plugin-id>`；更新同 ID 插件会替换代码但保留数据目录，并把插件重新设为关闭。
+卸载会删除插件目录、`plugin-data/<plugin-id>` 和 `plugin-environments/<plugin-id>`；更新同 ID 插件会替换代码、按新清单重建环境但保留数据目录，并把插件重新设为关闭。
 
 ## 17. GitHub 市场发布
 
@@ -1593,7 +1597,7 @@ README 应说明：
 - 配置项；
 - 第三方依赖；
 - 支持的 XB-SVCB 版本；
-- 卸载是否删除数据。
+- 升级会保留数据、按新依赖重建本插件环境；卸载会删除数据及本插件环境，不影响其他插件。
 
 把 `.xbplugin` 上传到 GitHub Release，并维护 `market.json`：
 
@@ -1628,7 +1632,7 @@ https://raw.githubusercontent.com/OWNER/REPO/main/market.json
 - `npm run validate` 和 Python 单元测试在干净环境通过；
 - `.xbplugin` 中没有 `node_modules`、`.venv`、缓存或密钥文件；
 - README 写明运行类型、权限、数据目录、依赖、支持版本和卸载行为；
-- Python/混合插件已经人工审查入口代码和 `vendor/` 依赖，确认没有静默网络下载或外部进程；
+- Python/混合插件已经人工审查入口代码、requirements 和可选 `vendor/` 依赖，确认没有超出声明的静默网络下载或外部进程；
 - Release 资产名称与 `bundle_url` 完全一致，市场索引已经指向新版本；
 - 用一个没有旧插件数据的测试用户完成安装、启用、动作、停用和卸载流程。
 
@@ -1746,12 +1750,12 @@ ActionResult.create_work(payload)
 
 ### Worker 行为
 
-- 每次动作或钩子使用独立 Python 子进程；
+- 每次动作或钩子使用独立 Python 子进程，解释器属于当前插件的独立 venv；
 - 同步与异步处理器均支持；
 - 调用超时 30 秒；
 - Python 入口每次重新导入；
 - 动作、钩子和生命周期每次调用使用独立进程，不共享内存；
-- `vendor/` 自动加入模块路径；
+- 当前插件 venv 的依赖自动加入模块路径；兼容 `bundled` 模式还会加入包内 `vendor/`；
 - 配置通过 `config.json` 持久化；
 - Worker 不是安全沙箱。
 
@@ -1788,7 +1792,7 @@ def create_cover(ctx, values): ...
 
 ### Python 依赖导入失败
 
-把依赖安装进插件根目录的 `vendor/`，然后重新打包。
+先确认第三方依赖已写入本插件的 requirements，再运行 `npm run pack` 并重新安装，让宿主在独立 venv 中安装依赖。只有显式 `bundled` 兼容包才需要把依赖放进插件根目录的 `vendor/`。如果环境缺失或依赖指纹不匹配，不要复制宿主或其他插件的环境，应重新安装最终插件包。
 
 ### 页面中的占位符没有替换
 
@@ -1800,7 +1804,7 @@ def create_cover(ctx, values): ...
 
 ### 打包后文件过大
 
-打包器会忽略 `node_modules`、`.venv`、缓存目录和旧 `.xbplugin`，但 `vendor/` 会被完整打包。删除不需要的依赖、调试输出和模型文件，并确认压缩包小于 20 MB、解压后小于 50 MB。
+打包器会忽略 `node_modules`、`.venv`、缓存目录和旧 `.xbplugin`。`isolated` 模式还会排除 `vendor/`，只由宿主安装 requirements；`bundled` 模式会重建并完整携带 `vendor/`。删除不需要的依赖、调试输出和模型文件，并确认压缩包小于 20 MB、解压后小于 50 MB。
 
 ### 静态默认值覆盖不了用户设置
 
@@ -1812,7 +1816,7 @@ def create_cover(ctx, values): ...
 
 ### 更新插件后配置还在吗
 
-通过安装同 ID 的新包更新时，插件代码会替换、开关会重置为关闭，但 `plugin-data/<plugin-id>` 会保留。卸载再安装则会删除旧数据；重要配置应提供导出和恢复动作。
+通过安装同 ID 的新包更新时，插件代码会替换、开关会重置为关闭，但 `plugin-data/<plugin-id>` 会保留；宿主会按新清单重建本插件环境，失败时恢复旧代码和旧环境。升级为纯前端插件会删除不再需要的旧环境。卸载会删除旧数据、代码和本插件环境，不影响其他插件；重要配置应提供导出和恢复动作。
 
 ### 钩子修改没有生效
 

@@ -55,7 +55,7 @@ node_modules, .git, .venv, __pycache__, .pytest_cache, *.xbplugin
 | `description` | `string`                           | 否   | 简介，宿主截到 400 字符                              |
 | `author`      | `string`                           | 否   | 作者，宿主截到 80 字符                               |
 | `runtime`     | `frontend`、`python`、`hybrid` | 是   | 决定是否加载前端和 Python                            |
-| `python`      | `{ entry?: string }`               | 是   | Python 入口配置                                      |
+| `python`      | `{ entry?, requirements?, environment?, vendor? }` | 是   | Python 入口与独立环境配置                            |
 | `frontend`    | `{ entry?: string }`               | 是   | 自定义页面入口配置                                   |
 | `permissions` | `PluginPermission[]`               | 是   | 权限声明和审计展示                                   |
 | `pages`       | `Page[]`                           | 是   | 声明式页面元数据                                     |
@@ -67,7 +67,10 @@ node_modules, .git, .venv, __pycache__, .pytest_cache, *.xbplugin
 | 字段               | 允许                                                                        | 禁止                         |
 | ------------------ | --------------------------------------------------------------------------- | ---------------------------- |
 | `python.entry`   | 插件目录内相对`.py` 文件，例如 `plugin.py`、`backend/__init__.py`     | 绝对路径、`..`、非 `.py` |
+| `python.requirements` | 插件目录内相对 `.txt` 文件，最大 128 KB             | 绝对路径、`..`、其他扩展名 |
 | `frontend.entry` | 插件目录内相对`.html` 或 `.htm` 文件，例如 `dist/frontend/index.html` | 绝对路径、`..`、非 HTML    |
+
+Python/混合插件默认使用 `python.environment: "isolated"`。安装时宿主在 `<数据目录>/plugin-environments/<plugin-id>/venv` 创建独立 venv，安装 requirements 并执行 `pip check`；这可能需要联网。显式 `"bundled"` 则使用包内 `vendor/`，旧清单有显式 `vendor` 或默认 `vendor/` 时也会按此模式处理，但新版宿主仍创建独立 venv。纯前端插件不创建 venv。
 
 ## 4. 运行类型
 
@@ -280,6 +283,7 @@ request<T = unknown>(
 ): Promise<T>
 
 host.getContext(): Promise<PluginHostContext>
+host.onThemeChange(listener): () => void
 host.runAction(actionId, values?): Promise<HostMessageResult>
 host.createWork(payload): Promise<CreatedWork>
 host.assetData(path): Promise<HostAssetResult>
@@ -300,7 +304,8 @@ host.openYaohuPlayer(url): Promise<YaohuPlayerResult>
 - 页面必须在宿主注入 token 后才能调用；浏览器预览中会 reject。
 - 默认超时 30 秒；`request(..., { timeoutMs: 0 })` 表示不设 Client 超时。
 - 宿主失败时 Promise reject。
-- 当前没有 AbortSignal、请求取消、自定义 RPC 或主题变化订阅。
+- 当前没有 AbortSignal、请求取消或自定义 RPC。
+- `host.onThemeChange()` 直接订阅宿主主题事件，返回取消订阅函数，不经过 `request()`；初始主题通过 `getContext()` 获取。
 
 上下文：
 
@@ -309,6 +314,7 @@ interface PluginHostContext {
   plugin: Manifest
   page?: Page
   theme?: string
+  themeVariables?: Record<string, string>
 }
 ```
 
@@ -430,6 +436,7 @@ const {
   plugin,
   page,
   theme,
+  themeVariables,
   loading,
   error,
   refreshContext,
@@ -457,6 +464,7 @@ usePluginHost(options?: { loadContext?: boolean }): {
   plugin: ComputedRef<Manifest | undefined>
   page: ComputedRef<Page | undefined>
   theme: ComputedRef<string>
+  themeVariables: ComputedRef<Record<string, string>>
   loading: Readonly<Ref<boolean>>
   error: Readonly<Ref<Error | null>>
   refreshContext(): Promise<PluginHostContext | undefined>
@@ -561,23 +569,28 @@ result.to_dict()
 | `data_dir`                                              | 插件数据目录`Path`，创建上下文时确保存在 |
 | `config`                                                | 从`data_dir/config.json` 读取的字典      |
 | `save_config()`                                         | 原子写回`config.json`                    |
+| `environment_dir`                                      | 本插件 venv 的绝对路径 `Path`            |
+| `python_executable`                                    | 本插件 venv 的 Python 解释器 `Path`       |
 | `PluginContext.create(plugin_id, plugin_dir, data_dir)` | 本地单元测试时手工创建上下文               |
 
-`plugin_dir` 适合读取包内只读资源；持久状态写入 `data_dir`。模块全局变量不会跨 Worker 调用可靠保留。
+`plugin_dir` 适合读取包内只读资源；持久状态写入 `data_dir`。需要启动带本插件依赖的 Python 子进程时使用 `python_executable`，不要假定系统的 `python` 命令使用同一环境。代码和 venv 都可能在升级时替换，不要在其中存放持久数据。模块全局变量不会跨 Worker 调用可靠保留。
 
 ## 14. Python Worker 行为
 
 ```text
-启动 Worker
+使用本插件 venv 中的 Python，以 -I -X utf8 启动 Worker
   -> 加载宿主提供的 Python SDK
   -> 把插件入口目录加入 sys.path
-  -> 如果存在 vendor/，加入 sys.path
+  -> 使用本插件 venv 的 site-packages
+  -> 兼容 bundled 模式时，把声明的 vendor/ 加入 sys.path
   -> 导入 python.entry
   -> 校验 Plugin.id
   -> 创建 PluginContext
   -> 调用动作、钩子或生命周期
   -> JSON 返回结果
 ```
+
+Worker 不读取宿主、用户 site-packages 或其他插件的第三方包。安装时创建环境并处理 requirements；启用和执行前检查环境归属及依赖指纹，指纹不匹配时要求重新安装，不会回退到宿主 Python。
 
 运行边界：
 
@@ -590,12 +603,14 @@ result.to_dict()
 
 ## 15. 生命周期和数据保留
 
-| 操作          | 代码目录 | 数据目录             | 状态                     |
-| ------------- | -------- | -------------------- | ------------------------ |
-| 首次安装      | 创建     | 首次上下文使用时创建 | 插件默认关闭             |
-| 重新安装同 ID | 替换     | 保留                 | 插件重置为关闭           |
-| 禁用插件      | 保留     | 保留                 | 调用`on_disable`       |
-| 卸载插件      | 删除     | 删除                 | 不保证调用`on_disable` |
+| 操作          | 代码目录 | 数据目录             | 独立 Python 环境 | 状态                     |
+| ------------- | -------- | -------------------- | ---------------- | ------------------------ |
+| 首次安装      | 创建     | 首次上下文使用时创建 | Python/混合插件创建并安装依赖 | 插件默认关闭             |
+| 重新安装同 ID | 替换     | 保留                 | 按新清单重建；改为纯前端则删除 | 插件重置为关闭           |
+| 禁用插件      | 保留     | 保留                 | 保留             | 调用`on_disable`       |
+| 卸载插件      | 删除     | 删除                 | 只删除当前插件的环境 | 不保证调用`on_disable` |
+
+环境创建或依赖安装失败时，替换安装会恢复旧代码和旧环境。卸载删除失败会返回错误，但不保证代码、数据和环境三个目录之间的原子恢复；应查看错误并重试，不要手动把其他插件的环境复制过来。
 
 配置迁移建议放在 `on_enable` 中，并通过 `ctx.config["schema_version"]` 做可重复迁移。
 

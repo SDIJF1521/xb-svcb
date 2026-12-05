@@ -73,10 +73,13 @@ plugin.py / python package ------------------------------------> 在独立 Pytho
 ├─ dist/frontend/index.html         # 可选，自定义页面入口
 ├─ plugin.py 或 backend/__init__.py # 可选，Python 入口
 ├─ assets/                          # 可选，只读资源
-└─ vendor/                          # 可选，Python 第三方依赖
+├─ requirements.txt                 # 可选，独立环境依赖声明
+└─ vendor/                          # 可选，bundled 兼容依赖
 ```
 
-插件持久数据不写在安装目录。Python 文件数据通过 `ctx.data_dir` 访问；页面端不能直接读写该目录，但可以用 `host.getStorage()`、`host.setStorage()` 和 `host.removeStorage()` 保存按插件 ID 隔离的 JSON 配置。
+Python/混合插件默认使用 `<数据目录>/plugin-environments/<plugin-id>/venv` 中的独立 Python 3.12 环境。安装时自动创建环境并安装 requirements；同 ID 更新时重建，卸载时只删除当前插件的环境。纯前端插件不创建 venv。旧 `vendor` 包通过 `bundled` 模式兼容，详见[插件清单](manifest.md)。
+
+插件持久数据不写在安装目录或独立 venv。Python 文件数据通过 `ctx.data_dir` 访问；页面端不能直接读写该目录，但可以用 `host.getStorage()`、`host.setStorage()` 和 `host.removeStorage()` 保存按插件 ID 隔离的 JSON 配置。
 
 ## 两套 TypeScript API
 

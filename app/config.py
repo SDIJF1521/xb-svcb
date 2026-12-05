@@ -97,7 +97,7 @@ def _manifest_python(component: str) -> Path | None:
         return None
 
 # ---- Python 插件运行时 ----
-# 安装版优先使用专用环境；源码模式直接使用当前解释器。也可由用户/安装器显式覆盖。
+# 专用解释器只负责创建插件环境；每个 Python/混合插件使用数据目录中的独立 venv。
 PLUGIN_VENV_DIR = ROOT_DIR / ".venv-plugins"
 PLUGIN_WORKER = BUNDLE_DIR / "infrastructure" / "plugin_worker.py"
 PLUGIN_SDK_DIR = (
@@ -125,7 +125,7 @@ def _detect_plugin_python() -> Path | None:
         return manifest
     if not _FROZEN:
         return Path(sys.executable).resolve()
-    # 安装器必备的 AI 子环境也都是标准 CPython，可承载零依赖插件 SDK。
+    # 安装器必备的 AI 子环境也都是标准 CPython，可作为插件 venv 的引导解释器。
     for environment in ("runtimes/core-cu128", ".venv-uvr", ".venv-svc", ".venv-rvc"):
         candidate = (
             ROOT_DIR / environment / "Scripts" / "python.exe"
@@ -1240,7 +1240,8 @@ def _apply_data_dir(data_dir: Path) -> None:
     """更新当前进程内的数据目录派生路径。"""
     global DATA_DIR, MODELS_DIR, WORKS_DIR, TEMP_DIR, MUSIC_DIR, WEBVIEW_DIR
     global MODELS_DB, WORKS_DB, SETTINGS_DB, MODELHUB_DIR, WORKFLOWHUB_DIR, EDITOR_DIR
-    global EDITOR_CACHE_DIR, EDITOR_PROJECTS_DB, THEME_MEDIA_DIR, API_UPLOADS_DIR, PLUGINS_DIR, PLUGIN_DATA_DIR
+    global EDITOR_CACHE_DIR, EDITOR_PROJECTS_DB, THEME_MEDIA_DIR, API_UPLOADS_DIR
+    global PLUGINS_DIR, PLUGIN_DATA_DIR, PLUGIN_ENVS_DIR
 
     DATA_DIR = data_dir.expanduser().resolve()
     MODELS_DIR = DATA_DIR / "models"
@@ -1267,9 +1268,10 @@ def _apply_data_dir(data_dir: Path) -> None:
     THEME_MEDIA_DIR = DATA_DIR / "theme" / "media"
     # FastAPI 外部接入上传的源音频。服务默认关闭，仅在用户手动启动后写入。
     API_UPLOADS_DIR = DATA_DIR / "api" / "uploads"
-    # 用户安装的声明式扩展插件。插件代码不会在桌面进程内执行。
+    # 用户安装的扩展插件。Python/混合插件只使用各自的独立 venv。
     PLUGINS_DIR = DATA_DIR / "plugins"
     PLUGIN_DATA_DIR = DATA_DIR / "plugin-data"
+    PLUGIN_ENVS_DIR = DATA_DIR / "plugin-environments"
 
 
 def switch_data_dir(data_dir: Path) -> None:
@@ -1356,6 +1358,7 @@ EDITOR_CACHE_DIR = EDITOR_DIR / "cache"
 EDITOR_PROJECTS_DB = DATA_DIR / "editor_projects.json"
 PLUGINS_DIR = DATA_DIR / "plugins"
 PLUGIN_DATA_DIR = DATA_DIR / "plugin-data"
+PLUGIN_ENVS_DIR = DATA_DIR / "plugin-environments"
 # ModelScope 接口限流（客户端侧保守值）。保留旧常量供历史代码引用；
 # 读取类请求（搜索 / 清单）使用下面的 READ_QPS 令牌桶，允许小突发以隐藏 RTT。
 MODELSCOPE_QPS = 5

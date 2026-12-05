@@ -26,7 +26,8 @@ my-plugin.xbplugin
 ├─ xb-svcb-plugin.json
 ├─ dist/frontend/index.html     # 自定义页面插件
 ├─ plugin.py                    # Python/混合插件
-├─ vendor/                      # 可选 Python 依赖
+├─ requirements.txt             # isolated 模式的依赖声明
+├─ vendor/                      # 仅 bundled 兼容包的 Python 依赖
 └─ 其他未被打包器忽略的项目文件
 ```
 
@@ -87,10 +88,10 @@ __pycache__/
 - 源码和 source map；
 - `package-lock.json`；
 - README、截图和设计素材；
-- Python `vendor/`；
+- `bundled` 模式重建前的现有 Python `vendor/`；
 - 任意自定义构建缓存目录。
 
-当前没有 `.xbpluginignore` 或包文件白名单。执行打包前必须人工检查项目目录，确保没有令牌、私钥、Cookie、测试账号、私人音频、日志或不应发布的数据。
+`isolated` 模式始终排除 `vendor/`，`bundled` 模式会将它重建后打入包内。当前没有 `.xbpluginignore` 或包文件白名单。执行打包前必须人工检查项目目录，确保没有令牌、私钥、Cookie、测试账号、私人音频、日志或不应发布的数据。
 
 查看包内文件时，可以使用支持 ZIP 的归档工具。至少确认：
 
@@ -98,7 +99,7 @@ __pycache__/
 - 清单和入口位于同一插件根结构中；
 - `dist/frontend/index.html` 是最新构建结果；
 - Python/混合插件包含清单声明的 `.py` 入口；
-- `vendor/` 只包含实际使用且许可允许再分发的依赖；
+- `isolated` 包包含 requirements 且没有 `vendor/`；`bundled` 包的 `vendor/` 只包含实际使用且许可允许再分发的依赖；
 - 包内没有另一个旧 `.xbplugin`。
 
 ## 4. 当前宿主限制
@@ -155,22 +156,24 @@ npm run validate
 
 ## 6. Python 依赖发布
 
-宿主使用专用 Python 3.12 运行时，只保证标准库和 `xb_svcb_plugin`。其他 Python 依赖写入固定版本的 `requirements.txt`：
+新插件默认使用 `environment: "isolated"`。其他 Python 依赖写入固定版本的 `requirements.txt`：
 
-```powershell
+```text
 httpx==0.28.1
 ```
 
 发布前确认：
 
-- 依赖及其传递依赖允许再分发；
-- 仓库和插件包保留要求的许可证或版权声明；
-- `npm run pack` 使用 Python 3.12 成功生成包内 `vendor/`；
-- 没有把开发机 `.venv` 整体复制到 `vendor/`；
-- 没有安装时自动执行 `pip install` 的脚本；
-- `vendor/` 加入后仍满足 20 MB/50 MB 限制。
+- 包内包含 requirements，版本和自定义 pip index 配置可复现；
+- 没有把 `xb-svcb-plugin-sdk` 写入 requirements；
+- 在干净用户环境完成真实安装，宿主成功创建该插件的独立 venv 并通过 `pip check`；
+- 没有把开发机 `.venv` 或宿主环境打入插件包；
+- 已说明安装依赖需要联网以及可能使用的包索引；
+- 依赖及其传递依赖的许可证允许按所选方式使用。
 
-SDK 只在发布者执行 `npm run pack` 时解析 `requirements.txt`；宿主和市场安装时不会联网安装缺失依赖，也没有插件间依赖声明。
+安装时宿主才会解析 requirements，为每个 Python/混合插件创建独立环境；升级会重建环境，卸载会删除当前插件的环境。市场本身不负责解析依赖，实际配置由下载后的宿主完成。
+
+需要离线包或兼容旧版宿主时，显式设置 `environment: "bundled"`。此模式的 `npm run pack` 使用 Python 3.12 生成包内 `vendor/`，应额外检查再分发许可、二进制平台和 20 MB/50 MB 包大小限制。
 
 ## 7. GitHub Release
 
@@ -207,7 +210,7 @@ README 至少说明：
 - 配置项和数据目录；
 - 第三方依赖及许可证；
 - 安装、启用、更新和卸载方式；
-- 卸载会删除 `plugin-data/<plugin-id>`；
+- 卸载会删除 `plugin-data/<plugin-id>` 和 `plugin-environments/<plugin-id>`；
 - 已知限制和未覆盖平台。
 
 发布步骤：
@@ -319,13 +322,13 @@ Get-FileHash .\my-plugin-1.0.0.xbplugin -Algorithm SHA256
 
 安装同 ID 包会直接替换插件代码并把插件设为关闭；`plugin-data/<plugin-id>` 会保留。版本号变大、变小或相同都不会改变这一行为。
 
-### 10.5 没有依赖解析
+### 10.5 没有市场侧依赖解析
 
-市场不会安装 npm 依赖、Python requirements、系统工具或其他插件。SDK 打包结果必须自带运行所需前端 bundle 和允许再分发的 Python `vendor/` 内容。
+市场不会安装 npm 依赖、系统工具或其他插件，也不解析 Python requirements。前端 bundle 必须随包提供；Python requirements 由用户下载后的宿主在插件独立 venv 中自动安装。`bundled` 兼容包则继续自带 `vendor/`。
 
-### 10.6 没有自动回滚
+### 10.6 安装事务回滚的边界
 
-替换安装若在入口或文件校验阶段失败，宿主会恢复旧插件代码。启用后才暴露的业务错误仍需要作者发布修复版本；插件数据是否能被旧版本读取由插件作者负责。
+替换安装若在入口、文件校验、环境创建或依赖安装阶段失败，宿主会恢复旧插件代码和旧环境。启用后才暴露的业务错误仍需要作者发布修复版本；插件数据是否能被旧版本读取由插件作者负责。
 
 ## 11. 更新、回退与数据
 
@@ -333,6 +336,7 @@ Get-FileHash .\my-plugin-1.0.0.xbplugin -Algorithm SHA256
 
 ```text
 旧插件代码目录 -> 被新包替换
+独立 Python 环境 -> 按新清单重建，失败时恢复旧环境
 插件开关       -> 重置为关闭
 plugin-data    -> 保留
 版本比较       -> 不执行
@@ -343,7 +347,7 @@ plugin-data    -> 保留
 
 回退旧包时宿主不会反向迁移配置。破坏性配置升级应先备份旧数据，或由插件提供导出/导入动作。
 
-卸载与更新不同：卸载会删除插件代码和 `plugin-data/<plugin-id>`，且没有自动恢复。
+卸载与更新不同：卸载会删除插件代码、`plugin-data/<plugin-id>` 和 `plugin-environments/<plugin-id>`，且没有自动恢复，不会影响其他插件的环境。
 
 ## 12. 安全发布
 
@@ -357,7 +361,7 @@ plugin-data    -> 保留
 - 不把密钥写入清单、页面 bundle、Python 源码或市场索引；
 - 网络请求使用 HTTPS，并明确发送了哪些用户数据；
 - 外部进程使用固定可审计参数，避免拼接未经校验的输入；
-- 对 `vendor/` 做许可证和供应链审查；
+- 对 requirements、安装来源及可选 `vendor/` 做许可证和供应链审查；
 - 公开源码，使用户可以对照 Release 资产审查。
 
 ## 13. 发布检查表

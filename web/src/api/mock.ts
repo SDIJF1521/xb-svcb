@@ -191,6 +191,7 @@ let mockPluginStatus: PluginStatus = {
   enabled: false,
   market_url: '',
   development_dir: 'C:/Users/example/.xb_svcb/plugins',
+  environment_dir: 'C:/Users/example/.xb_svcb/plugin-environments',
   security: '纯前端插件使用受限声明式能力；Python/混合插件会以当前用户权限执行代码，仅应启用可信来源。',
 }
 const mockPlugins: PluginInfo[] = []

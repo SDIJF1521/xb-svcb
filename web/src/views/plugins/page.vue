@@ -103,17 +103,20 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, toRaw } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue'
 import 'element-plus/es/components/notification/style/css'
 import { ElNotification } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Close } from '@element-plus/icons-vue'
 import { api, type PluginInfo } from '@/api'
+import { useThemeStore } from '@/stores/theme'
+import { readPluginThemeVariables } from './theme'
 
 defineOptions({ name: 'PluginDynamicPage' })
 
 const route = useRoute()
 const router = useRouter()
+const themeStore = useThemeStore()
 const plugin = ref<PluginInfo>()
 const enabled = ref(false)
 const values = ref<Record<string, string | number | boolean>>({})
@@ -317,6 +320,15 @@ function postPluginEvent(name: string, payload: Record<string, unknown>) {
   }, '*')
 }
 
+watch(
+  [() => themeStore.theme, () => themeStore.customTheme],
+  () => postPluginEvent('themeChanged', {
+    name: themeStore.theme,
+    variables: readPluginThemeVariables(),
+  }),
+  { deep: true, flush: 'post' },
+)
+
 function setPluginFullscreen(value: boolean, notifyPlugin = false) {
   pluginFullscreen.value = value
   document.documentElement.classList.toggle('xb-plugin-fullscreen', value)
@@ -341,7 +353,8 @@ async function dispatchPluginRequest(method: string, payload: Record<string, unk
   if (method === 'getContext') return {
     plugin: cloneForPostMessage(plugin.value),
     page: cloneForPostMessage(page.value),
-    theme: localStorage.getItem('xb-theme') || '',
+    theme: themeStore.theme,
+    themeVariables: readPluginThemeVariables(),
   }
   if (method === 'runAction') {
     const actionId = String(payload.actionId || '')
