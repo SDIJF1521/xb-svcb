@@ -39,6 +39,14 @@ CUDA 共享布局：
 
 五种发布栈现在都只创建 Python 3.12 环境。CPU 的 SVC/RVC 仍保留独立目录和兼容 Torch 版本，但不再额外要求 Python 3.9。
 
+## Python 插件载荷
+
+应用内置 `_internal\infrastructure\plugin_worker.py` 与 `_internal\plugin_sdk_python\xb_svcb_plugin\` 下的 `__init__.py`、`api.py`。`build.ps1` 校验这些文件存在，并逐一比对其与源码的 SHA-256；`-SkipAppBuild` 和多包构建复用旧应用时也会检查 Python SDK 是否晚于应用产物。PyInstaller 只收集这两个 SDK 源文件，不携带开发环境的 `__pycache__`。内置 Python 的暂存缓存必须同时包含 `venv`、`ensurepip` 和 bundled pip wheel，缓存不完整时重新暂存。
+
+`.venv-plugins` 只作为创建插件独立虚拟环境的引导解释器，不与 AI 环境共享 `site-packages`。安装器与 `setup_env.bat --only plugins` 都实际检查 Python 3.12 的 `venv`、`ensurepip` 导入；插件安装时再创建自己的 venv，并按插件 `requirements.txt` 安装依赖，删除插件时移除对应独立环境。引导环境本身无需预装 pip。
+
+Python SDK 和 Worker 只使用 Python 标准库。插件前端引用的 JavaScript SDK 已在插件构建时打包到前端文件中，因此软件安装包无需附带 Node.js、插件 SDK 的 `node_modules` 或整个 JavaScript SDK；`test-plugins` 下的测试插件也不默认进入软件安装包。
+
 ## 默认构建
 
 查看参数，不执行构建：

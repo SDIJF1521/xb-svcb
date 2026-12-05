@@ -822,6 +822,17 @@ begin
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
 end;
 
+function PluginPythonAvailable(const FileName: String): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := PythonFileAvailable(FileName);
+  if not Result then
+    Exit;
+  Result := Exec(FileName, '-I -c "import ensurepip, venv"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+end;
+
 function CommandOutput(const CommandLine: String): String; forward;
 
 function PythonPathCommandExecutable(const CommandName: String): String;
@@ -2134,7 +2145,9 @@ begin
   if not FileExists(PathJoin(InternalDir, 'infrastructure\plugin_worker.py')) then
     Missing := AddMissingRuntimeFile(Missing, 'Python plugin worker', PathJoin(InternalDir, 'infrastructure\plugin_worker.py'));
   if not FileExists(PathJoin(InternalDir, 'plugin_sdk_python\xb_svcb_plugin\__init__.py')) then
-    Missing := AddMissingRuntimeFile(Missing, 'Python plugin SDK', PathJoin(InternalDir, 'plugin_sdk_python\xb_svcb_plugin\__init__.py'));
+    Missing := AddMissingRuntimeFile(Missing, 'Python plugin SDK entry', PathJoin(InternalDir, 'plugin_sdk_python\xb_svcb_plugin\__init__.py'));
+  if not FileExists(PathJoin(InternalDir, 'plugin_sdk_python\xb_svcb_plugin\api.py')) then
+    Missing := AddMissingRuntimeFile(Missing, 'Python plugin SDK API', PathJoin(InternalDir, 'plugin_sdk_python\xb_svcb_plugin\api.py'));
   if not FileExists(PathJoin(InternalDir, 'infrastructure\uvr_worker.py')) then
     Missing := AddMissingRuntimeFile(Missing, 'UVR worker', PathJoin(InternalDir, 'infrastructure\uvr_worker.py'));
   if not FileExists(PathJoin(InternalDir, 'infrastructure\pymss_worker.py')) then
@@ -2225,13 +2238,14 @@ end;
 
 function ValidatePluginRuntime(): Boolean;
 var
-  AppDir, InternalDir, PluginPython, PluginWorker, PluginSdk, Missing: String;
+  AppDir, InternalDir, PluginPython, PluginWorker, PluginSdk, PluginSdkApi, Missing: String;
 begin
   AppDir := ExpandConstant('{app}');
   InternalDir := PathJoin(AppDir, '_internal');
   PluginPython := PathJoin(AppDir, '.venv-plugins\Scripts\python.exe');
   PluginWorker := PathJoin(InternalDir, 'infrastructure\plugin_worker.py');
   PluginSdk := PathJoin(InternalDir, 'plugin_sdk_python\xb_svcb_plugin\__init__.py');
+  PluginSdkApi := PathJoin(InternalDir, 'plugin_sdk_python\xb_svcb_plugin\api.py');
   Missing := '';
 
   AppendInstallValidation('');
@@ -2240,12 +2254,14 @@ begin
 
   if not FileExists(PluginPython) then
     Missing := AddMissingRuntimeFile(Missing, '.venv-plugins Python', PluginPython);
-  if FileExists(PluginPython) and not PythonFileAvailable(PluginPython) then
+  if FileExists(PluginPython) and not PluginPythonAvailable(PluginPython) then
     Missing := AddMissingRuntimeFile(Missing, M1('PythonNotRunnable', '.venv-plugins'), PluginPython);
   if not FileExists(PluginWorker) then
     Missing := AddMissingRuntimeFile(Missing, 'Python plugin worker', PluginWorker);
   if not FileExists(PluginSdk) then
-    Missing := AddMissingRuntimeFile(Missing, 'Python plugin SDK', PluginSdk);
+    Missing := AddMissingRuntimeFile(Missing, 'Python plugin SDK entry', PluginSdk);
+  if not FileExists(PluginSdkApi) then
+    Missing := AddMissingRuntimeFile(Missing, 'Python plugin SDK API', PluginSdkApi);
 
   Result := Missing = '';
   if Result then

@@ -6,14 +6,14 @@
 
 # 🎉 XB-SVCB v1.0 更新说明
 
-#### 正式版：AI 音频编辑助手、低内存人声分离与桌面体验升级
+#### 正式版：AI 音频编辑助手、插件独立环境与桌面体验升级
 
 [![release](https://img.shields.io/badge/release-v1.0-ff6b9d?style=flat)](../../README.md)
-[![date](https://img.shields.io/badge/date-2026--12--03-informational?style=flat)](#)
+[![date](https://img.shields.io/badge/date-2026--12--05-informational?style=flat)](#)
 
 </div>
 
-> **一句话概括：** v1.0 带来内置的 AI 音频编辑助手（多厂商、工具调用、可撤销、VST3 可继续调整），同时完成 PyMSS 低内存分离、音频编辑器时间轴性能、启动动画与 API 托盘模式、RVC 安装环境自检等一批体验与可靠性升级。
+> **一句话概括：** v1.0 带来内置的 AI 音频编辑助手（多厂商、工具调用、可撤销、VST3 可继续调整），新增可自动配置、随卸载清理的插件独立环境与主题联动 SDK，同时完成 PyMSS 低内存分离、音频编辑器时间轴性能、启动动画与 API 托盘模式、RVC 安装环境自检等一批体验与可靠性升级。
 
 ## ✨ 亮点速览
 
@@ -21,10 +21,11 @@
 | :--- | :--- |
 | 🤖 **AI 编辑助手** | 全新：对话式编辑片段/音轨/角色/效果链 • 多厂商模型与 API Key • 任务流水 • 选择卡片 • 单轮撤销 • 人工/AI 冲突保护 |
 | 🎛️ **VST3 参数映射** | Host 提供 9 点参数显示值采样；AI 用 `map_vst3_parameters` 把 Hz/dB/Q/枚举值映射为归一化参数，不再手算 |
+| 🧩 **插件系统与 SDK** | Python/混合插件独立 venv • 自动安装与检查依赖 • 升级失败回滚、卸载清理环境 • 宿主主题变量与实时切换同步 |
 | 🧠 **低内存分离** | PyMSS 内存不足时自动降低分块并重试（485100 → 264600 → 176400），支持环境变量固定分块/批大小 |
 | ⚡ **编辑器性能** | 每片段单个 SVG 波形、播放线脱离响应式渲染、指针事件按帧合并、撤销栈不再复制波形缓存 |
 | 🪟 **桌面体验** | 启动动画与主界面**同一个窗口**，适配主题与三语；API 服务运行时关闭窗口只进托盘，托盘退出才结束软件 |
-| 📦 **安装可靠性** | RVC 依赖自检、离线 wheel 补齐 fairseq 运行时依赖、CPU 安装包缺包修复，打包前校验启动动画/托盘图标资源 |
+| 📦 **安装可靠性** | RVC 依赖自检、离线 wheel 补齐、CPU 安装包缺包修复、插件 Worker/SDK 哈希校验、ISCC 资源占用失败自动重试 |
 
 ## 📌 本版范围
 
@@ -65,6 +66,7 @@ AI 只能调用固定工具集，所有修改最终落到 `AudioEditorService` �
 - **人工/AI 并发保护**：发送前刷新手动保存队列；后端保存时用 `updated_at` 基准做原子校验；AI 返回时若用户期间改过工程，会弹出「应用 AI 结果 / 保留我的修改」，绝不静默覆盖。
 - **可撤销**：同一轮 AI 修改作为一个保存/撤销步骤（长任务按阶段回显）；前端在应用结果前也会压入历史，本地撤销与后端撤销都能恢复。
 - **非破坏性**：只修改当前编辑工程 JSON；VST3 只作为效果节点保存，不烘焙、不覆盖原始音频；删除片段/音轨只删除工程引用。
+- **意图识别优化**：补充“试听”“保持现状”“暂停”“不用修改”等仅分析/不修改语义，降低只需解释或试听时继续修改工程的概率。
 
 ## 🎛️ VST3 参数与默认兜底
 
@@ -73,6 +75,8 @@ AI 只能调用固定工具集，所有修改最终落到 `AudioEditorService` �
 - 映射失败或插件没有可读采样时，先用默认参数添加插件节点，用户可再打开原生插件 GUI 细调。
 - AI 检查过插件、但最终未实际添加 VST3 时，后端会把已检查的插件按默认参数挂载到当前片段/音轨，保证效果器面板能看到节点。
 - 插件加载失败会保留具体错误，不会静默替换成内置效果。
+- 枚举参数支持常见别名（如 High Pass ↔ Low Cut）；强制刷新时会重新采样旧 inspect 缓存，映射失败时列出插件实际支持的枚举值。
+- VST3 效果面板新增参数滑块、显示值与可展开的原始 JSON 编辑器；`inspect` 移除完整 `state`、`parameter_values` 等大字段，参数读取去重并串行执行，降低界面与 Host 压力。
 - 开发者从源码构建时，修改参数采样后需重新构建 `native/juce-vst3-host` 并替换 `engines/juce-vst3-host/xb-juce-vst3-host.exe`。
 
 ## 🧠 PyMSS 低内存人声分离
@@ -106,6 +110,16 @@ set XB_PYMSS_BATCH_SIZE=1
 - 托盘菜单、Tooltip、隐藏提示气泡随界面语言切换；API 停止后自动把隐藏的窗口恢复出来；API 页面在服务运行时显示托盘模式提示。
 - 如果系统托盘图标创建失败（例如资源管理器异常），自动退回普通关闭，避免窗口藏起来后无法退出。
 
+## 🧩 插件系统与 SDK
+
+- **每插件独立环境**：通过 Python 3.12 引导，为每个 Python/混合插件创建独立 venv，安装 requirements 并执行 `pip check`，不与其他插件或 AI 环境共享 `site-packages`。
+- **两种依赖交付方式**：默认 `isolated` 随包携带 requirements，安装时可能需要联网；`bundled` 使用 vendor，适合离线部署与旧包兼容，两种模式在新宿主中都有独立 venv。SDK 由宿主提供，不应写入 requirements。
+- **可回滚安装与升级**：插件文件与环境按事务更新，失败时恢复旧插件；依赖声明变化时提示重新安装。
+- **完整生命周期**：启用时执行 `on_enable`，失败保持禁用；禁用时执行 `on_disable`；卸载删除插件环境、代码和数据。
+- **主题联动**：向自定义 iframe 页面提供宿主主题 ID 和白名单 CSS 变量，主题变化时实时推送；提供 `host.onThemeChange()` 与 Vue `theme` / `themeVariables` 绑定。
+- **Python SDK 路径信息**：`PluginContext.environment_dir`、`python_executable` 提供当前插件环境及解释器路径，插件子进程应使用后者。
+- **校验与打包完善**：校验 environment 声明、requirements 大小及宿主 SDK 重复声明；`isolated` 包排除 vendor；Windows 打包保留隐藏文件，并安全处理包含空格或引号的路径。
+
 ## 📦 安装器与运行环境
 
 - **RVC 依赖自检**：安装 RVC 后实际探测 `numpy`、`faiss`、`fairseq`、`pyworld`、`torchcrepe`、`parselmouth`、`librosa`、`soundfile`、`av`、`scipy`，缺失时立即报出包名，不再把半成品环境当成可用。
@@ -113,6 +127,8 @@ set XB_PYMSS_BATCH_SIZE=1
 - **CPU 安装包缺包修复**：离线 whl 与依赖组合不匹配时，联网机器可设置 `XB_WHEELHOUSE_STRICT=0` 回退在线 PyPI，并在安装日志中给出明确提示。
 - **提前检查推理环境**：开始人声分离等重活前检查 RVC 等引擎的 `readiness_issue`，缺依赖时立刻提示修复命令，避免白跑几分钟后才在推理子进程失败；系统状态页同步显示 RVC 依赖问题。
 - **打包防漏**：构建脚本在 PyInstaller 前后强制校验 `web/dist/splash.html`、`log.png`、`favicon.ico`，并在 `-SkipWebBuild` / `-SkipAppBuild` 时比较前端资源与 EXE 时间戳，防止打出没有启动动画/托盘图标的旧包。
+- **插件载荷与引导环境检查**：校验 `plugin_worker.py`、SDK `__init__.py` / `api.py` 的源文件与 SHA-256；复用旧应用时检查 SDK 时效；检查 `venv` / `ensurepip` 与内置 pip wheel，SDK 不携带开发机 `__pycache__`。
+- **安装包编译抗占用**：ISCC 出现 `EndUpdateResource failed (110)` 时等待文件解锁并默认重试 3 次，提供 Defender 排除项与恢复构建命令提示；离线和在线安装器共用该逻辑。
 
 ## 🔧 重要修复
 
@@ -121,6 +137,8 @@ set XB_PYMSS_BATCH_SIZE=1
 - 修复部分构造的 `Api` 实例没有语言监听器时 `set_ui_locale()` 抛 `AttributeError`。
 - 修复 AI 检查过 VST3 但未实际添加时效果器面板看不到插件节点的问题（改为默认参数兜底挂载）。
 - AI 编辑面板不再向时间轴传递响应式播放头，关闭时只渲染注释节点，打开时才加载模型/额度，避免影响编辑器性能。
+- VST3 Host 在启动和退出时清理旧插件窗口会话，同步旧窗口状态并防止重复打开，修复插件窗口被旧会话卡住的问题。
+- VST3 状态同步只合并匹配效果的参数，不再替换整个工程，保留其他效果与手动修改，并复用保存锁。
 
 ## 🧱 架构与文档
 
@@ -128,6 +146,7 @@ set XB_PYMSS_BATCH_SIZE=1
 - 新增 `infrastructure/ai_gateway.py`、`secret_codec.py`，通过端口注入用例层；AI 服务只负责编排。
 - 新增 [AI 音频编辑助手文档](../ai-editor.md) 与 [编辑器性能说明](../editor-performance.md)。
 - 更新系统架构图、启动/推理时序图、架构文档与开发文档；v1.0 提交范围记录在 [开发文档](../development.md)。
+- 新增 `app/infrastructure/plugin_environment.py`，通过端口接入应用层；[插件开发文档](../plugins/README.md)（[English](../en/plugins/README.md) / [日本語](../ja/plugins/README.md)）补充独立环境、主题订阅、依赖发布与打包边界。
 
 ## 📌 升级注意
 
@@ -137,3 +156,5 @@ set XB_PYMSS_BATCH_SIZE=1
 - API 服务运行时关闭窗口不会退出软件，请从系统托盘菜单选择「退出 XB-SVCB」；只停止服务则点击页面上的「停止服务」。
 - 从源码构建 VST3 参数映射功能时，需要重新构建 `native/juce-vst3-host`；安装包用户无需额外操作。
 - 如果安装器提示 RVC 依赖不完整，请运行 `setup_env.bat --only rvc`；安装日志缺包时按提示设置 `XB_WHEELHOUSE_STRICT=0` 回退在线源。
+- Python/混合插件安装依赖时可能需要联网；已有插件提示环境缺失或依赖变化时，重新安装同 ID 插件即可重建环境。宿主引导环境可运行 `setup_env.bat --only plugins` 修复。
+- 卸载会删除插件代码、配置数据与独立环境，重要数据请先备份。独立 venv 只隔离依赖，不是安全沙箱；Python 插件仍以当前用户权限运行，请只安装可信来源的插件。

@@ -360,15 +360,53 @@ def test_installer_entrypoints_suppress_uv_cross_drive_hardlink_warning() -> Non
 
 def test_pyinstaller_packages_python_plugin_worker_and_sdk() -> None:
     spec = (ROOT / "installer" / "xb-svcb-app.spec").read_text(encoding="utf-8")
+    build = (ROOT / "installer" / "build.ps1").read_text(encoding="utf-8")
     installer = INSTALLER_SCRIPT.read_text(encoding="utf-8")
     setup = (ROOT / "install" / "install.py").read_text(encoding="utf-8")
 
+    assert 'for sdk_file in ("__init__.py", "api.py"):' in spec
     assert '"plugin_sdk_python/xb_svcb_plugin"' in spec
     assert '"plugin_worker.py"' in spec
+    workers = build.split("$workerFiles = @(", 1)[1].split(")", 1)[0]
+    assert '"plugin_worker.py"' in workers
+    assert "(Join-Path $Root 'plugin-sdk\\python\\xb_svcb_plugin')" in build
+    assert "$pluginSdkRoot = Join-Path $Root 'plugin-sdk\\python\\xb_svcb_plugin'" in build
+    assert "$pluginSdkFiles = @('__init__.py', 'api.py')" in build
+    assert "foreach ($sdkFile in $pluginSdkFiles)" in build
+    assert "Join-Path $stagedInternal \"plugin_sdk_python\\xb_svcb_plugin\\$sdkFile\"" in build
+    assert "'Lib\\ensurepip\\_bundled'" in build
+    assert "-Filter 'pip-*.whl'" in build
+    assert "$cachedPipWheels.Count -gt 0" in build
     assert 'PLUGIN_VENV = ROOT / ".venv-plugins"' in setup
     assert '"plugins": lambda uv, stack: step_plugins(uv)' in setup
+    assert 'run([str(py), "-I", "-c", "import ensurepip, venv"])' in setup
+    assert "function PluginPythonAvailable(const FileName: String): Boolean;" in installer
+    assert "'-I -c \"import ensurepip, venv\"'" in installer
     assert "function ValidatePluginRuntime(): Boolean;" in installer
     assert ".venv-plugins\\Scripts\\python.exe" in installer
+    assert "PluginSdkApi" in installer
+    assert "PluginPythonAvailable(PluginPython)" in installer
+    bundled_validation = installer.split("function ValidateBundledRuntime(): Boolean;", 1)[1].split(
+        "function ValidatePluginRuntime(): Boolean;", 1
+    )[0]
+    assert "plugin_sdk_python\\xb_svcb_plugin\\api.py" in bundled_validation
+
+
+def test_plugin_bootstrap_installer_probes_standard_library_in_isolation(
+    tmp_path: Path, monkeypatch
+) -> None:
+    installer = _load_install_module()
+    monkeypatch.setattr(installer, "PLUGIN_VENV", tmp_path / ".venv-plugins")
+    monkeypatch.setattr(installer, "ensure_venv", lambda *args: None)
+    python = installer.venv_python(installer.PLUGIN_VENV)
+    python.parent.mkdir(parents=True)
+    python.write_text("", encoding="ascii")
+    commands = []
+    monkeypatch.setattr(installer, "run", lambda command, **kwargs: commands.append(command))
+
+    installer.step_plugins("uv")
+
+    assert commands == [[str(python), "-I", "-c", "import ensurepip, venv"]]
 
 
 def test_ffmpeg_file_check_does_not_expand_app_before_directory_initialization() -> None:

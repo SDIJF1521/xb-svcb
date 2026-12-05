@@ -3,8 +3,9 @@
 
 产物：dist/XB-SVCB/XB-SVCB.exe（+ _internal/）。其中：
   - 前端 web/dist 内置进 _internal/web/dist，应用自带界面、无需外置；
-  - worker 脚本（svc/f0/tuning/uvr/rvc/seedvc/ddsp/vocal/hub）以「真实磁盘文件」形式放进
+  - worker 脚本（svc/f0/tuning/uvr/rvc/seedvc/ddsp/vocal/hub/plugin）以「真实磁盘文件」形式放进
     _internal/infrastructure，供外部 .venv-* 的 Python 以子进程读取执行；
+  - Python 插件 SDK 只携带 __init__.py 和 api.py，避免混入开发机字节码；
   - 重负载 AI 环境的 Python venv 仍在安装目录旁按机器搭建；So-VITS-SVC、SeedVC、DDSP-SVC
     引擎源码和离线模型由 Inno Setup 分卷携带，安装后不再下载这三套仓库。
 编译：在仓库根执行  pyinstaller installer/xb-svcb-app.spec  （用 app/.venv 的 Python）。
@@ -86,7 +87,11 @@ for pkg in (
 
 # 内置前端构建产物
 datas += [(str(APP.parent / "web" / "dist"), "web/dist")]
-datas += [(str(APP.parent / "plugin-sdk" / "python" / "xb_svcb_plugin"), "plugin_sdk_python/xb_svcb_plugin")]
+for sdk_file in ("__init__.py", "api.py"):
+    datas += [(
+        str(APP.parent / "plugin-sdk" / "python" / "xb_svcb_plugin" / sdk_file),
+        "plugin_sdk_python/xb_svcb_plugin",
+    )]
 
 # worker 脚本：必须是磁盘上的真实 .py，供外部环境的 Python 读取执行
 for w in ("inference_device.py", "inference_naturalizer.py", "svc_worker.py", "f0_worker.py", "vocal_tuning_worker.py", "formant_pitch_worker.py", "high_note_vocoder_worker.py", "midi_pitch_worker.py", "uvr_worker.py", "pymss_worker.py", "pymss_catalog_meta.py", "hub_worker.py", "rvc_worker.py", "seedvc_worker.py", "ddsp_worker.py", "vocal_enhancement_worker.py", "plugin_worker.py"):

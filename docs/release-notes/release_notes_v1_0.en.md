@@ -6,14 +6,14 @@
 
 # 🎉 XB-SVCB v1.0 Release Notes
 
-#### Stable release: AI editing assistant, low-memory separation and desktop polish
+#### Stable release: AI editing assistant, isolated plugin environments and desktop polish
 
 [![release](https://img.shields.io/badge/release-v1.0-ff6b9d?style=flat)](../../README.en.md)
-[![date](https://img.shields.io/badge/date-2026--12--03-informational?style=flat)](#)
+[![date](https://img.shields.io/badge/date-2026--12--05-informational?style=flat)](#)
 
 </div>
 
-> **In one line:** v1.0 adds a built-in AI audio editing assistant (multi-provider, tool calls, undoable, VST3 stays adjustable), plus low-memory PyMSS separation, Audio Editor timeline performance, a same-window startup animation, API tray mode and RVC environment checks.
+> **In one line:** v1.0 adds a built-in AI audio editing assistant (multi-provider, tool calls, undoable, VST3 stays adjustable), an upgraded plugin system with automatically managed per-plugin environments and a theme-aware SDK, plus low-memory PyMSS separation, Audio Editor timeline performance, a same-window startup animation, API tray mode and RVC environment checks.
 
 ## ✨ Highlights
 
@@ -21,10 +21,11 @@
 | :--- | :--- |
 | 🤖 **AI editing assistant** | New: conversational editing of clips/tracks/roles/effect chains • multiple providers and API keys • task stream • choice cards • per-turn undo • human/AI conflict protection |
 | 🎛️ **VST3 parameter mapping** | The host samples 9 normalized points per parameter; AI uses `map_vst3_parameters` to map Hz/dB/Q/enum labels instead of calculating normalized values |
+| 🧩 **Plugin system and SDK** | Per-plugin venvs for Python/hybrid plugins • automatic dependency installation and checks • rollback on upgrade failure and environment cleanup on uninstall • live host theme variables |
 | 🧠 **Low-memory separation** | PyMSS automatically retries with smaller chunks when memory is short (485100 → 264600 → 176400); chunk/batch size can be pinned with environment variables |
 | ⚡ **Editor performance** | One SVG waveform per clip, playhead outside Vue reactivity, pointer events coalesced per frame, undo snapshots without waveform-cache copies |
 | 🪟 **Desktop experience** | Startup animation and main UI share **one window**, theme/locale aware; while the API runs, closing the window only hides it to the tray — exit from the tray to quit |
-| 📦 **Installer reliability** | RVC dependency probes, offline wheels for fairseq runtime, CPU installer fix, and packaging checks for splash/tray assets |
+| 📦 **Installer reliability** | RVC dependency probes, completed offline wheels, CPU installer fix, plugin Worker/SDK hash checks, and automatic retries for locked ISCC resources |
 
 ## 📌 Scope
 
@@ -65,6 +66,7 @@ AI can only call a fixed tool set. Every change lands in `AudioEditorService` an
 - **Human/AI conflict protection**: pending manual saves are flushed first; backend saves use `updated_at` atomic checks. If the project changed while AI was thinking, the user chooses **Apply AI result** or **Keep my changes** — no silent overwrite.
 - **Undoable**: one AI turn is one save/undo step (long tasks are reported by stage). The frontend also pushes history before applying results.
 - **Non-destructive**: only the current editor project JSON changes. VST3 stays an effect node and is never baked into source audio. Deleting clips/tracks only removes project references.
+- **Improved intent recognition**: requests to listen, keep the current project, pause or make no changes are recognized as analysis-only/no-edit intent, reducing accidental project changes when the user only wants an explanation or preview.
 
 ## 🎛️ VST3 Parameters and Fallback
 
@@ -73,6 +75,8 @@ AI can only call a fixed tool set. Every change lands in `AudioEditorService` an
 - If mapping fails or the plugin exposes no readable samples, the node is added with defaults and can be adjusted in the native plugin GUI.
 - If AI inspected a plugin but did not add it, the backend still mounts the inspected plugin with defaults on the current clip/track, so the effect panel shows the node.
 - Plugin load failures keep their specific error instead of silently replacing the plugin with a built-in effect.
+- Enum parameters accept common aliases such as High Pass ↔ Low Cut. Forced refresh re-samples stale inspect caches, and mapping failures list the plugin's actual supported enum values.
+- The VST3 effect panel adds parameter sliders, display values and an expandable raw JSON editor. `inspect` no longer returns bulky full `state` / `parameter_values` fields; parameter reads are deduplicated and serialized to reduce UI and host pressure.
 - Source builds must rebuild `native/juce-vst3-host` after changing parameter sampling; installer users need no extra step.
 
 ## 🧠 Low-Memory PyMSS Separation
@@ -106,6 +110,16 @@ set XB_PYMSS_BATCH_SIZE=1
 - Tray menu, tooltip and notification balloon follow the UI language; stopping the API restores a hidden window; the API page shows a tray-mode hint while running.
 - If the tray icon cannot be created (for example, Explorer is unavailable), normal close is restored so the window cannot get stuck hidden.
 
+## 🧩 Plugin System and SDK
+
+- **Independent environment per plugin**: the Python 3.12 bootstrap creates a dedicated venv for every Python/hybrid plugin, installs its requirements and runs `pip check`. Plugins do not share `site-packages` with other plugins or the AI environment.
+- **Two dependency delivery modes**: `isolated` (the default) ships a requirements file and may need network access during installation; `bundled` uses vendor for offline deployment and compatibility with older packages. Both modes receive their own venv in the new host. The host supplies the SDK, so it must not be listed in requirements.
+- **Transactional installation and upgrades**: plugin files and environments are updated as a transaction, restoring the previous plugin on failure. Changed dependency declarations prompt the user to reinstall.
+- **Complete lifecycle**: enabling runs `on_enable` and leaves the plugin disabled if that fails; disabling runs `on_disable`. Uninstall removes the plugin's environment, code and data.
+- **Theme synchronization**: custom iframe pages receive the host theme ID and allowlisted CSS variables, with live updates on theme changes. The SDK provides `host.onThemeChange()` and Vue `theme` / `themeVariables` bindings.
+- **Python SDK paths**: `PluginContext.environment_dir` and `python_executable` expose the current plugin environment and interpreter; plugin subprocesses should use the latter.
+- **Validation and packaging**: validates the environment declaration, requirements size and duplicate host-SDK declarations; `isolated` packages exclude vendor; Windows packaging preserves hidden files and handles paths containing spaces or quotes safely.
+
 ## 📦 Installer and Runtime
 
 - **RVC dependency probes** check `numpy`, `faiss`, `fairseq`, `pyworld`, `torchcrepe`, `parselmouth`, `librosa`, `soundfile`, `av` and `scipy` after installation and report missing package names instead of treating a half-built environment as ready.
@@ -113,6 +127,8 @@ set XB_PYMSS_BATCH_SIZE=1
 - **CPU installer fix**: when offline wheels cannot satisfy a dependency, networked machines can set `XB_WHEELHOUSE_STRICT=0` to fall back to online PyPI, with clear log guidance.
 - **Early engine readiness**: before heavy work such as vocal separation, RVC and other engines are checked via `readiness_issue`, so missing dependencies fail fast with a repair command instead of after minutes of work; the system status page reports the same issue.
 - **Packaging guards**: the build checks `web/dist/splash.html`, `log.png` and `favicon.ico` before and after PyInstaller, and compares web asset timestamps with the EXE when `-SkipWebBuild` / `-SkipAppBuild` is used, preventing releases without the splash or tray icon.
+- **Plugin payload and bootstrap checks**: verify the source and SHA-256 of `plugin_worker.py` and the SDK's `__init__.py` / `api.py`; check SDK freshness when reusing an older app build; check `venv` / `ensurepip` and the bundled pip wheel. SDK packages do not carry developer-machine `__pycache__`.
+- **Resilient installer compilation**: when ISCC reports `EndUpdateResource failed (110)`, it waits for the file lock to clear and retries 3 times by default, with guidance for Defender exclusions and a recovery build command. Offline and online installers share this logic.
 
 ## 🔧 Notable Fixes
 
@@ -121,6 +137,8 @@ set XB_PYMSS_BATCH_SIZE=1
 - Fixed `set_ui_locale()` raising `AttributeError` on partially constructed `Api` instances without a locale listener.
 - Fixed inspected-but-not-added VST3 plugins not appearing in the effect panel; they are now mounted with defaults.
 - The AI panel no longer passes a reactive playhead into the timeline, renders only comment nodes while closed, and loads models/balance only when opened.
+- The VST3 host cleans up stale plugin-window sessions on startup and exit, synchronizes old window state and prevents duplicate opens, fixing plugin windows stuck behind old sessions.
+- VST3 state synchronization merges only the matching effect's parameters instead of replacing the whole project, preserving other effects and manual edits while reusing the save lock.
 
 ## 🧱 Architecture and Docs
 
@@ -128,6 +146,7 @@ set XB_PYMSS_BATCH_SIZE=1
 - New `infrastructure/ai_gateway.py` and `secret_codec.py` are injected through ports; the application service only orchestrates.
 - New [AI audio editing assistant guide](../ai-editor.md) and [editor performance notes](../editor-performance.md).
 - Refreshed system architecture diagrams, startup/inference sequence diagrams, architecture docs and development docs; the v1.0 commit range is recorded in the [development guide](../en/development.md).
+- New `app/infrastructure/plugin_environment.py` connects environment management to the application layer through ports. The plugin guides ([中文](../plugins/README.md) / [English](../en/plugins/README.md) / [日本語](../ja/plugins/README.md)) now cover isolated environments, theme subscriptions, dependency publishing and packaging boundaries.
 
 ## 📌 Upgrade Notes
 
@@ -137,3 +156,5 @@ set XB_PYMSS_BATCH_SIZE=1
 - While the API runs, closing the window does not quit the app. Use **Exit XB-SVCB** in the tray menu, or click **Stop service** to stop only the service.
 - Source builds need to rebuild `native/juce-vst3-host` for the VST3 parameter mapping; installer users need no extra step.
 - If the installer reports incomplete RVC dependencies, run `setup_env.bat --only rvc`; if the log shows missing offline wheels, set `XB_WHEELHOUSE_STRICT=0` to fall back to online PyPI.
+- Installing dependencies for Python/hybrid plugins may require network access. If an existing plugin reports a missing environment or changed dependencies, reinstall the same plugin ID to rebuild its environment. To repair the host bootstrap environment, run `setup_env.bat --only plugins`.
+- Uninstalling removes the plugin's code, configuration data and dedicated environment, so back up important data first. An isolated venv separates dependencies, not security boundaries: Python plugins still run with the current user's permissions. Only install plugins from sources you trust.

@@ -341,6 +341,7 @@ function Assert-AppPayloadFresh {
     (Join-Path $Root 'app\infrastructure'),
     (Join-Path $Root 'app\main.py'),
     (Join-Path $Root 'app\config.py'),
+    (Join-Path $Root 'plugin-sdk\python\xb_svcb_plugin'),
     (Join-Path $Root 'installer\xb-svcb-app.spec')
   )
   $sourceFiles = @()
@@ -626,8 +627,10 @@ function Stage-Python312Runtime(
     (Join-Path $PayloadDir 'Lib\venv\__init__.py')
     (Join-Path $PayloadDir 'Lib\ensurepip\__init__.py')
   )
+  $cachedPipWheels = @(Get-ChildItem -LiteralPath (Join-Path $PayloadDir 'Lib\ensurepip\_bundled') -Filter 'pip-*.whl' -File -ErrorAction SilentlyContinue)
   if (($cachedSignature -eq $sourceSignature) -and
-      @($cachedFiles | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) }).Count -eq 0) {
+      @($cachedFiles | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) }).Count -eq 0 -and
+      $cachedPipWheels.Count -gt 0) {
     Write-Host ("Reusing bundled CPython 3.12 runtime: {0}" -f $PayloadDir) -ForegroundColor DarkGray
     return
   }
@@ -825,10 +828,16 @@ $workerFiles = @(
   "rvc_worker.py",
   "seedvc_worker.py",
   "ddsp_worker.py",
-  "vocal_enhancement_worker.py"
+  "vocal_enhancement_worker.py",
+  "plugin_worker.py"
 )
 foreach ($worker in $workerFiles) {
   Require-File (Join-Path $Root "app\infrastructure\$worker") "Worker source $worker"
+}
+$pluginSdkRoot = Join-Path $Root 'plugin-sdk\python\xb_svcb_plugin'
+$pluginSdkFiles = @('__init__.py', 'api.py')
+foreach ($sdkFile in $pluginSdkFiles) {
+  Require-File (Join-Path $pluginSdkRoot $sdkFile) "Python plugin SDK source $sdkFile"
 }
 Require-WorkerContract `
   (Join-Path $Root "app\infrastructure\f0_worker.py") `
@@ -1118,7 +1127,7 @@ if ($SkipAppBuild) {
   Assert-AppPayloadFresh
 }
 
-# PyInstaller data files must be present on disk for the external AI environments.
+# PyInstaller data files must be present on disk for external worker and plugin environments.
 $stagedInternal = Join-Path $Root "dist\XB-SVCB\_internal"
 Require-File (Join-Path $stagedInternal "python312.dll") "Staged CPython 3.12 runtime (rebuild app without -SkipAppBuild)"
 Require-File (Join-Path $stagedInternal "web\dist\index.html") "Staged frontend entry"
@@ -1131,6 +1140,12 @@ foreach ($worker in $workerFiles) {
     (Join-Path $Root "app\infrastructure\$worker") `
     (Join-Path $stagedInternal "infrastructure\$worker") `
     "Staged worker $worker"
+}
+foreach ($sdkFile in $pluginSdkFiles) {
+  Require-MatchingFile `
+    (Join-Path $pluginSdkRoot $sdkFile) `
+    (Join-Path $stagedInternal "plugin_sdk_python\xb_svcb_plugin\$sdkFile") `
+    "Staged Python plugin SDK $sdkFile"
 }
 Require-WorkerContract `
   (Join-Path $stagedInternal "infrastructure\f0_worker.py") `

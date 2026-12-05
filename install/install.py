@@ -2158,7 +2158,8 @@ def step_plugins(uv: str) -> None:
     py = venv_python(PLUGIN_VENV)
     if not py.exists():
         raise RuntimeError(f"插件 Python 环境创建失败：{py}")
-    print(c("g", "Python 插件运行环境就绪"))
+    run([str(py), "-I", "-c", "import ensurepip, venv"])
+    print(c("g", "Python 插件运行环境就绪（venv/ensurepip 可用）"))
 
 
 def step_web() -> None:
