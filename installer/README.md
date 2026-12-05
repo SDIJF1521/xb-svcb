@@ -123,6 +123,35 @@ SHA-256；缺少 `protobuf-7.36.0` 时会在编译 EXE 前停止。
   -SkipWheelhouse -SkipWebBuild -SkipAppBuild -SkipJuceHostBuild
 ```
 
+## 编译失败：`EndUpdateResource failed (110)`
+
+Inno Setup 在编译的最后一步才给刚生成的安装器 EXE 写入版本信息和清单（`EndUpdateResource`）。
+如果此刻该文件正被别的进程占用，编译就会整体中断：
+
+```text
+Error in ...\xb-svcb.iss: Resource update error: EndUpdateResource failed,
+try excluding the Output folder from your antivirus software (110)
+```
+
+错误码 110 是 `ERROR_OPEN_FAILED`：EXE 无法以写方式重新打开。常见占用者是 Windows Defender
+或第三方杀毒对“刚落地 EXE”的实时扫描、网盘/备份同步、资源管理器预览，以及上一个安装器实例
+仍在运行。走到这一步时 `.bin` 分卷通常已经写完，所以它属于瞬时故障，而不是打包内容有问题。
+
+`build.ps1` 通过 `iscc-compile.ps1` 调 ISCC：遇到该错误会等待占用释放并自动重试（默认共 3 次），
+仍失败时打印可直接执行的修复命令。要从根上消除这个竞争，用管理员 PowerShell 把输出目录加入
+Defender 排除项：
+
+```powershell
+Add-MpPreference -ExclusionPath 'C:\Users\Lkpap\Desktop\porject\翻唱工具\dist'
+Add-MpPreference -ExclusionPath 'C:\Users\Lkpap\Desktop\porject\翻唱工具\.tmp'
+```
+
+然后只重编失败的那一套（复用已就绪的前端/应用/JUCE/wheelhouse）：
+
+```powershell
+& .\installer\build.ps1 -Stacks cu128 -SkipWheelhouse -SkipWebBuild -SkipAppBuild -SkipJuceHostBuild
+```
+
 ## 顺序构建五套包
 
 五套包共享 staging 目录，必须顺序构建。脚本会先检查五栈必需 wheel 目录：已有缓存直接复用，
@@ -424,6 +453,7 @@ XB-SVCB-Setup-CUDA128-2.bin
 ## 文件职责
 
 - `build.ps1`：构建一套硬件专用包；默认 CUDA128。
+- `iscc-compile.ps1`：ISCC 编译封装，重试 `EndUpdateResource` 文件占用失败并给出排除项建议。
 - `build-all-packages.ps1`：顺序构建五套专用包。
 - `build-online.ps1`：生成带哈希清单并编译轻量在线安装器。
 - `build_online_manifest.py`：校验五套离线产物并写出 EXE/BIN 的大小与 SHA-256。

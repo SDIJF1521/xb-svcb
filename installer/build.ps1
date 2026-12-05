@@ -82,6 +82,9 @@ Examples:
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot   # repo root
+# Shared ISCC wrapper: retries the EndUpdateResource file-lock failure that
+# antivirus real-time scanning causes on the freshly written setup EXE.
+. (Join-Path $PSScriptRoot 'iscc-compile.ps1')
 $isccPrivilegeArgs = @()
 if ($RequireAdmin) { $isccPrivilegeArgs += '/DXB_REQUIRE_ADMIN=1' }
 Set-Location -Path $Root
@@ -1186,6 +1189,17 @@ Write-Host ("ISCC: {0}" -f $iscc) -ForegroundColor Green
 
 New-Item -ItemType Directory -Force -Path (Join-Path $Root "dist") | Out-Null
 $distDir = Join-Path $Root "dist"
+# ISCC stamps the setup EXE's resources at the end of the compile; an antivirus
+# scan of that fresh EXE can block it ("EndUpdateResource failed (110)").
+# Invoke-IsccCompile retries those locks, but an exclusion removes the race.
+$unexcludedPaths = @()
+foreach ($avPath in @($distDir, (Join-Path $Root ".tmp"))) {
+  if ((Test-DefenderExclusion -Path $avPath) -eq $false) { $unexcludedPaths += $avPath }
+}
+if ($unexcludedPaths.Count -gt 0) {
+  $exclusionArgs = ($unexcludedPaths | ForEach-Object { "-ExclusionPath '{0}'" -f $_ }) -join ' '
+  Write-Warning ("Not excluded from Windows Defender: {0}`nAntivirus scanning can break the final ISCC resource update. In an elevated PowerShell run: Add-MpPreference {1}" -f ($unexcludedPaths -join '; '), $exclusionArgs)
+}
 if ($BootstrapperOnly) {
   $existingSlices = @(Get-ChildItem -LiteralPath $distDir -Filter "$outputBaseName-*.bin" -File -ErrorAction SilentlyContinue)
   if ($existingSlices.Count -eq 0) {
@@ -1197,8 +1211,10 @@ if ($BootstrapperOnly) {
   }
   New-Item -ItemType Directory -Force -Path $compileDir | Out-Null
   try {
-    & $iscc @isccPrivilegeArgs "/DXB_PACKAGE_STACK=$packageStack" "/DXB_OUTPUT_BASENAME=$outputBaseName" "/O$compileDir" (Join-Path $Root "installer\xb-svcb.iss")
-    if ($LASTEXITCODE -ne 0) { throw "ISCC compile failed (exit code $LASTEXITCODE)" }
+    Invoke-IsccCompile -Iscc $iscc `
+      -Arguments (@($isccPrivilegeArgs) + @("/DXB_PACKAGE_STACK=$packageStack", "/DXB_OUTPUT_BASENAME=$outputBaseName", "/O$compileDir", (Join-Path $Root "installer\xb-svcb.iss"))) `
+      -OutputExe (Join-Path $compileDir "$outputBaseName.exe") `
+      -ResumeHint (".\installer\build.ps1 -Stacks {0} -BootstrapperOnly -SkipWheelhouse -SkipWebBuild -SkipAppBuild -SkipJuceHostBuild" -f $packageStack)
 
     $tempExe = Join-Path $compileDir "$outputBaseName.exe"
     Require-File $tempExe "Installer bootstrapper"
@@ -1225,8 +1241,10 @@ if ($BootstrapperOnly) {
   # Replace only this hardware package; keep the other package families.
   Get-ChildItem -LiteralPath $distDir -Filter "$outputBaseName*" -File -ErrorAction SilentlyContinue |
     Remove-Item -Force
-  & $iscc @isccPrivilegeArgs "/DXB_PACKAGE_STACK=$packageStack" "/DXB_OUTPUT_BASENAME=$outputBaseName" (Join-Path $Root "installer\xb-svcb.iss")
-  if ($LASTEXITCODE -ne 0) { throw "ISCC compile failed (exit code $LASTEXITCODE)" }
+  Invoke-IsccCompile -Iscc $iscc `
+    -Arguments (@($isccPrivilegeArgs) + @("/DXB_PACKAGE_STACK=$packageStack", "/DXB_OUTPUT_BASENAME=$outputBaseName", (Join-Path $Root "installer\xb-svcb.iss"))) `
+    -OutputExe (Join-Path $distDir "$outputBaseName.exe") `
+    -ResumeHint (".\installer\build.ps1 -Stacks {0} -SkipWheelhouse -SkipWebBuild -SkipAppBuild -SkipJuceHostBuild" -f $packageStack)
 
   $out = Join-Path $distDir "$outputBaseName.exe"
   Require-File $out "Installer bootstrapper"

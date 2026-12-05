@@ -58,6 +58,9 @@ Examples:
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
+# Shared ISCC wrapper: retries the EndUpdateResource file-lock failure that
+# antivirus real-time scanning causes on the freshly written setup EXE.
+. (Join-Path $PSScriptRoot 'iscc-compile.ps1')
 $Dist = Join-Path $Root 'dist'
 $ManifestPath = Join-Path $Dist 'online-manifest.ini'
 $OnlineScript = Join-Path $PSScriptRoot 'xb-svcb-online.iss'
@@ -192,27 +195,23 @@ if ($ValidateOnly) {
   $validateDir = Join-Path $Root '.tmp\online-installer-validate'
   New-Item -ItemType Directory -Force -Path $validateDir | Out-Null
   try {
-    & $iscc `
-      '/DXB_ONLINE_BASE_URL=https://invalid.example/xb-svcb/1.0' `
-      '/DXB_ONLINE_MANIFEST_SHA256=0000000000000000000000000000000000000000000000000000000000000000' `
-      "/O$validateDir" `
-      '/FXB-SVCB-Online-Validation' `
+    Invoke-IsccCompile -Iscc $iscc -Arguments @(
+      '/DXB_ONLINE_BASE_URL=https://invalid.example/xb-svcb/1.0'
+      '/DXB_ONLINE_MANIFEST_SHA256=0000000000000000000000000000000000000000000000000000000000000000'
+      "/O$validateDir"
+      '/FXB-SVCB-Online-Validation'
       $OnlineScript
-    if ($LASTEXITCODE -ne 0) {
-      throw "Online installer validation failed (exit code $LASTEXITCODE)"
-    }
-    & $iscc `
-      '/DXB_ONLINE_MODELSCOPE=1' `
-      '/DXB_ONLINE_MODELSCOPE_REPO=owner/repository' `
-      '/DXB_ONLINE_MODELSCOPE_REVISION=v1.0' `
-      '/DXB_ONLINE_MODELSCOPE_PATH=' `
-      '/DXB_ONLINE_OUTPUT_FILENAME=XB-SVCB-Online-ModelScope-Validation' `
-      '/DXB_ONLINE_MANIFEST_SHA256=0000000000000000000000000000000000000000000000000000000000000000' `
-      "/O$validateDir" `
+    )
+    Invoke-IsccCompile -Iscc $iscc -Arguments @(
+      '/DXB_ONLINE_MODELSCOPE=1'
+      '/DXB_ONLINE_MODELSCOPE_REPO=owner/repository'
+      '/DXB_ONLINE_MODELSCOPE_REVISION=v1.0'
+      '/DXB_ONLINE_MODELSCOPE_PATH='
+      '/DXB_ONLINE_OUTPUT_FILENAME=XB-SVCB-Online-ModelScope-Validation'
+      '/DXB_ONLINE_MANIFEST_SHA256=0000000000000000000000000000000000000000000000000000000000000000'
+      "/O$validateDir"
       $OnlineScript
-    if ($LASTEXITCODE -ne 0) {
-      throw "ModelScope online installer validation failed (exit code $LASTEXITCODE)"
-    }
+    )
   } finally {
     if (Test-Path -LiteralPath $validateDir) {
       Remove-Item -LiteralPath $validateDir -Recurse -Force
@@ -296,10 +295,10 @@ if ($Source -eq 'modelscope') {
   $compileArgs += "/DXB_ONLINE_BASE_URL=$publicBaseUrl"
 }
 
-& $iscc @compileArgs $OnlineScript
-if ($LASTEXITCODE -ne 0) {
-  throw "Online installer compile failed (exit code $LASTEXITCODE)"
-}
+Invoke-IsccCompile -Iscc $iscc `
+  -Arguments (@($compileArgs) + @($OnlineScript)) `
+  -OutputExe (Join-Path $Dist $bootstrapperName) `
+  -ResumeHint (".\installer\build-online.ps1 -Source {0} -ReuseManifest" -f $(if ($Source -eq 'modelscope') { 'modelscope' } else { 'oss' }))
 
 $bootstrapper = Join-Path $Dist $bootstrapperName
 Require-File $bootstrapper 'Online installer bootstrapper'
