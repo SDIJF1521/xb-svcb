@@ -23,7 +23,12 @@ from domain.work_request import (
     require_multi_selection,
     require_seedvc_reference,
 )
-from domain.workflow_graph import NODE_LABELS, topological_order, validate_graph
+from domain.workflow_graph import (
+    NODE_LABELS,
+    strip_local_sources,
+    topological_order,
+    validate_graph,
+)
 from domain.workflow_manifest import normalize_workflow_source
 
 from .adapters import ensure_data_dirs, work_files
@@ -584,8 +589,11 @@ class WorkService:
 
     @staticmethod
     def workflow_file_payload(graph: dict[str, Any]) -> dict[str, Any]:
-        """导出工作流文件的内容（带格式标记，方便将来兼容升级）。"""
-        graph = graph or {}
+        """导出工作流文件的内容（带格式标记，方便将来兼容升级）。
+
+        节点里选的本地音频路径属于本机数据，导出前抹掉，避免分享时泄漏目录结构。
+        """
+        graph = strip_local_sources(graph or {})
         return {
             "kind": WORKFLOW_FILE_KIND,
             "version": WORKFLOW_FILE_VERSION,
@@ -849,19 +857,49 @@ class WorkService:
         return self._view(record)
 
     def _create_workflow(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """创建自定义工作流翻唱任务：解析节点图并把每个歌声转换节点解析为可推理模型。"""
+        """创建自定义工作流任务：解析节点图并把每个歌声转换节点解析为可推理模型。
+
+        工作流不强制包含「输入音频」节点（未来 SVS 等生成式工作流用歌词 / 乐谱起头）。
+        「输入音频」节点可以有很多个，源文件挂在每个节点的 ``params.source_path`` 上；
+        请求里带 ``source_path`` 时作为兜底，兼容只给任务级源歌曲的旧调用方。
+        """
         graph = payload.get("workflow_graph") or {}
-        error = validate_graph(graph)
+        error = validate_graph(graph, require_source=True)
         if error:
             raise ValueError(error)
 
-        source_path = payload.get("source_path")
-        title = default_title(payload.get("title"), source_path)
         workflow_name = str(graph.get("name") or "自定义工作流").strip() or "自定义工作流"
+        nodes = graph.get("nodes") or []
+        payload_source = str(payload.get("source_path") or "").strip()
+        node_sources: list[str] = []
+        for node in nodes:
+            if str(node.get("type") or "") != "input":
+                continue
+            params = node.get("params") or {}
+            path = str(params.get("source_path") or "").strip() or payload_source
+            if not path:
+                raise ValueError("有「输入音频」节点还没选择音频文件")
+            if not Path(path).is_file():
+                raise ValueError(f"输入音频文件不存在：{path}")
+            node_sources.append(path)
+        # 作品记录只保留一份 source_path（作品列表、编辑器导入等旧逻辑仍会读它）。
+        source_path = node_sources[0] if node_sources else payload_source or None
+        title = default_title(payload.get("title"), source_path or workflow_name)
+
+        # VST3 节点必须在创建时就确认插件还在（插件被卸载 / 盘符变动时早失败）。
+        for node in nodes:
+            if str(node.get("type") or "") != "vst3":
+                continue
+            params = node.get("params") or {}
+            plugin_path = str(params.get("path") or params.get("plugin_path") or "").strip()
+            if not plugin_path:
+                raise ValueError("有「VST3 插件」节点还没选择插件")
+            if not Path(plugin_path).exists():
+                raise ValueError(f"VST3 插件不存在：{plugin_path}")
 
         # 为每个「歌声转换」节点解析出可推理的模型路径与框架。
         workflow_models: dict[str, Any] = {}
-        for node in graph.get("nodes") or []:
+        for node in nodes:
             if str(node.get("type") or "") != "convert":
                 continue
             raw_params = dict(node.get("params") or {})
@@ -880,7 +918,6 @@ class WorkService:
                 **self._resolve_model_paths(model),
             }
 
-        nodes = graph.get("nodes") or []
         node_by_id = {str(node.get("id") or ""): node for node in nodes}
         order = topological_order(nodes, graph.get("edges") or []) or [
             str(node.get("id") or "") for node in nodes

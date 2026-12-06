@@ -28,6 +28,7 @@ from domain.workflow_graph import (
 
 from .adapters import pymss_tool as create_pymss_tool
 from .adapters import high_note_vocoder as create_high_note_vocoder
+from .adapters import plugin_host as create_plugin_host
 from .adapters import vocal_enhancement as create_vocal_enhancement
 from .high_note_band import read_guard_regions, refine_high_note_band
 from .ports import (
@@ -35,6 +36,7 @@ from .ports import (
     FfmpegGateway,
     HighNoteVocoderPort,
     ItemRepository,
+    PluginHostPort,
     PymssGateway,
     SeparationGateway,
     VocalEnhancementPort,
@@ -55,6 +57,7 @@ _SAVE_TRACK_PRIORITY: dict[str, int] = {
     "concat": 70,
     "normalize": 60,
     "effect": 55,
+    "vst3": 55,
     "trim": 50,
     "fade": 50,
     "pitch": 45,
@@ -449,6 +452,7 @@ class ConversionService:
         vocal_enhancement: VocalEnhancementPort | None = None,
         pymss: PymssGateway | None = None,
         high_note_vocoder: HighNoteVocoderPort | None = None,
+        plugin_host: PluginHostPort | None = None,
     ) -> None:
         self._repo = repo
         self._ffmpeg = ffmpeg
@@ -456,6 +460,8 @@ class ConversionService:
         self._pymss = pymss or create_pymss_tool()
         self._engines = engines
         self._vocal_enhancement = vocal_enhancement or create_vocal_enhancement()
+        # 外部 VST3 效果器宿主：只在工作流的「VST3 插件」节点里做离线渲染。
+        self._plugin_host = plugin_host or create_plugin_host()
         # 高音声码器：只在已确认的高音区重建超高频带，用于弥补 PSOLA 在高音上的
         # 气声/谐波缺失。实现不可用时保持关闭，保护路径完全不变。
         self._high_note_vocoder = high_note_vocoder or create_high_note_vocoder()
@@ -3590,15 +3596,18 @@ class ConversionService:
             self._save(work)
 
     # ---- 多模型混合翻唱 ----
-    def _normalize_source(self, source: Path, work_dir: Path, log_file: Path) -> Path:
+    def _normalize_source(
+        self, source: Path, work_dir: Path, log_file: Path, name: str = "source"
+    ) -> Path:
         """把源音频统一转码为标准 wav 后返回；转码失败/无 ffmpeg 时回退原文件。
 
         在线下载的素材常把 m4a/flac 误存成 .mp3，按扩展名选解码器会失败；ffmpeg
         按文件内容解码，能纠正这类错配，使分离 / F0 / 推理拿到干净一致的 wav。
+        ``name`` 区分同一任务里的多路源音频（工作流可以有多个「输入音频」节点）。
         """
         try:
             if self._ffmpeg.available and source.exists():
-                norm = work_dir / "source.wav"
+                norm = work_dir / f"{name}.wav"
                 if self._ffmpeg.convert(source, norm) and norm.exists():
                     self._log(log_file, f"  源音频已统一转码: {norm.name}")
                     return norm
@@ -4452,14 +4461,32 @@ class ConversionService:
                 key = (str(to.get("node") or ""), str(to.get("port") or ""))
                 incoming.setdefault(key, []).append(edge.get("from") or {})
 
+            # 源歌曲是可选的：SVS 等生成式工作流由节点自己产出音频；每个「输入音频」
+            # 节点自带文件，work.source_path 只作为旧工作流 / 旧调用方的兜底。
             source = Path(str(work.get("source_path") or "")) if work.get("source_path") else None
+            if source is None:
+                for node in nodes:
+                    if str(node.get("type") or "") != "input":
+                        continue
+                    candidate = str((node.get("params") or {}).get("source_path") or "").strip()
+                    if candidate:
+                        source = Path(candidate)
+                        break
             duration = (
                 self._ffmpeg.probe_duration(source)
                 if source and source.exists()
                 else None
-            ) or 180.0
+            ) or 0.0
 
             results: dict[str, dict[str, Path]] = {}
+
+            # 报错时用人能读懂的序号（画布不显示节点 id）。
+            input_ordinals = {
+                str(node.get("id") or ""): index + 1
+                for index, node in enumerate(
+                    node for node in nodes if str(node.get("type") or "") == "input"
+                )
+            }
 
             def inputs_of(node_id: str, port: str) -> list[Path]:
                 files: list[Path] = []
@@ -4501,10 +4528,20 @@ class ConversionService:
 
                 outs: dict[str, Path] = {}
                 if ntype == "input":
-                    if not source or not source.exists():
-                        raise RuntimeError("源音频文件不存在，请重新选择歌曲")
-                    normalized = self._normalize_source(source, work_dir, log_file)
-                    self._log(log_file, f"  源音频: {source} → {normalized}")
+                    # 每个输入节点自带文件（画布在节点里选），没有则回落到任务级源歌曲。
+                    raw_source = str(params.get("source_path") or "").strip()
+                    node_source = Path(raw_source) if raw_source else source
+                    if node_source is None or not node_source.exists():
+                        ordinal = input_ordinals.get(node_id, 0)
+                        raise RuntimeError(
+                            f"第 {ordinal} 个「输入音频」节点还没选择音频文件"
+                            if not raw_source
+                            else f"输入音频文件不存在：{raw_source}"
+                        )
+                    normalized = self._normalize_source(
+                        node_source, work_dir, log_file, name=f"source_{node_id}"
+                    )
+                    self._log(log_file, f"  源音频: {node_source} → {normalized}")
                     outs["audio"] = normalized
 
                 elif ntype == "separate":
@@ -4766,6 +4803,9 @@ class ConversionService:
                     in_audio = first_input(node_id, "audio")
                     if in_audio is None:
                         raise RuntimeError(f"AI 歌声增强节点缺少输入音频{missing_hint(node_id, 'audio')}")
+                    # 可选参考人声：接了它，自然修音 / 对齐才有目标，高级层的宽带
+                    # 频谱匹配与真实细节保护也才会执行；不接就沿用原来的无参考模式。
+                    reference = first_input(node_id, "reference")
                     level = str(params.get("level") or "basic").strip().lower()
                     if level not in {"basic", "advanced"}:
                         level = "basic"
@@ -4793,12 +4833,21 @@ class ConversionService:
                         outs["audio"] = in_audio
                         self._log(log_file, "  AI 歌声增强跳过：环境未就绪")
                     else:
+                        if reference is not None:
+                            self._log(log_file, f"  参考人声: {reference.name}")
+                        elif level == "advanced":
+                            self._log(
+                                log_file,
+                                "  未接参考人声：跳过宽带频谱匹配与真实细节保护"
+                                + missing_hint(node_id, "reference"),
+                            )
                         enhanced = self._vocal_enhancement.enhance(
                             in_audio,
                             work_dir / f"wf_enhance_{node_id}.wav",
                             level=level,
                             device=str(params.get("device") or "auto"),
                             log_file=log_file,
+                            reference=reference,
                             skip_repair=True,
                             **controls,
                         )
@@ -4880,6 +4929,41 @@ class ConversionService:
                         else:
                             outs["audio"] = in_audio
                             self._log(log_file, f"  音频效果失败，沿用输入: {effect_type}")
+
+                elif ntype == "vst3":
+                    in_audio = first_input(node_id, "audio")
+                    if in_audio is None:
+                        raise RuntimeError(f"VST3 插件节点缺少输入{missing_hint(node_id, 'audio')}")
+                    plugin_path = str(params.get("path") or params.get("plugin_path") or "").strip()
+                    if not plugin_path:
+                        raise RuntimeError("VST3 插件节点还没选择插件")
+                    if not Path(plugin_path).exists():
+                        raise RuntimeError(f"VST3 插件不存在：{plugin_path}")
+                    if not self._plugin_host.status().get("ready"):
+                        raise RuntimeError("VST3 宿主未就绪，无法处理插件节点")
+                    raw_params = params.get("parameters")
+                    out = work_dir / f"wf_vst3_{node_id}.wav"
+                    effect = {
+                        "id": node_id,
+                        "type": "vst3",
+                        "params": {
+                            "path": plugin_path,
+                            "plugin_name": str(params.get("plugin_name") or ""),
+                            "block_size": int(params.get("block_size") or 512),
+                            # 插件界面里调好的完整状态（含非参数属性），优先于单参数表。
+                            "state": str(params.get("state") or ""),
+                            "parameters": raw_params if isinstance(raw_params, dict) else {},
+                        },
+                    }
+                    if self._plugin_host.render_plugin(in_audio, out, effect, 44100):
+                        outs["audio"] = out
+                        self._log(
+                            log_file,
+                            f"  VST3 插件: {Path(plugin_path).stem}"
+                            f"（{len(effect['params']['parameters'])} 个参数）",
+                        )
+                    else:
+                        raise RuntimeError(f"VST3 插件处理失败：{Path(plugin_path).stem}")
 
                 elif ntype == "trim":
                     in_audio = first_input(node_id, "audio")
@@ -4994,42 +5078,42 @@ class ConversionService:
                 self._set_step(work, node_id, StepStatus.DONE.value)
                 self._save(work)
 
-            # 汇总所有「保存」节点接入的音轨：每个保存节点可收集多路，
+            # 保存节点唯一：一个工作流只有一个「保存」，它可收集多路音轨，
             # 任一音轨都可以继续处理、被直接保存，或被丢弃（不连线）。
-            # 优先级最高的一路作为「翻唱成品」（output.wav，进入作品库）；其余只落在
+            # 优先级最高的一路作为成品（output.wav，进入作品库）；其余只落在
             # 本次任务目录的 outputs/ 下，作为音频编辑器的素材。
+            save_nodes = [n for n in nodes if str(n.get("type") or "") == "output"]
+            if len(save_nodes) != 1:
+                raise RuntimeError("工作流必须包含且仅包含一个「保存」节点")
             saved_tracks: list[tuple[int, Path, str, str]] = []
             seen_tracks: set[tuple[str, str]] = set()
-            for onode in nodes:
-                if str(onode.get("type") or "") != "output":
+            oid = str(save_nodes[0].get("id") or "")
+            for frm in incoming.get((oid, "audio"), []):
+                upstream = results.get(str(frm.get("node") or "")) or {}
+                port = str(frm.get("port") or "")
+                track = upstream.get(port)
+                if not track or not Path(track).exists():
                     continue
-                oid = str(onode.get("id") or "")
-                for frm in incoming.get((oid, "audio"), []):
-                    upstream = results.get(str(frm.get("node") or "")) or {}
-                    port = str(frm.get("port") or "")
-                    track = upstream.get(port)
-                    if not track or not Path(track).exists():
-                        continue
-                    # 完全相同的连线（同一上游节点 + 端口重复连到保存节点）只保存一次；
-                    # 不同端口（如 other 与 stem:drums）即使指向同一音频也各自保留。
-                    track_key = (str(frm.get("node") or ""), port)
-                    if track_key in seen_tracks:
-                        continue
-                    seen_tracks.add(track_key)
-                    source_node = node_by_id.get(str(frm.get("node") or "")) or {}
-                    source_type = str(source_node.get("type") or "")
-                    label = NODE_LABELS.get(source_type, "音频")
-                    # 不同模型可能同时保存人声/伴奏/附加音轨，标题要带上端口名才分得清。
-                    if port and port != "audio":
-                        label = f"{label} · {port_label(port)}"
-                    saved_tracks.append(
-                        (
-                            _SAVE_TRACK_PRIORITY.get(source_type, 0),
-                            Path(track),
-                            label,
-                            port,
-                        )
+                # 完全相同的连线（同一上游节点 + 端口重复连到保存节点）只保存一次；
+                # 不同端口（如 other 与 stem:drums）即使指向同一音频也各自保留。
+                track_key = (str(frm.get("node") or ""), port)
+                if track_key in seen_tracks:
+                    continue
+                seen_tracks.add(track_key)
+                source_node = node_by_id.get(str(frm.get("node") or "")) or {}
+                source_type = str(source_node.get("type") or "")
+                label = NODE_LABELS.get(source_type, "音频")
+                # 不同模型可能同时保存人声/伴奏/附加音轨，标题要带上端口名才分得清。
+                if port and port != "audio":
+                    label = f"{label} · {port_label(port)}"
+                saved_tracks.append(
+                    (
+                        _SAVE_TRACK_PRIORITY.get(source_type, 0),
+                        Path(track),
+                        label,
+                        port,
                     )
+                )
             if not saved_tracks:
                 raise RuntimeError("工作流缺少可用的保存音轨")
 
@@ -5094,7 +5178,12 @@ class ConversionService:
             work["workflow_outputs"] = saved_outputs
             work["format"] = primary.suffix.lstrip(".").upper() or "WAV"
             work["size"] = file_size_label(primary)
-            work["duration"] = self._format_duration(duration)
+            # 没有源歌曲（生成式工作流）时上游探测不到时长，改从成品回填。
+            work["duration"] = self._format_duration(
+                (self._ffmpeg.probe_duration(primary) if self._ffmpeg.available else None)
+                or duration
+                or 0.0
+            )
             self._record_history(work)
             self._save(work)
             self._cleanup_finished_work_cache(work_dir, work, log_file)

@@ -33,6 +33,7 @@ from application import (
     ThemeMediaService,
     WorkService,
     WorkflowHubService,
+    WorkflowPluginService,
 )
 from infrastructure import paths
 from infrastructure.ai_gateway import AiGateway
@@ -125,6 +126,7 @@ def build_api() -> Api:
         midi_pitch=midi_pitch,
     )
     plugin_service = PluginService(settings, PluginEnvironmentManager())
+    workflow_plugin_service = WorkflowPluginService()
     ai_editor_service = AiEditorService(
         editor_service,
         settings,
@@ -173,6 +175,7 @@ def build_api() -> Api:
         data_maintenance_service,
         cleanup_temp=paths.clear_temp_directory,
         window_theme=apply_window_theme,
+        workflow_plugin=workflow_plugin_service,
     )
     # HTTP 服务归属表现层，创建门面之后再把「是否在运行」交给用例层查询。
     data_maintenance_service.set_api_running_provider(

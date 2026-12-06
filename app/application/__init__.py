@@ -16,6 +16,7 @@ from .system_service import SystemService
 from .theme_media_service import ThemeMediaService
 from .work_service import WorkService
 from .workflow_hub_service import WorkflowHubService
+from .workflow_plugin_service import WorkflowPluginService
 
 __all__ = [
     "AiEditorService",
@@ -34,4 +35,5 @@ __all__ = [
     "ThemeMediaService",
     "WorkService",
     "WorkflowHubService",
+    "WorkflowPluginService",
 ]

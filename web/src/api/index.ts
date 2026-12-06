@@ -56,6 +56,7 @@ import type {
   EditorPluginCloseResult,
   EditorPluginSyncResult,
   EditorPluginTransport,
+  WorkflowPluginWindowResult,
   EditorClipMergeResult,
   EditorClipMidi,
   EditorClipMidiApplyResult,
@@ -812,6 +813,22 @@ export const api = {
   syncEditorEffectPlugin: (sessionId: string, transport: EditorPluginTransport) =>
     invoke<EditorPluginSyncResult>('sync_editor_effect_plugin', [sessionId, transport], () =>
       mock.syncEditorEffectPlugin(sessionId, transport),
+    ),
+
+  // 工作流 VST3 节点：插件原生窗口（工作流节点没有工程上下文，不挂监听音频）。
+  openWorkflowPluginWindow: (params: Record<string, unknown>, parentWindow = '') =>
+    invoke<WorkflowPluginWindowResult>('open_workflow_plugin_window', [params, parentWindow], () =>
+      mock.openWorkflowPluginWindow(params, parentWindow),
+    ),
+
+  syncWorkflowPluginWindow: (sessionId: string) =>
+    invoke<WorkflowPluginWindowResult>('sync_workflow_plugin_window', [sessionId], () =>
+      mock.syncWorkflowPluginWindow(sessionId),
+    ),
+
+  closeWorkflowPluginWindow: (sessionId: string) =>
+    invoke<WorkflowPluginWindowResult>('close_workflow_plugin_window', [sessionId], () =>
+      mock.closeWorkflowPluginWindow(sessionId),
     ),
 
   copyEditorClipAudio: (projectId: string, clipId: string, fmt = 'wav') =>

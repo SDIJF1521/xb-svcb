@@ -50,7 +50,14 @@
 - `ai_providers.py`：AI 厂商目录、连接配置归一化、余额查询端点；
 - `ai_editor_commands.py`：AI 可调用的纯工程命令（片段/音轨/角色/效果/VST3 节点），含锁定校验与原子批量回滚；
 - `lyrics.py`：LRC 与普通 TXT 歌词解析、按比例自动配时、由静音区间推导演唱范围；
-- `workflow_graph.py`：自定义工作流的节点图模型、图校验与拓扑排序；
+- `workflow_graph.py`：自定义工作流的节点图模型、图校验与拓扑排序。节点含分离/转换/混音/效果等，
+  其中 `vst3` 节点把本机第三方效果器接入流程（执行时经 `PluginHostPort.render_plugin` 离线渲染，
+  调参可打开插件自带界面，见 `workflow_plugin_service`）；`enhance` 节点除 `audio` 外还有可选的
+  `reference`（参考人声）端口，接上才会启用自然修音对齐与高级层的宽带频谱/细节保护。两条结构约定：保存节点唯一；
+  「输入音频」节点可多可少（每个节点的源文件挂在 `params.source_path` 上，画布在节点里选），
+  工作流只要求至少一个 `SOURCE_NODE_TYPES` 里的起点节点（当前仅 `input`，未来 SVS 等
+  「凭空产出音频」的生成式节点加进该元组即可，无需改校验与前端判定）；`strip_local_sources`
+  在导出 / 上架前抹掉这些本机路径；
 - `workflow_manifest.py`：工作流商城清单格式、节点图安全收敛、PyMSS 依赖解析与来源信息；
 - `work_request.py`：任务创建请求的业务规则（模式、工作流、模型、分句、参考音频）；
 - `vocal_enhancement.py`：歌声增强等级、强度归一化与设置解析规则；
@@ -63,6 +70,7 @@
 
 - 作品与推理：`work_service`、`conversion_service`、`realtime_cover_service`；
 - 模型：`model_service`、`model_hub_service`、`workflow_hub_service`（工作流商城编排）；
+- 工作流插件：`workflow_plugin_service`（VST3 节点打开插件原生界面调参，关闭后回写参数与插件状态）；
 - 编辑器与媒体：`audio_editor_service`（工程/轨道/片段与插件会话）、
   `editor_render_service`（渲染、预览、波形）、`media_service`（试听/导出/时长）、
   `audio_import_service`（拖拽与分块上传）、`theme_media_service`（背景媒体）；

@@ -64,6 +64,7 @@ import type {
   EditorPluginWindowResult,
   EditorPluginCloseResult,
   EditorPluginTransport,
+  WorkflowPluginWindowResult,
   EditorProject,
   EditorProjectSummary,
   EditorProjectTransferResult,
@@ -2919,6 +2920,32 @@ export const mock = {
         block_size: 128,
         latency_ms: 5.8,
       },
+    }
+  },
+  openWorkflowPluginWindow(params: Record<string, unknown>, parentWindow = ''): WorkflowPluginWindowResult {
+    console.info('[mock] openWorkflowPluginWindow', params, parentWindow)
+    const path = String(params?.path || params?.plugin_path || '')
+    if (!path) return { ...this.getEditorPluginHostStatus(), ok: false, error: '还没选择插件' }
+    return {
+      ...this.getEditorPluginHostStatus(),
+      ok: true,
+      session_id: rid('wfplugin_'),
+      state_path: 'mock/path',
+      plugin_name: fileName(path).replace(/\.[^.]+$/, ''),
+    }
+  },
+  syncWorkflowPluginWindow(sessionId: string): WorkflowPluginWindowResult {
+    console.info('[mock] syncWorkflowPluginWindow', sessionId)
+    return { ...this.getEditorPluginHostStatus(), ok: true, closed: false }
+  },
+  closeWorkflowPluginWindow(sessionId: string): WorkflowPluginWindowResult {
+    console.info('[mock] closeWorkflowPluginWindow', sessionId)
+    return {
+      ...this.getEditorPluginHostStatus(),
+      ok: true,
+      closed: true,
+      state: 'mock-state',
+      parameters: { 0: 0.5 },
     }
   },
   copyEditorClipAudio(projectId: string, clipId: string, fmt = 'wav'): EditorAudioCopyResult {

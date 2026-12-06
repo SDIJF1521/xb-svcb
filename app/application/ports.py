@@ -430,6 +430,14 @@ class PluginHostPort(Protocol):
 
     def inspect_plugin(self, plugin_path: str) -> dict[str, Any]: ...
 
+    def render_plugin(
+        self,
+        src: Path,
+        dst: Path,
+        effect: dict[str, Any],
+        sample_rate: int,
+    ) -> bool: ...
+
     def show_editor(self, *args: Any, **kwargs: Any) -> Any: ...
 
     def close_editor(self, session_id: str) -> dict[str, Any]: ...

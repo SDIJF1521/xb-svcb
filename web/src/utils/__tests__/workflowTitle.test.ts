@@ -4,6 +4,7 @@ import {
   edgeContext,
   expandTemplate,
   saveNodeOf,
+  sourceNameOf,
   trackPreview,
   workflowOutputPreview,
   workflowOutputTitle,
@@ -86,6 +87,34 @@ describe('workflowTitle', () => {
     const edge = graph.edges.find((e) => e.id === 'e3')!
     expect(trackPreview(graph, edge, '晴天.mp3', models)).toBe('歌声转换_音频_MyModel.wav')
     expect(workflowOutputPreview(graph, '晴天.mp3', models)).toBe('歌声转换_音频_MyModel.wav')
+  })
+
+  it('uses the input node own file for %song%', () => {
+    // 一个工作流可以有多个输入节点：%song% 取该音轨自己那条支路的源文件。
+    const graph: WorkflowGraph = {
+      id: '',
+      name: '双输入工作流',
+      updated_at: '',
+      nodes: [
+        { id: 'i1', type: 'input', x: 0, y: 0, params: { source_name: '人声.wav' } },
+        { id: 'i2', type: 'input', x: 0, y: 120, params: { source_name: '伴奏.wav' } },
+        { id: 'c1', type: 'convert', x: 220, y: 0, params: { model_id: 'mdl_a' } },
+        { id: 'c2', type: 'convert', x: 220, y: 120, params: { model_id: 'mdl_a' } },
+        { id: 'mg', type: 'merge', x: 440, y: 60, params: {} },
+        { id: 'o', type: 'output', x: 660, y: 60, params: { file_template: '%song%_%stem%_%model%' } },
+      ],
+      edges: [
+        { id: 'e1', from: { node: 'i1', port: 'audio' }, to: { node: 'c1', port: 'audio' } },
+        { id: 'e2', from: { node: 'i2', port: 'audio' }, to: { node: 'c2', port: 'audio' } },
+        { id: 'e3', from: { node: 'c1', port: 'audio' }, to: { node: 'mg', port: 'audio' } },
+        { id: 'e4', from: { node: 'c2', port: 'audio' }, to: { node: 'mg', port: 'audio' } },
+        { id: 'e5', from: { node: 'mg', port: 'audio' }, to: { node: 'o', port: 'audio' } },
+      ],
+    }
+    expect(sourceNameOf(graph, 'c1')).toBe('人声.wav')
+    expect(sourceNameOf(graph, 'c2')).toBe('伴奏.wav')
+    const edge = graph.edges.find((e) => e.id === 'e3')!
+    expect(edgeContext(graph, edge, '', models).song).toBe('人声')
   })
 
   it('sanitizes illegal filename characters', () => {

@@ -386,6 +386,7 @@ export type WorkflowNodeType =
   | 'merge'
   | 'concat'
   | 'effect'
+  | 'vst3'
   | 'trim'
   | 'fade'
   | 'pitch'
@@ -1573,6 +1574,20 @@ export interface EditorPluginCloseResult extends EditorPluginHostStatus {
 }
 
 export interface EditorPluginSyncResult extends EditorPluginCloseResult {}
+
+/** 工作流 VST3 节点：插件原生窗口（打开 / 同步 / 关闭）的返回。 */
+export interface WorkflowPluginWindowResult extends EditorPluginHostStatus {
+  ok: boolean
+  error?: string
+  closed?: boolean
+  session_id?: string
+  state_path?: string
+  plugin_name?: string
+  /** 插件完整状态（含非参数属性），随节点保存，运行时交给 Host 还原。 */
+  state?: string
+  /** 参数 id → 0~1 归一化值。 */
+  parameters?: Record<string, number>
+}
 
 export interface EditorRerunResult {
   ok: boolean

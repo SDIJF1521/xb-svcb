@@ -20,7 +20,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .workflow_graph import NODE_TYPES, validate_graph
+from .workflow_graph import NODE_TYPES, strip_local_sources, validate_graph
 
 # 清单格式标记：下载 / 搜索时据此确认确实是本软件上传的工作流。
 WORKFLOW_MANIFEST_MAGIC = "XB-SVCB-COVER-WORKFLOW"
@@ -283,9 +283,15 @@ def build_workflow_manifest(
     marker: str,
 ) -> dict[str, Any]:
     """构造可上传的商城清单（节点图经安全收敛）。"""
+    # 节点里选的本地音频路径属于作者本机数据，上架前抹掉。
+    graph = strip_local_sources(graph)
     cleaned = sanitize_graph(graph)
     if cleaned is None:
         raise ValueError("工作流节点图无效")
+    # 商城只发布能真正跑出音频的工作流：缺起点节点的草稿一律拦在上传前。
+    problem = validate_graph(cleaned, require_source=True)
+    if problem:
+        raise ValueError(problem)
     display = trim_text(name, 120) or "工作流"
     return {
         "magic": WORKFLOW_MANIFEST_MAGIC,

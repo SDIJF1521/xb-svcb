@@ -35,6 +35,7 @@ from application import (
     ThemeMediaService,
     WorkService,
     WorkflowHubService,
+    WorkflowPluginService,
 )
 from application.ports import (
     ItemRepository,
@@ -77,6 +78,7 @@ class Api:
         data_maintenance: DataMaintenanceService,
         cleanup_temp: Callable[[], Any] | None = None,
         window_theme: Callable[[str, str], bool] | None = None,
+        workflow_plugin: WorkflowPluginService | None = None,
     ) -> None:
         self._system = system
         self._models = models
@@ -97,6 +99,8 @@ class Api:
         self._audio_import = audio_import
         self._pymss = pymss
         self._data_maintenance = data_maintenance
+        # 工作流 VST3 节点的插件窗口（原生 GUI 调参）；组合根可注入共享实现。
+        self._workflow_plugin = workflow_plugin or WorkflowPluginService()
         # 进程级清理与原生窗口主题由组合根注入，表现层不直接依赖基础设施。
         self._cleanup_temp = cleanup_temp or (lambda: None)
         self._apply_window_theme_callable = window_theme or (lambda _title, _theme: False)
@@ -858,6 +862,24 @@ class Api:
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "path": str(path), "graph": graph}
+
+    # ---- 工作流 VST3 节点：打开插件原生界面调参 ----
+    def get_workflow_plugin_status(self) -> dict[str, Any]:
+        return self._workflow_plugin.status()
+
+    def open_workflow_plugin_window(
+        self,
+        params: dict[str, Any],
+        parent_window: str = "",
+    ) -> dict[str, Any]:
+        """按节点的插件参数打开插件自带界面；关闭后回读参数与状态。"""
+        return self._workflow_plugin.open_window(params or {}, parent_window)
+
+    def sync_workflow_plugin_window(self, session_id: str) -> dict[str, Any]:
+        return self._workflow_plugin.sync_window(session_id or "")
+
+    def close_workflow_plugin_window(self, session_id: str) -> dict[str, Any]:
+        return self._workflow_plugin.close_window(session_id or "")
 
     def retry_work(self, work_id: str) -> bool:
         return self._works.retry(work_id)

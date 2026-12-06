@@ -2,13 +2,24 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, ArrowUp, Close, Delete, Download, FolderOpened, FullScreen, Grid, MagicStick, Plus, RefreshLeft, RefreshRight, Setting, Shop, Upload } from '@element-plus/icons-vue'
-import { api, type CoverWorkflow, type PymssModel, type WorkflowEdge, type WorkflowGraph, type WorkflowNode, type WorkflowNodeType } from '@/api'
+import { api, isDesktop, type CoverWorkflow, type EditorPluginPathOption, type PymssModel, type WorkflowEdge, type WorkflowGraph, type WorkflowNode, type WorkflowNodeType } from '@/api'
 import { translateUiText } from '@/i18n'
+import { importDroppedAudio } from '@/utils/audioImport'
 import { f0MethodsForFramework } from '@/utils/f0'
 import { preferredPymssModel, pymssPurposeKey } from '@/utils/pymssPurpose'
 import { mergePortOffsets, portOffsetKey as portKey, portOffsetsEqual } from '@/utils/workflowPorts'
 import { trackPreview } from '@/utils/workflowTitle'
+import {
+  visibleVst3Parameters,
+  withVst3Param,
+  vst3ParamId,
+  vst3ParamLabel,
+  vst3ParamText,
+  vst3ParamValue,
+  type Vst3ParameterInfo,
+} from '@/utils/workflowVst3'
 import PymssModelPicker from './PymssModelPicker.vue'
+import WorkflowSourcePicker from './WorkflowSourcePicker.vue'
 
 interface ModelOption {
   id: string
@@ -50,10 +61,10 @@ const props = withDefaults(
 )
 
 const emit = defineEmits<{
-  (e: 'pick-song'): void
   (e: 'run'): void
   (e: 'download-pymss', name: string): void
   (e: 'open-market'): void
+  (e: 'open-music'): void
 }>()
 
 const graph = defineModel<WorkflowGraph>({ required: true })
@@ -68,23 +79,24 @@ interface NodeMeta {
 }
 
 const NODE_META: Record<WorkflowNodeType, NodeMeta> = {
-  input: { label: '输入', desc: '整首歌曲源音频', color: '#35a86b', inputs: [], outputs: ['audio'] },
+  input: { label: '输入音频', desc: '源音频素材（可省略）', color: '#35a86b', inputs: [], outputs: ['audio'] },
   separate: { label: '人声分离', desc: 'UVR / PyMSS 分离人声与伴奏', color: '#3b82f6', inputs: ['audio'], outputs: ['vocals', 'instrumental'] },
   dereverb: { label: '去混响', desc: '去除混响 / 回声', color: '#8b6dff', inputs: ['audio'], outputs: ['audio'] },
   repair: { label: '人声修复', desc: 'DeepFilterNet3 修复伪影', color: '#14b8a6', inputs: ['audio'], outputs: ['audio'] },
   convert: { label: '歌声转换', desc: '按模型进行歌声转换', color: '#ff4f8b', inputs: ['audio'], outputs: ['audio'] },
   blend: { label: '合唱叠加', desc: '多路转换人声叠加', color: '#f59e0b', inputs: ['audio'], outputs: ['audio'] },
-  enhance: { label: '歌声增强', desc: '自然修音 / 音色美化', color: '#35d07f', inputs: ['audio'], outputs: ['audio'] },
+  enhance: { label: '歌声增强', desc: '自然修音 / 音色美化（可接参考人声）', color: '#35d07f', inputs: ['audio', 'reference'], outputs: ['audio'] },
   mix: { label: '混音合成', desc: '人声与伴奏重新混音', color: '#e879f9', inputs: ['vocals', 'instrumental'], outputs: ['audio'] },
   merge: { label: '多轨混合', desc: '多路音频叠加合并（男女声 + 伴奏）', color: '#22c55e', inputs: ['audio'], outputs: ['audio'] },
   concat: { label: '顺序拼接', desc: '多段音频按顺序拼接', color: '#0ea5e9', inputs: ['audio'], outputs: ['audio'] },
   effect: { label: '音频效果', desc: 'EQ / 压缩 / 混响 / 降噪', color: '#a855f7', inputs: ['audio'], outputs: ['audio'] },
+  vst3: { label: 'VST3 插件', desc: '本机第三方效果器（如 Pro-Q）', color: '#d946ef', inputs: ['audio'], outputs: ['audio'] },
   trim: { label: '裁剪片段', desc: '截取起止时间段', color: '#f97316', inputs: ['audio'], outputs: ['audio'] },
   fade: { label: '淡入淡出', desc: '首尾音量淡变', color: '#fbbf24', inputs: ['audio'], outputs: ['audio'] },
   pitch: { label: '变调', desc: '整体升 / 降半音', color: '#e11d48', inputs: ['audio'], outputs: ['audio'] },
   stretch: { label: '变速', desc: '改变速度保持音高', color: '#6366f1', inputs: ['audio'], outputs: ['audio'] },
   normalize: { label: '响度归一化', desc: '统一响度 LUFS', color: '#14b8a6', inputs: ['audio'], outputs: ['audio'] },
-  output: { label: '保存', desc: '最终翻唱成品', color: '#f59e0b', inputs: ['audio'], outputs: [] },
+  output: { label: '保存', desc: '最终成品（一个工作流仅一个）', color: '#f59e0b', inputs: ['audio'], outputs: [] },
 }
 
 const PORT_LABELS: Record<string, string> = {
@@ -92,6 +104,7 @@ const PORT_LABELS: Record<string, string> = {
   vocals: '人声',
   instrumental: '伴奏',
   other: '其他音轨',
+  reference: '参考人声',
 }
 
 // ---- 音频效果器（effect 节点）----
@@ -159,6 +172,226 @@ function onEffectTypeChange(node: WorkflowNode) {
   const def = effectDefOf(effectTypeOf(node))
   for (const p of def?.params || []) {
     node.params[p.key] = p.default
+  }
+}
+
+// ---- VST3 插件节点 ----
+// 插件列表来自本机扫描（与编辑器共用 JUCE VST3 Host）；参数用 0~1 归一化值存在
+// 节点 params.parameters 上，画布只展示前若干个，避免 Pro-Q 这类大插件撑爆卡片。
+const vst3Plugins = ref<EditorPluginPathOption[]>([])
+const vst3PluginScanning = ref(false)
+let vst3PluginsLoaded = false
+const vst3ParamsByPath = ref<Record<string, Vst3ParameterInfo[]>>({})
+const vst3ParamLoading = reactive<Record<string, boolean>>({})
+const vst3ParamErrors = reactive<Record<string, string>>({})
+
+const vst3PluginGroups = computed(() => {
+  const groups = new Map<string, EditorPluginPathOption[]>()
+  for (const plugin of vst3Plugins.value) {
+    const key = plugin.collection || 'VST3'
+    const list = groups.get(key) || []
+    list.push(plugin)
+    groups.set(key, list)
+  }
+  return Array.from(groups, ([name, items]) => ({ name, items }))
+})
+
+async function loadVst3Plugins(force = false) {
+  if (vst3PluginScanning.value) return
+  if (vst3PluginsLoaded && !force) return
+  vst3PluginScanning.value = true
+  try {
+    const found = await api.autoScanEffectPlugins()
+    vst3Plugins.value = Array.isArray(found) ? found : []
+    vst3PluginsLoaded = true
+  } catch {
+    vst3Plugins.value = []
+  } finally {
+    vst3PluginScanning.value = false
+  }
+}
+
+/** 首次用到插件节点时才扫描本机目录（扫描要读磁盘，别拖慢画布打开）。 */
+function ensureVst3Plugins() {
+  if (vst3PluginsLoaded || vst3PluginScanning.value) return
+  void loadVst3Plugins()
+}
+
+function vst3PluginPath(node: WorkflowNode): string {
+  return String(node.params?.path || node.params?.plugin_path || '')
+}
+
+function vst3PluginName(node: WorkflowNode): string {
+  const name = String(node.params?.plugin_name || '').trim()
+  if (name) return name
+  return vst3PluginPath(node).split(/[/\\]/).pop()?.replace(/\.vst3$/i, '') || ''
+}
+
+function vst3Parameters(node: WorkflowNode): Vst3ParameterInfo[] {
+  const path = vst3PluginPath(node)
+  return visibleVst3Parameters(path ? vst3ParamsByPath.value[path] : undefined)
+}
+
+function vst3ParamCount(node: WorkflowNode): number {
+  const values = node.params?.parameters
+  return values && typeof values === 'object' ? Object.keys(values).length : 0
+}
+
+/** 切换插件：写回路径与显示名，旧插件的参数不再适用，直接清空。 */
+function onVst3PluginChange(node: WorkflowNode, path: string) {
+  const value = String(path || '').trim()
+  node.params.path = value
+  node.params.plugin_path = value
+  const matched = vst3Plugins.value.find((item) => item.path === value)
+  node.params.plugin_name = matched?.name || value.split(/[/\\]/).pop() || ''
+  node.params.parameters = {}
+  void ensureVst3Parameters(value)
+  void measurePorts()
+}
+
+function onVst3ParamInput(node: WorkflowNode, param: Vst3ParameterInfo, event: Event) {
+  const raw = Number((event.target as HTMLInputElement).value)
+  node.params.parameters = withVst3Param(node.params.parameters, param, raw)
+}
+
+async function pickVst3PluginFile(node: WorkflowNode) {
+  try {
+    const path = await api.pickEffectPluginFile()
+    if (path) onVst3PluginChange(node, path)
+  } catch {
+    ElMessage.error(translateUiText('VST3 插件启动失败'))
+  }
+}
+
+/** 读取插件参数表（按路径缓存，失败时把原因显示在面板里）。 */
+async function ensureVst3Parameters(path: string) {
+  const key = String(path || '').trim()
+  if (!key || vst3ParamsByPath.value[key] || vst3ParamLoading[key]) return
+  vst3ParamLoading[key] = true
+  vst3ParamErrors[key] = ''
+  try {
+    const result = await api.inspectEditorEffectPlugin(key)
+    if (!result.ok) {
+      vst3ParamErrors[key] = result.error || translateUiText('插件参数读取失败')
+      return
+    }
+    const raw = result.plugin?.parameters
+    const parameters = Array.isArray(raw)
+      ? raw.filter((item): item is Vst3ParameterInfo => !!item && typeof item === 'object')
+      : []
+    vst3ParamsByPath.value = { ...vst3ParamsByPath.value, [key]: parameters }
+    if (!parameters.length) vst3ParamErrors[key] = translateUiText('暂无参数信息')
+  } catch (err) {
+    vst3ParamErrors[key] = err instanceof Error ? err.message : translateUiText('插件参数读取失败')
+  } finally {
+    vst3ParamLoading[key] = false
+  }
+}
+
+// ---- VST3 插件原生界面（GUI 调参） ----
+// 工作流节点没有编辑器工程上下文，所以只打开插件自己的窗口（不挂实时监听）：
+// 用户在插件界面里调完关掉窗口，我们把它写回的参数与完整状态存进节点，
+// 下次运行工作流时交给 JUCE Host 离线渲染。
+const vst3Session = ref<{ nodeId: string; sessionId: string } | null>(null)
+const vst3Opening = ref(false)
+/** 插件状态（state）可能几百 KB：超过上限就只同步参数值，避免撑爆工作流 JSON。 */
+const VST3_STATE_LIMIT = 512 * 1024
+let vst3PollTimer: ReturnType<typeof setInterval> | null = null
+
+function vst3WindowOpenFor(node: WorkflowNode): boolean {
+  return vst3Session.value?.nodeId === node.id
+}
+
+function applyVst3WindowState(
+  node: WorkflowNode,
+  payload: { parameters?: Record<string, number>; state?: string; plugin_name?: string },
+) {
+  if (payload.plugin_name) node.params.plugin_name = payload.plugin_name
+  const parameters = payload.parameters
+  if (parameters && Object.keys(parameters).length) {
+    node.params.parameters = { ...parameters }
+  }
+  const state = String(payload.state || '')
+  if (state && state.length <= VST3_STATE_LIMIT) {
+    node.params.state = state
+  } else if (state) {
+    ElMessage.warning(translateUiText('插件状态过大，只同步了参数值'))
+  }
+  void measurePorts()
+}
+
+function stopVst3Polling() {
+  if (vst3PollTimer) {
+    clearInterval(vst3PollTimer)
+    vst3PollTimer = null
+  }
+}
+
+async function syncVst3Window() {
+  const session = vst3Session.value
+  if (!session) return
+  try {
+    const result = await api.syncWorkflowPluginWindow(session.sessionId)
+    if (vst3Session.value?.sessionId !== session.sessionId) return
+    const node = nodeById(session.nodeId)
+    if (node) applyVst3WindowState(node, result)
+    if (result.closed) {
+      vst3Session.value = null
+      stopVst3Polling()
+      ElMessage.success(translateUiText('插件参数已同步到节点'))
+    }
+  } catch {
+    // 状态文件写入的短暂竞争：下一轮轮询再读即可，不打断用户调参。
+  }
+}
+
+async function openVst3Window(node: WorkflowNode) {
+  if (vst3Opening.value) return
+  if (vst3Session.value) {
+    if (vst3Session.value.nodeId === node.id) {
+      await closeVst3Window()
+      return
+    }
+    ElMessage.warning(translateUiText('已有插件界面打开，请先关闭它'))
+    return
+  }
+  if (!vst3PluginPath(node)) {
+    ElMessage.warning(translateUiText('先选择插件，再调参数。'))
+    return
+  }
+  vst3Opening.value = true
+  try {
+    const result = await api.openWorkflowPluginWindow(
+      { ...node.params },
+      'workflow-plugin-dialog',
+    )
+    if (!result.ok || !result.session_id) {
+      ElMessage.error(result.error || translateUiText('打开插件界面失败'))
+      return
+    }
+    vst3Session.value = { nodeId: node.id, sessionId: result.session_id }
+    stopVst3Polling()
+    vst3PollTimer = setInterval(() => { void syncVst3Window() }, 800)
+    ElMessage.info(translateUiText('插件界面已打开：调完关掉窗口，参数会自动同步到节点'))
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : translateUiText('打开插件界面失败'))
+  } finally {
+    vst3Opening.value = false
+  }
+}
+
+async function closeVst3Window() {
+  const session = vst3Session.value
+  if (!session) return
+  vst3Session.value = null
+  stopVst3Polling()
+  try {
+    const result = await api.closeWorkflowPluginWindow(session.sessionId)
+    const node = nodeById(session.nodeId)
+    if (node) applyVst3WindowState(node, result)
+    ElMessage.success(translateUiText('插件参数已同步到节点'))
+  } catch {
+    /* 窗口已关闭或会话过期：节点保持原参数即可 */
   }
 }
 
@@ -325,6 +558,9 @@ function canPruneSeparateEdges(node: WorkflowNode): boolean {
 // ---- 默认参数 ----
 function defaultParams(type: WorkflowNodeType): Record<string, any> {
   switch (type) {
+    case 'input':
+      // 源文件挂在节点上（一个工作流可以有多个输入节点）。
+      return { source_path: '', source_name: '' }
     case 'separate':
       return { engine: 'uvr', model: 'MDX-Net', device: 'auto' }
     case 'dereverb':
@@ -374,6 +610,9 @@ function defaultParams(type: WorkflowNodeType): Record<string, any> {
       return {}
     case 'effect':
       return { effect: 'eq', frequency_hz: 1200, gain_db: 0, q: 1 }
+    case 'vst3':
+      // 第三方效果器：插件路径 + 0~1 归一化参数，由 JUCE Host 离线渲染。
+      return { path: '', plugin_name: '', parameters: {} }
     case 'trim':
       return { start: 0, end: 0, fade: 0 }
     case 'fade':
@@ -1034,6 +1273,10 @@ function focusInspector(node: WorkflowNode) {
   selectedNodeId.value = node.id
   selectedEdgeId.value = null
   inspectorOpen.value = true
+  if (node.type === 'vst3') {
+    void ensureVst3Plugins()
+    void ensureVst3Parameters(vst3PluginPath(node))
+  }
 }
 
 /** 节点副标题：显示当前选中的模型名，匹配参考设计。 */
@@ -1046,7 +1289,8 @@ function nodeSubtitle(node: WorkflowNode): string {
       return props.models.find((m) => m.id === id)?.name || translateUiText('未选择模型')
     }
     case 'input':
-      return props.songName || translateUiText('未选择歌曲')
+      // 源文件名显示在节点内的文件框里（选择按钮旁边），副标题不再重复一遍。
+      return ''
     case 'dereverb':
       return String(node.params?.model || '') || translateUiText('去混响')
     case 'repair':
@@ -1065,6 +1309,8 @@ function nodeSubtitle(node: WorkflowNode): string {
       return translateUiText('多段拼接')
     case 'effect':
       return translateUiText(effectDefOf(effectTypeOf(node))?.label || '效果')
+    case 'vst3':
+      return vst3PluginName(node) || translateUiText('未选择插件')
     case 'trim':
       return translateUiText('裁剪片段')
     case 'fade':
@@ -1080,6 +1326,86 @@ function nodeSubtitle(node: WorkflowNode): string {
     default:
       return ''
   }
+}
+
+// ---- 「输入音频」节点自带源文件 ----
+// 一个工作流可以有多个输入节点（人声 / 伴奏分开给、男女声各一段），所以选文件
+// 放在节点里，而不是顶部统一选一首歌；文件路径存在节点的 params 上，随工作流保存。
+// 选文件 / 素材库 / 清除合并成节点里的一个下拉按钮（WorkflowSourcePicker）。
+const sourceDragNodeId = ref('')
+const sourceInputEl = ref<HTMLInputElement | null>(null)
+let pendingSourceNodeId = ''
+
+/** 节点当前源文件名：优先存下的显示名，其次路径末段。 */
+function inputSourceName(node: WorkflowNode): string {
+  const name = String(node.params?.source_name || '').trim()
+  if (name) return name
+  return String(node.params?.source_path || '').split(/[/\\]/).pop() || ''
+}
+
+function applyNodeSource(node: WorkflowNode, path: string, name?: string) {
+  const value = String(path || '').trim()
+  if (!value) return
+  node.params.source_path = value
+  node.params.source_name = name || value.split(/[/\\]/).pop() || value
+  void measurePorts()
+}
+
+function applySourcePick(node: WorkflowNode, payload: { path: string; name: string }) {
+  applyNodeSource(node, payload.path, payload.name)
+}
+
+function clearNodeSource(node: WorkflowNode) {
+  delete node.params.source_path
+  delete node.params.source_name
+  void measurePorts()
+}
+
+async function pickNodeSource(node: WorkflowNode) {
+  // 桌面端走原生对话框；浏览器调试模式退回隐藏的文件输入框。
+  if (!isDesktop()) {
+    pendingSourceNodeId = node.id
+    sourceInputEl.value?.click()
+    return
+  }
+  const path = await api.pickAudioFile()
+  if (!path) return
+  applyNodeSource(node, path)
+}
+
+function importFileIntoNode(node: WorkflowNode, file: File | undefined) {
+  if (!file) return
+  void importDroppedAudio(file)
+    .then((path) => {
+      if (!path) {
+        ElMessage.error(translateUiText('无法识别拖入的音频文件'))
+        return
+      }
+      applyNodeSource(node, path, file.name)
+    })
+    .catch(() => ElMessage.error(translateUiText('无法识别拖入的音频文件')))
+}
+
+function onSourceInputChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  const node = nodeById(pendingSourceNodeId)
+  pendingSourceNodeId = ''
+  if (node) importFileIntoNode(node, file)
+}
+
+function onSourceDragOver(node: WorkflowNode) {
+  sourceDragNodeId.value = node.id
+}
+
+function onSourceDragLeave(node: WorkflowNode) {
+  if (sourceDragNodeId.value === node.id) sourceDragNodeId.value = ''
+}
+
+function onSourceDrop(node: WorkflowNode, event: DragEvent) {
+  sourceDragNodeId.value = ''
+  importFileIntoNode(node, event.dataTransfer?.files?.[0])
 }
 
 /** 输入来源：显示当前连接到本节点输入的来源。 */
@@ -1755,6 +2081,8 @@ onMounted(async () => {
     void fitView()
   }
   normalizeNodes()
+  // 载入的工作流里若已有 VST3 节点，先把本机插件列表读出来（只扫一次）。
+  if (graph.value.nodes?.some((node) => node.type === 'vst3')) ensureVst3Plugins()
   pushHistory()
   await nextTick()
   syncNodeResizeObserver()
@@ -1763,6 +2091,12 @@ onMounted(async () => {
 onUnmounted(() => {
   nodeResizeObserver?.disconnect()
   nodeResizeObserver = null
+  // 画布卸载时别把插件原生窗口留在桌面上。
+  stopVst3Polling()
+  if (vst3Session.value) {
+    void api.closeWorkflowPluginWindow(vst3Session.value.sessionId)
+    vst3Session.value = null
+  }
   if (portMeasureFrame) cancelAnimationFrame(portMeasureFrame)
   portMeasureFrame = 0
   resizedNodeIds.clear()
@@ -1907,6 +2241,14 @@ const ENHANCE_CONTROLS: { key: string; label: string }[] = [
 
 <template>
   <div ref="rootEl" class="wf" :class="{ 'wf--max': isMaximized }">
+    <!-- 浏览器调试模式下「输入音频」节点选文件用；桌面端走原生对话框。 -->
+    <input
+      ref="sourceInputEl"
+      type="file"
+      accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg,.aac"
+      hidden
+      @change="onSourceInputChange"
+    />
     <div class="wf-toolbar">
       <el-input v-model="graph.name" class="wf-name" placeholder="工作流名称" size="small" />
       <el-button round size="small" class="ghost-btn" @click="newWorkflow">
@@ -1999,8 +2341,8 @@ const ENHANCE_CONTROLS: { key: string; label: string }[] = [
         >
           <span class="wf-palette-dot"></span>
           <span class="wf-palette-copy">
-            <b>{{ entry.label }}</b>
-            <small>{{ entry.desc }}</small>
+            <b>{{ translateUiText(entry.label) }}</b>
+            <small>{{ translateUiText(entry.desc) }}</small>
           </span>
         </button>
       </aside>
@@ -2047,7 +2389,7 @@ const ENHANCE_CONTROLS: { key: string; label: string }[] = [
           >
             <div class="wf-node-head" @pointerdown.stop="onNodeDragStart(node, $event)">
               <span class="wf-node-badge"></span>
-              <span class="wf-node-title">{{ NODE_META[node.type].label }}</span>
+              <span class="wf-node-title">{{ translateUiText(NODE_META[node.type].label) }}</span>
               <span v-if="node.type === 'output'" class="wf-node-count">{{ saveInputCount(node) }}</span>
               <span v-if="stepStatus(node.id) === 'active'" class="wf-step-badge running">运行中</span>
               <span v-else-if="stepStatus(node.id) === 'done'" class="wf-step-badge done">✓</span>
@@ -2087,10 +2429,25 @@ const ENHANCE_CONTROLS: { key: string; label: string }[] = [
 
               <!-- 内联配置 -->
               <template v-if="node.type === 'input'">
-                <div class="wf-file-box">
-                  <div class="wf-file-name">{{ props.songName || '未选择歌曲' }}</div>
-                  <button class="wf-file-btn" @click.stop="emit('pick-song')">选择歌曲</button>
+                <div
+                  class="wf-file-box wf-source-drop"
+                  :class="{ 'is-empty': !node.params.source_path, 'is-dragover': sourceDragNodeId === node.id }"
+                  @dragover.prevent.stop="onSourceDragOver(node)"
+                  @dragleave.stop="onSourceDragLeave(node)"
+                  @drop.prevent.stop="onSourceDrop(node, $event)"
+                >
+                  <div class="wf-file-name" :title="node.params.source_path || ''">
+                    {{ inputSourceName(node) || translateUiText('未选择音频') }}
+                  </div>
+                  <WorkflowSourcePicker
+                    :path="node.params.source_path || ''"
+                    @pick="pickNodeSource(node)"
+                    @select="applySourcePick(node, $event)"
+                    @open-music="emit('open-music')"
+                    @clear="clearNodeSource(node)"
+                  />
                 </div>
+                <p class="wf-hint-line">{{ translateUiText('可把音频文件直接拖到这里选择') }}</p>
               </template>
 
               <template v-else-if="node.type === 'separate'">
@@ -2265,6 +2622,9 @@ const ENHANCE_CONTROLS: { key: string; label: string }[] = [
                 <label class="wf-field"><span>设备</span>
                   <el-select v-model="node.params.device" size="small" class="wf-mini"><el-option v-for="d in DEVICE_OPTIONS" :key="d.value" :label="d.label" :value="d.value" /></el-select>
                 </label>
+                <p v-if="node.params.level === 'advanced' && !hasInEdge(node.id, 'reference')" class="wf-hint-line">
+                  {{ translateUiText('高级层建议把原唱人声接到「参考人声」：没有参考时会跳过宽带频谱匹配与真实细节保护，自然修音也没有对齐目标。') }}
+                </p>
                 <el-collapse class="wf-adv">
                   <el-collapse-item title="增强参数">
                     <label class="wf-field" v-for="c in ENHANCE_CONTROLS" :key="c.key">
@@ -2302,6 +2662,42 @@ const ENHANCE_CONTROLS: { key: string; label: string }[] = [
                 <p class="wf-hint-line">{{ effectParamsOf(node).length ? '参数实时生效，效果在推理后按节点顺序应用。' : '该效果无额外参数。' }}</p>
               </template>
 
+              <template v-else-if="node.type === 'vst3'">
+                <div class="wf-stack">
+                  <div class="wf-stack-label">{{ translateUiText('插件') }}</div>
+                  <el-select
+                    :model-value="vst3PluginPath(node)"
+                    size="small"
+                    class="wf-full"
+                    filterable
+                    clearable
+                    :placeholder="translateUiText('选择 VST3 插件')"
+                    :loading="vst3PluginScanning"
+                    :no-data-text="translateUiText('未发现 VST3 插件')"
+                    @visible-change="(open: boolean) => open && ensureVst3Plugins()"
+                    @update:model-value="onVst3PluginChange(node, $event)"
+                  >
+                    <el-option-group v-for="group in vst3PluginGroups" :key="group.name" :label="group.name">
+                      <el-option v-for="item in group.items" :key="item.path" :label="item.name" :value="item.path" />
+                    </el-option-group>
+                  </el-select>
+                  <div class="wf-source-actions">
+                    <button
+                      class="wf-file-btn wf-file-btn--primary"
+                      :disabled="!vst3PluginPath(node) || vst3Opening"
+                      @click.stop="openVst3Window(node)"
+                    >
+                      {{ vst3WindowOpenFor(node) ? translateUiText('关闭插件界面') : translateUiText('打开插件界面') }}
+                    </button>
+                    <button class="wf-file-btn" @click.stop="pickVst3PluginFile(node)">{{ translateUiText('浏览…') }}</button>
+                  </div>
+                </div>
+                <p class="wf-hint-line">
+                  {{ vst3ParamCount(node)
+                    ? `${translateUiText('参数')} ${vst3ParamCount(node)}`
+                    : translateUiText('插件用默认参数，点节点右上角 ⚙ 可调参。') }}
+                </p>
+              </template>
               <template v-else-if="node.type === 'trim'">
                 <label class="wf-field"><span>开始 (s)</span>
                   <el-input-number v-model="node.params.start" :min="0" :step="0.5" size="small" class="wf-mini" controls-position="right" />
@@ -2417,7 +2813,7 @@ const ENHANCE_CONTROLS: { key: string; label: string }[] = [
           <template v-if="selectedNode">
             <div class="wf-inspector-title">
               <span class="wf-inspector-badge" :style="{ background: NODE_META[selectedNode.type].color }"></span>
-              {{ NODE_META[selectedNode.type].label }}
+              {{ translateUiText(NODE_META[selectedNode.type].label) }}
               <span class="wf-inspector-hint">设置</span>
               <button class="wf-x" title="关闭设置" @click="inspectorOpen = false"><el-icon><Close /></el-icon></button>
             </div>
@@ -2601,6 +2997,62 @@ const ENHANCE_CONTROLS: { key: string; label: string }[] = [
               <p class="wf-note">内置 FFmpeg 效果器，效果在推理后按节点顺序应用。</p>
             </template>
 
+            <template v-else-if="selectedNode.type === 'vst3'">
+              <div class="wf-stack">
+                <div class="wf-stack-label">{{ translateUiText('插件') }}</div>
+                <el-select
+                  :model-value="vst3PluginPath(selectedNode)"
+                  size="small"
+                  class="wf-full"
+                  filterable
+                  clearable
+                  :placeholder="translateUiText('选择 VST3 插件')"
+                  :loading="vst3PluginScanning"
+                  :no-data-text="translateUiText('未发现 VST3 插件')"
+                  @visible-change="(open: boolean) => open && ensureVst3Plugins()"
+                  @update:model-value="onVst3PluginChange(selectedNode, $event)"
+                >
+                  <el-option-group v-for="group in vst3PluginGroups" :key="group.name" :label="group.name">
+                    <el-option v-for="item in group.items" :key="item.path" :label="item.name" :value="item.path" />
+                  </el-option-group>
+                </el-select>
+                <div class="wf-source-actions">
+                  <button
+                    class="wf-file-btn wf-file-btn--primary"
+                    :disabled="!vst3PluginPath(selectedNode) || vst3Opening"
+                    @click="openVst3Window(selectedNode)"
+                  >
+                    {{ vst3WindowOpenFor(selectedNode) ? translateUiText('关闭插件界面') : translateUiText('打开插件界面') }}
+                  </button>
+                  <button class="wf-file-btn" @click="pickVst3PluginFile(selectedNode)">{{ translateUiText('浏览…') }}</button>
+                  <button class="wf-file-btn" :disabled="vst3PluginScanning" @click="loadVst3Plugins(true)">{{ translateUiText('刷新插件列表') }}</button>
+                </div>
+                <p class="wf-hint-line" :title="vst3PluginPath(selectedNode)">{{ vst3PluginPath(selectedNode) || translateUiText('未选择插件') }}</p>
+              </div>
+              <div class="wf-stack">
+                <div class="wf-stack-label">{{ translateUiText('参数') }}</div>
+                <p v-if="!vst3PluginPath(selectedNode)" class="wf-hint-line">{{ translateUiText('先选择插件，再调参数。') }}</p>
+                <p v-else-if="vst3ParamLoading[vst3PluginPath(selectedNode)]" class="wf-hint-line">{{ translateUiText('读取中…') }}</p>
+                <p v-else-if="vst3ParamErrors[vst3PluginPath(selectedNode)]" class="wf-hint-line">{{ vst3ParamErrors[vst3PluginPath(selectedNode)] }}</p>
+                <div v-for="param in vst3Parameters(selectedNode)" :key="vst3ParamId(param)" class="wf-slider">
+                  <div class="wf-slider-head">
+                    <span>{{ vst3ParamLabel(param) }}</span>
+                    <b>{{ vst3ParamText(selectedNode.params.parameters, param) }}</b>
+                  </div>
+                  <input
+                    class="wf-param-range"
+                    type="range"
+                    min="0"
+                    max="1"
+                    step="0.0001"
+                    :value="vst3ParamValue(selectedNode.params.parameters, param)"
+                    @input="onVst3ParamInput(selectedNode, param, $event)"
+                  />
+                </div>
+              </div>
+              <p class="wf-note">用本机 VST3 效果器离线处理这一路音频。可以点「打开插件界面」用插件自己的窗口调参，关掉窗口后参数与插件状态会自动存回节点；下面的滑条是同一份参数的 0~1 归一化值。</p>
+            </template>
+
             <template v-else-if="selectedNode.type === 'trim'">
               <p class="wf-note">截取音频的起止时间段，可加淡变；结束时间为 0 时取到音频末尾。</p>
             </template>
@@ -2622,11 +3074,23 @@ const ENHANCE_CONTROLS: { key: string; label: string }[] = [
             </template>
 
             <template v-else-if="selectedNode.type === 'input'">
-              <p class="wf-note">使用工作台已上传的歌曲作为源音频。</p>
+              <div class="wf-file-box">
+                <div class="wf-file-name" :title="selectedNode.params.source_path || ''">
+                  {{ inputSourceName(selectedNode) || translateUiText('未选择音频') }}
+                </div>
+                <WorkflowSourcePicker
+                  :path="selectedNode.params.source_path || ''"
+                  @pick="pickNodeSource(selectedNode)"
+                  @select="applySourcePick(selectedNode, $event)"
+                  @open-music="emit('open-music')"
+                  @clear="clearNodeSource(selectedNode)"
+                />
+              </div>
+              <p class="wf-note">{{ translateUiText('源文件选在本节点上，一个工作流可以有多个「输入音频」节点各用各的文件。该节点可选：不需要翻唱源歌曲的工作流（如未来的 SVS 生成式工作流）可以删除它。') }}</p>
             </template>
 
             <template v-else-if="selectedNode.type === 'output'">
-              <p class="wf-note">最终翻唱成品输出。</p>
+              <p class="wf-note">{{ translateUiText('最终成品输出。一个工作流只能有一个保存节点，多路音轨请接到同一个保存节点上。') }}</p>
             </template>
           </template>
         </aside>
@@ -3078,6 +3542,14 @@ const ENHANCE_CONTROLS: { key: string; label: string }[] = [
 }
 .wf-source { color: var(--xb-text); font-size: 11.5px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wf-slider { margin-top: 8px; }
+/* VST3 参数：插件参数是 0~1 归一化值，用原生 range 最直观（参数可能上百个）。 */
+.wf-param-range {
+  width: 100%;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--acc);
+  cursor: pointer;
+}
 .wf-slider-head {
   display: flex;
   align-items: center;
@@ -3207,6 +3679,14 @@ const ENHANCE_CONTROLS: { key: string; label: string }[] = [
   background: color-mix(in srgb, var(--acc) 7%, transparent);
 }
 .wf-file-name { flex: 1; min-width: 0; font-size: 12px; color: var(--xb-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 「输入音频」节点：源文件在节点里选（一个工作流可以有多个输入节点）。 */
+.wf-source-drop.is-empty .wf-file-name { color: var(--xb-muted); }
+.wf-source-drop.is-dragover {
+  border-style: solid;
+  border-color: var(--acc);
+  background: color-mix(in srgb, var(--acc) 16%, transparent);
+}
+.wf-source-actions { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
 .wf-file-btn {
   flex-shrink: 0;
   border: 1px solid var(--acc);
@@ -3218,6 +3698,12 @@ const ENHANCE_CONTROLS: { key: string; label: string }[] = [
   cursor: pointer;
 }
 .wf-file-btn:hover { background: color-mix(in srgb, var(--acc) 18%, transparent); }
+/* 主操作按钮（如「打开插件界面」）：实心，和次要按钮区分开。 */
+.wf-file-btn--primary {
+  background: color-mix(in srgb, var(--acc) 22%, transparent);
+  font-weight: 600;
+}
+.wf-file-btn--primary:disabled { opacity: 0.5; cursor: default; }
 .wf-model-download { display: block; width: 100%; margin-top: 6px; }
 
 /* 保存节点 */
