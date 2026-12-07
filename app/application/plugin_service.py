@@ -17,7 +17,9 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import uuid
 import zipfile
+from datetime import datetime
 from pathlib import Path
 from pathlib import PurePosixPath
 from typing import Any
@@ -27,8 +29,10 @@ import httpx
 import config
 from .plugin_market import (
     is_github_url,
+    is_trusted_url,
     is_valid_id,
     market_records,
+    mirror_candidates,
     normalise_market_item,
     parse_market_payload,
 )
@@ -60,6 +64,26 @@ _ALLOWED_PARAMS = {
 }
 
 
+class _BundleTooLarge(Exception):
+    """下载中途就超过 20 MB：立刻停手，不把整包读进内存。"""
+
+
+def _content_length(response: Any) -> int:
+    """响应头里的总大小（拿不到时返回 0，进度退化为「已下载多少」）。"""
+    try:
+        return max(0, int(response.headers.get("content-length") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _size_label(value: int) -> str:
+    if value >= 1024 * 1024:
+        return f"{value / (1024 * 1024):.1f} MB"
+    if value >= 1024:
+        return f"{value / 1024:.0f} KB"
+    return f"{value} B"
+
+
 class PluginService:
     """安装、配置和执行可审计的声明式插件。"""
 
@@ -71,13 +95,22 @@ class PluginService:
         self._settings = settings
         self._environments = environments or plugin_environments()
         self._lock = threading.RLock()
+        # 商城插件包下载任务（后台线程 + 进度），供插件页与传输中心展示。
+        self._jobs_lock = threading.RLock()
+        self._download_jobs: dict[str, dict[str, Any]] = {}
         config.PLUGINS_DIR.mkdir(parents=True, exist_ok=True)
         config.PLUGIN_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
     def status(self) -> dict[str, Any]:
+        saved = str(self._settings.get("plugin_market_url", "") or "").strip()
+        default = str(config.PLUGIN_MARKET_DEFAULT_URL or "").strip()
         return {
             "enabled": bool(self._settings.get("plugins_enabled", False)),
-            "market_url": str(self._settings.get("plugin_market_url", "") or ""),
+            # 留空即用默认商城；market_custom 让界面区分「自定义」与「默认」。
+            "market_url": saved or default,
+            "market_default": default,
+            "market_custom": bool(saved and saved != default),
+            "mirrors": [prefix for prefix in config.plugin_mirror_prefixes() if prefix],
             "development_dir": str(config.PLUGINS_DIR),
             "environment_dir": str(config.PLUGIN_ENVS_DIR),
             "security": "前端插件页面在沙箱 iframe 中运行；Python/混合插件使用各自的独立虚拟环境，但仍以当前用户权限执行代码，仅应安装和启用可信来源。",
@@ -88,8 +121,12 @@ class PluginService:
             self._settings.set("plugins_enabled", bool(payload.get("enabled")))
         if "market_url" in payload:
             raw = str(payload.get("market_url") or "").strip()
-            if raw and not is_github_url(raw):
-                return {"ok": False, "error": "插件市场仅支持 GitHub HTTPS raw 或 API 地址。", **self.status()}
+            if raw and not is_trusted_url(raw):
+                return {
+                    "ok": False,
+                    "error": "插件市场仅支持 GitHub HTTPS 地址或受信任镜像。",
+                    **self.status(),
+                }
             self._settings.set("plugin_market_url", raw)
         return {"ok": True, **self.status()}
 
@@ -322,28 +359,157 @@ class PluginService:
         finally:
             Path(temporary.name).unlink(missing_ok=True)
 
-    def install_from_market(self, url: str) -> dict[str, Any]:
+    def install_from_market(
+        self,
+        url: str,
+        *,
+        on_progress: Any = None,
+    ) -> dict[str, Any]:
+        """从市场条目下载插件包并安装。
+
+        与索引一样按「直连 → 镜像」依次尝试：GitHub Releases 的资产下载在国内
+        常被 DNS 污染/墙掉，镜像只换传输路径，包内容仍来自同一个 GitHub 地址。
+        ``on_progress(downloaded, total)`` 用于把下载进度反馈给调用方。
+        """
         raw = str(url or "").strip()
-        if not is_github_url(raw):
-            return {"ok": False, "error": "仅允许从 GitHub HTTPS 地址安装插件。"}
-        try:
-            with httpx.Client(timeout=30, follow_redirects=True) as client:
-                response = client.get(raw)
-                response.raise_for_status()
-                if not is_github_url(str(response.url)):
-                    return {"ok": False, "error": "GitHub 下载跳转到了不受信任的站点。"}
-                if len(response.content) > _MAX_BUNDLE_BYTES:
-                    return {"ok": False, "error": "插件包超过 20 MB 限制。"}
-                suffix = ".xbplugin"
-                with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as handle:
-                    handle.write(response.content)
-                    temp_path = handle.name
+        if not is_trusted_url(raw):
+            return {"ok": False, "error": "仅允许从 GitHub HTTPS 或受信任镜像安装插件。"}
+        attempts: list[str] = []
+        for candidate in mirror_candidates(raw, config.plugin_mirror_prefixes()):
+            downloaded: Path | None = None
             try:
-                return self.install_bundle(temp_path)
-            finally:
-                Path(temp_path).unlink(missing_ok=True)
-        except httpx.HTTPError as exc:
-            return {"ok": False, "error": f"下载 GitHub 插件失败：{exc}"}
+                with httpx.Client(timeout=30, follow_redirects=True) as client:
+                    with client.stream("GET", candidate) as response:
+                        response.raise_for_status()
+                        if not is_trusted_url(str(response.url)):
+                            attempts.append(f"{candidate}: 跳转到了不受信任的站点")
+                            continue
+                        total = _content_length(response)
+                        with tempfile.NamedTemporaryFile(
+                            suffix=".xbplugin", delete=False
+                        ) as handle:
+                            downloaded = Path(handle.name)
+                            received = 0
+                            for chunk in response.iter_bytes(64 * 1024):
+                                handle.write(chunk)
+                                received += len(chunk)
+                                if received > _MAX_BUNDLE_BYTES:
+                                    raise _BundleTooLarge
+                                if callable(on_progress):
+                                    on_progress(received, total)
+                if downloaded.read_bytes()[:2] != b"PK":
+                    attempts.append(f"{candidate}: 返回内容不是插件包")
+                    downloaded.unlink(missing_ok=True)
+                    downloaded = None
+                    continue
+                try:
+                    return self.install_bundle(str(downloaded))
+                finally:
+                    downloaded.unlink(missing_ok=True)
+            except _BundleTooLarge:
+                if downloaded is not None:
+                    downloaded.unlink(missing_ok=True)
+                return {"ok": False, "error": "插件包超过 20 MB 限制。"}
+            except httpx.HTTPError as exc:
+                if downloaded is not None:
+                    downloaded.unlink(missing_ok=True)
+                attempts.append(f"{candidate}: {exc}")
+        reason = attempts[-1] if attempts else "未知错误"
+        return {"ok": False, "error": f"下载插件包失败（已尝试 {len(attempts)} 个地址）：{reason}"}
+
+    # ---- 后台下载任务（供插件页内联进度 + 传输中心展示）----
+    def start_market_install(self, url: str, title: str = "") -> dict[str, Any]:
+        """后台上传下载并安装商城插件，立即返回任务 key。"""
+        raw = str(url or "").strip()
+        if not is_trusted_url(raw):
+            return {"ok": False, "error": "仅允许从 GitHub HTTPS 或受信任镜像安装插件。"}
+        key = f"plugin:{uuid.uuid4().hex[:12]}"
+        name = str(title or "").strip() or Path(raw.split("?", 1)[0]).name or "插件包"
+        job = {
+            "key": key,
+            "url": raw,
+            "title": f"插件 · {name.removesuffix('.xbplugin').removesuffix('.zip')}",
+            "status": "running",
+            "pct": 0,
+            "msg": "准备下载…",
+            "error": "",
+            "result": None,
+            "created_at": datetime.now().isoformat(timespec="seconds"),
+        }
+        with self._jobs_lock:
+            self._download_jobs[key] = job
+        threading.Thread(
+            target=self._run_market_install,
+            args=(key, raw),
+            name=f"plugin-download-{key}",
+            daemon=True,
+        ).start()
+        return {"ok": True, "key": key}
+
+    def _run_market_install(self, key: str, url: str) -> None:
+        def progress(received: int, total: int) -> None:
+            with self._jobs_lock:
+                job = self._download_jobs.get(key)
+                if not job:
+                    return
+                if total > 0:
+                    job["pct"] = max(0, min(100, int(received * 100 / total)))
+                    job["msg"] = f"下载中 {_size_label(received)} / {_size_label(total)}"
+                else:
+                    job["msg"] = f"下载中 {_size_label(received)}"
+
+        try:
+            result = self.install_from_market(url, on_progress=progress)
+        except Exception as exc:  # noqa: BLE001 - 后台任务要把异常写进任务里
+            result = {"ok": False, "error": str(exc) or "插件下载失败"}
+        with self._jobs_lock:
+            job = self._download_jobs.get(key)
+            if not job:
+                return
+            if result.get("ok"):
+                job.update(
+                    status="done",
+                    pct=100,
+                    msg=str(result.get("message") or "插件已安装"),
+                    result={"plugin_id": (result.get("plugin") or {}).get("id", "")},
+                )
+            else:
+                job.update(status="failed", error=str(result.get("error") or "插件下载失败"))
+
+    def download_jobs(self) -> list[dict[str, Any]]:
+        """传输中心用的任务列表（与其它服务保持一样的字段）。"""
+        with self._jobs_lock:
+            return [
+                {
+                    "key": job["key"],
+                    "kind": "download",
+                    "title": job["title"],
+                    # 带上原始地址，插件页刷新后仍能把任务对回具体商城条目。
+                    "url": job["url"],
+                    "status": job["status"],
+                    "error": job["error"],
+                    "pct": job["pct"],
+                    "msg": job["msg"],
+                    "phase": "plugin-download",
+                    "created_at": job["created_at"],
+                    "result": job["result"],
+                }
+                for job in self._download_jobs.values()
+            ]
+
+    def download_progress(self, key: str) -> dict[str, Any]:
+        with self._jobs_lock:
+            job = self._download_jobs.get(str(key or ""))
+            return dict(job) if job else {"ok": False, "error": "任务不存在", "key": key}
+
+    def clear_download_job(self, key: str) -> bool:
+        target = str(key or "")
+        with self._jobs_lock:
+            job = self._download_jobs.get(target)
+            if not job or job.get("status") == "running":
+                return False
+            self._download_jobs.pop(target, None)
+            return True
 
     def uninstall(self, plugin_id: str) -> bool:
         with self._lock:
@@ -365,28 +531,71 @@ class PluginService:
             self._settings.set("plugin_states", states)
             return True
 
+    def _market_url(self) -> str:
+        """当前生效的市场索引地址（设置留空时用默认商城）。"""
+        saved = str(self._settings.get("plugin_market_url", "") or "").strip()
+        return saved or str(config.PLUGIN_MARKET_DEFAULT_URL or "").strip()
+
     def fetch_market(self) -> dict[str, Any]:
-        url = str(self._settings.get("plugin_market_url", "") or "").strip()
+        """拉取并解析插件市场索引。
+
+        直连 ``raw.githubusercontent.com`` 在国内常被 DNS 污染，所以按
+        「直连 → 镜像前缀 → jsDelivr」的顺序逐个尝试；任一候选拿到可解析的索引
+        就返回，并带上实际使用的地址。全部失败时把每次尝试的原因带回去，
+        界面据此给出可操作的提示。
+        """
+        url = self._market_url()
         if not url:
             return {"ok": False, "error": "请先填写插件市场索引地址。", "items": []}
-        if not is_github_url(url):
-            return {"ok": False, "error": "插件市场仅支持 GitHub HTTPS raw 或 API 地址。", "items": []}
-        try:
-            response = httpx.get(url, timeout=20, follow_redirects=True)
-            response.raise_for_status()
-            if not is_github_url(str(response.url)):
-                return {"ok": False, "error": "插件市场跳转到了不受信任的站点。", "items": []}
-            payload = parse_market_payload(response.text)
-        except httpx.HTTPError as exc:
-            return {"ok": False, "error": f"读取插件市场失败：{exc}", "items": []}
-        except ValueError as exc:
-            return {"ok": False, "error": f"插件市场索引格式无效：{exc}", "items": []}
-        items = []
-        for item in market_records(payload):
-            normalized = normalise_market_item(item)
-            if normalized:
-                items.append(normalized)
-        return {"ok": True, "items": items}
+        if not is_trusted_url(url):
+            return {
+                "ok": False,
+                "error": "插件市场仅支持 GitHub HTTPS 地址或受信任镜像。",
+                "items": [],
+            }
+        candidates = mirror_candidates(
+            url, config.plugin_mirror_prefixes(), include_jsdelivr=True
+        )
+        attempts: list[dict[str, str]] = []
+        for candidate in candidates:
+            try:
+                response = httpx.get(candidate, timeout=20, follow_redirects=True)
+                response.raise_for_status()
+                if not is_trusted_url(str(response.url)):
+                    attempts.append({"url": candidate, "error": "跳转到了不受信任的站点"})
+                    continue
+                text = response.text
+                if len(text.encode("utf-8", "ignore")) > config.PLUGIN_MAX_INDEX_BYTES:
+                    attempts.append({"url": candidate, "error": "索引文件过大"})
+                    continue
+                payload = parse_market_payload(text)
+            except httpx.HTTPError as exc:
+                attempts.append({"url": candidate, "error": f"网络错误：{exc}"})
+                continue
+            except ValueError as exc:
+                attempts.append({"url": candidate, "error": f"索引格式无效：{exc}"})
+                continue
+            items: list[dict[str, Any]] = []
+            for record in market_records(payload):
+                normalized = normalise_market_item(record)
+                if normalized:
+                    items.append(normalized)
+            return {
+                "ok": True,
+                "items": items,
+                "total": len(items),
+                "source_url": candidate,
+                "mirrored": candidate != url,
+                "attempts": attempts,
+            }
+        reason = attempts[-1]["error"] if attempts else "未知错误"
+        return {
+            "ok": False,
+            "error": f"读取插件市场失败（已尝试 {len(candidates)} 个地址）：{reason}",
+            "items": [],
+            "attempts": attempts,
+        }
+
     def apply_before_create(self, payload: dict[str, Any]) -> dict[str, Any]:
         """将已启用插件声明的安全参数补丁合并到翻唱创建请求。"""
         if not self.status()["enabled"]:

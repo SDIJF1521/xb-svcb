@@ -558,6 +558,8 @@ class Api:
         jobs.extend(self._music.download_jobs())
         # 工作流商城的上传 / 下载（含 PyMSS 依赖同步）也统一展示。
         jobs.extend(self._workflow_hub.list_jobs())
+        # 插件商城的插件包下载：下载进度与其它传输任务一致展示。
+        jobs.extend(self._plugins.download_jobs())
         return jobs
 
     def hub_clear_job(self, key: str) -> bool:
@@ -568,6 +570,8 @@ class Api:
             return self._music.clear_download_job(key)
         if str(key or "").startswith(("wfdl:", "wful:")):
             return self._workflow_hub.clear_job(key)
+        if str(key or "").startswith("plugin:"):
+            return self._plugins.clear_download_job(key)
         return self._hub.clear_job(key or "")
 
     # ---- 工作流商城（ModelScope 魔搭社区）----
@@ -758,6 +762,16 @@ class Api:
 
     def install_plugin_from_market(self, url: str) -> dict[str, Any]:
         return self._plugins.install_from_market(url)
+
+    def start_plugin_market_install(
+        self, url: str, title: str = ""
+    ) -> dict[str, Any]:
+        """后台下载并安装商城插件，立即返回任务 key（进度走传输中心）。"""
+        return self._plugins.start_market_install(url, title)
+
+    def plugin_download_progress(self, key: str) -> dict[str, Any]:
+        """轮询插件包下载进度。key 形如 'plugin:xxxx'。"""
+        return self._plugins.download_progress(key)
 
     def uninstall_plugin(self, plugin_id: str) -> bool:
         return self._plugins.uninstall(plugin_id)

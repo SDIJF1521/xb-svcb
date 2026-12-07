@@ -85,7 +85,8 @@ manifest action ID、Python handler、decorator登録名を正しく対応させ
 - permissionは宣言でOS enforcementではありません。
 - pageはparent DOM、内部Bridge、任意local path、same-origin storageへ依存できません。
 - PythonはOSが許すuser resourceへ接続できます。信頼できるsourceだけを有効化します。
-- MarketplaceはGitHub HTTPS限定で、署名、hash強制、互換性・依存解決、自動更新はありません。
+- MarketplaceはGitHub HTTPS（または承認済みミラー）限定で、署名、hash強制、互換性・依存解決、自動更新はありません。
+- プラグインセンターの既定マーケットは `https://raw.githubusercontent.com/SDIJF1521/xb-svcb-mall-index/master/market.json` です。独自のインデックス URL も設定でき、一部ネットワークでの GitHub DNS 汚染に備えて「直結 → ミラー → jsDelivr」の順でインデックス取得とパッケージ取得を再試行します。ミラーは転送経路だけを変え、内容は同じ GitHub URL から取得します。
 
 ## 受け入れと問題調査
 

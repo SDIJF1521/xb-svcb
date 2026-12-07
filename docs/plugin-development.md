@@ -1624,6 +1624,14 @@ https://raw.githubusercontent.com/OWNER/REPO/main/market.json
 
 市场索引和插件包地址必须使用 GitHub HTTPS。GitHub Release 跳转到官方 `githubusercontent.com` 资产域是允许的，跳转到其他域名会被拒绝。
 
+插件中心默认商城索引为：
+
+```text
+https://raw.githubusercontent.com/SDIJF1521/xb-svcb-mall-index/master/market.json
+```
+
+留空时使用该默认地址；填写自定义地址后以自定义为准。国内网络访问 GitHub 可能被 DNS 污染，插件中心会自动按「直连 → 镜像前缀（`ghproxy.net` 等）→ jsDelivr」的顺序重试，索引与插件包下载都走同一条回退链；镜像只替换传输路径，内容仍取自同一个 GitHub 地址。自建代理可通过环境变量 `XB_GITHUB_PROXY`（例如 `https://my-proxy.example/`）排在默认镜像之前。
+
 ### 17.1 发布前检查
 
 提交 Release 前逐项确认：

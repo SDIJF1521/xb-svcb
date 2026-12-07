@@ -140,6 +140,47 @@ def _detect_plugin_python() -> Path | None:
 
 PLUGIN_PYTHON = _detect_plugin_python()
 
+# ---- 插件市场 ----
+# 默认索引地址（GitHub raw）。用户在设置里留空时回退到它。
+PLUGIN_MARKET_DEFAULT_URL = (
+    "https://raw.githubusercontent.com/SDIJF1521/xb-svcb-mall-index/master/market.json"
+)
+# GitHub 在部分国内网络会被 DNS 污染 / 阻断：按顺序依次尝试这些前缀代理。
+# 空字符串表示直连；代理只换传输路径，URL 主体仍指向同一个 GitHub 资源。
+# 可用环境变量 XB_GITHUB_PROXY 覆盖（留空则该变量无效）。
+PLUGIN_MIRROR_PREFIXES: tuple[str, ...] = (
+    "",
+    "https://ghproxy.net/",
+    "https://gh-proxy.com/",
+    "https://ghfast.top/",
+)
+PLUGIN_MAX_INDEX_BYTES = 4 * 1024 * 1024
+
+
+def plugin_mirror_prefixes() -> tuple[str, ...]:
+    """GitHub 下载的镜像前缀（按尝试顺序，去重）。
+
+    ``XB_GITHUB_PROXY`` 可用于自建/自定义代理（例如 ``https://my-proxy.example/``），
+    它会排在官方默认镜像之前；空字符串表示「直连 GitHub」。
+    """
+    custom = str(os.environ.get("XB_GITHUB_PROXY", "") or "").strip()
+    ordered: list[str] = [""]
+    if custom:
+        ordered.append(custom if custom.endswith("/") else f"{custom}/")
+    ordered.extend(
+        prefix if prefix.endswith("/") else f"{prefix}/"
+        for prefix in PLUGIN_MIRROR_PREFIXES
+        if prefix
+    )
+    seen: set[str] = set()
+    result: list[str] = []
+    for prefix in ordered:
+        if prefix in seen:
+            continue
+        seen.add(prefix)
+        result.append(prefix)
+    return tuple(result)
+
 
 def _activate_bundled_ffmpeg() -> Path | None:
     """Expose the packaged FFmpeg to this process when no system copy exists."""

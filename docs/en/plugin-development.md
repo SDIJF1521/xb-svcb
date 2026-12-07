@@ -85,7 +85,8 @@ Pin non-standard Python 3.12 dependencies in `requirements.txt`. By default, ins
 - Permissions are declarations, not OS enforcement.
 - Pages cannot access parent DOM, internal bridge, arbitrary local paths, or reliable same-origin storage.
 - Python code can access user resources permitted by the OS; enable only trusted sources.
-- Marketplace downloads are GitHub HTTPS only and provide no signatures, hash enforcement, compatibility resolution, dependencies, or automatic upgrades.
+- Marketplace downloads are GitHub HTTPS (or an approved mirror) only and provide no signatures, hash enforcement, compatibility resolution, dependencies, or automatic upgrades.
+- The Plugin Center defaults to `https://raw.githubusercontent.com/SDIJF1521/xb-svcb-mall-index/master/market.json`, accepts a custom index URL, and retries index/bundle downloads through mirrors (direct → mirror prefix → jsDelivr) because GitHub DNS is unreliable on some networks. Mirrors only change the transport path; the content still comes from the same GitHub URL.
 
 ## Acceptance and Troubleshooting
 

@@ -5,10 +5,13 @@ import io
 import json
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
+
+import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -248,6 +251,138 @@ def hello(ctx, values):
         installed_entry = self.plugins / "example.hybrid-plugin" / "plugin.py"
         self.assertTrue(installed_entry.is_file())
         self.assertIn("Plugin('example.hybrid-plugin')", installed_entry.read_text(encoding="utf-8"))
+
+    def test_market_defaults_to_builtin_index(self):
+        """没配置市场地址时使用内置默认商城，并暴露给界面用于「恢复默认」。"""
+        status = self.service.status()
+        self.assertEqual(status["market_url"], config.PLUGIN_MARKET_DEFAULT_URL)
+        self.assertEqual(status["market_default"], config.PLUGIN_MARKET_DEFAULT_URL)
+        self.assertFalse(status["market_custom"])
+        self.assertTrue(status["mirrors"])
+
+    def test_configure_accepts_trusted_mirror_market_url(self):
+        proxy = "https://ghproxy.net/https://raw.githubusercontent.com/example/repo/main/market.json"
+        result = self.service.configure({"market_url": proxy})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["market_url"], proxy)
+        self.assertTrue(result["market_custom"])
+
+        rejected = self.service.configure({"market_url": "https://evil.example/market.json"})
+        self.assertFalse(rejected["ok"])
+        self.assertEqual(self.service.status()["market_url"], proxy)
+
+    def test_fetch_market_falls_back_to_mirror_when_direct_fails(self):
+        """直连被 DNS 污染时自动换镜像，并回报实际使用的地址。"""
+        payload = json.dumps(
+            {
+                "plugins": [
+                    {
+                        "id": "example.one",
+                        "name": "One",
+                        "bundle_url": "https://github.com/example/repo/releases/download/v1/one.xbplugin",
+                    }
+                ]
+            }
+        )
+        calls = []
+
+        class Response:
+            def __init__(self, url):
+                self.url = url
+                self.text = payload
+
+            def raise_for_status(self):
+                return None
+
+        def fake_get(url, **_kwargs):
+            calls.append(url)
+            if len(calls) == 1:
+                raise httpx.ConnectError("getaddrinfo failed")
+            return Response(url)
+
+        with patch("application.plugin_service.httpx.get", side_effect=fake_get):
+            result = self.service.fetch_market()
+
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["total"], 1)
+        self.assertTrue(result["mirrored"])
+        self.assertTrue(result["source_url"].startswith("https://ghproxy.net/https://"))
+        self.assertEqual(len(result["attempts"]), 1)
+        self.assertIn("网络错误", result["attempts"][0]["error"])
+
+    def test_fetch_market_reports_every_failed_candidate(self):
+        with patch(
+            "application.plugin_service.httpx.get",
+            side_effect=httpx.ConnectTimeout("timeout"),
+        ):
+            result = self.service.fetch_market()
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["items"], [])
+        self.assertIn("读取插件市场失败", result["error"])
+        self.assertGreaterEqual(len(result["attempts"]), 2)
+
+    def test_market_install_runs_in_background_with_progress(self):
+        """商城插件包下载走后台任务：先返回 key，进度写进任务，完成态可清理。"""
+        bundle_url = "https://github.com/example/repo/releases/download/v1/demo.xbplugin"
+
+        def fake_install(url, *, on_progress=None):  # noqa: ANN001
+            self.assertEqual(url, bundle_url)
+            if on_progress:
+                on_progress(512 * 1024, 1024 * 1024)
+            return {"ok": True, "plugin": {"id": "example.one"}, "message": "插件已安装到：X"}
+
+        with patch.object(self.service, "install_from_market", side_effect=fake_install):
+            started = self.service.start_market_install(bundle_url, "Demo 插件")
+            self.assertTrue(started["ok"], started)
+            key = started["key"]
+            self.assertTrue(key.startswith("plugin:"))
+
+            deadline = time.time() + 5
+            job = {}
+            while time.time() < deadline:
+                jobs = {item["key"]: item for item in self.service.download_jobs()}
+                job = jobs.get(key, {})
+                if job.get("status") != "running":
+                    break
+                time.sleep(0.02)
+
+        self.assertEqual(job.get("status"), "done", job)
+        self.assertEqual(job.get("pct"), 100)
+        self.assertEqual(job.get("kind"), "download")
+        self.assertEqual(job.get("phase"), "plugin-download")
+        self.assertIn("Demo 插件", job.get("title", ""))
+        self.assertEqual(job.get("result", {}).get("plugin_id"), "example.one")
+        # 进度接口与清理：完成的任务可清，清完后再次清理返回 False。
+        self.assertEqual(self.service.download_progress(key)["status"], "done")
+        self.assertTrue(self.service.clear_download_job(key))
+        self.assertFalse(self.service.clear_download_job(key))
+
+    def test_market_install_job_reports_failure(self):
+        bundle_url = "https://github.com/example/repo/releases/download/v1/broken.xbplugin"
+        with patch.object(
+            self.service,
+            "install_from_market",
+            return_value={"ok": False, "error": "下载插件包失败（已尝试 4 个地址）：timeout"},
+        ):
+            started = self.service.start_market_install(bundle_url)
+            key = started["key"]
+            deadline = time.time() + 5
+            job = {}
+            while time.time() < deadline:
+                jobs = {item["key"]: item for item in self.service.download_jobs()}
+                job = jobs.get(key, {})
+                if job.get("status") != "running":
+                    break
+                time.sleep(0.02)
+
+        self.assertEqual(job.get("status"), "failed", job)
+        self.assertIn("下载插件包失败", job.get("error", ""))
+
+    def test_market_install_rejects_untrusted_bundle_url(self):
+        started = self.service.start_market_install("https://evil.example/demo.xbplugin")
+        self.assertFalse(started["ok"])
+        self.assertEqual(self.service.download_jobs(), [])
 
     def test_fetch_market_accepts_nonebot2_style_json5(self):
         self.settings.set(
