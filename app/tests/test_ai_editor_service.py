@@ -335,7 +335,7 @@ def test_tool_error_is_returned_to_model_and_no_partial_save() -> None:
     assert result["project"] is None
     assert editor.saved == 0
     assert result["actions"][0]["ok"] is False
-    assert "片段不存在" in result["actions"][0]["error"]
+    assert "找不到片段" in result["actions"][0]["error"]
 
 
 def test_inspect_vst3_exposes_parameters() -> None:
@@ -1037,3 +1037,143 @@ def test_real_editor_save_and_undo_round_trip_for_one_ai_turn() -> None:
     redone = editor.redo("edt_ai")
     assert redone is not None
     assert redone["tracks"][0]["effects"][0]["type"] == "compressor"
+
+
+# ---- 工具调用的健壮性与新工具 ----
+
+def make_ctx(project: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {
+        "project": copy.deepcopy(project or make_project()),
+        "project_id": "edt_ai",
+        "dirty": False,
+        "actions": [],
+    }
+
+
+def make_duck_project() -> dict[str, Any]:
+    project = make_project()
+    project["tracks"].insert(
+        0,
+        {
+            "id": "trk_music",
+            "name": "伴奏",
+            "type": "bgm",
+            "volume": 1.0,
+            "mute": False,
+            "locked": False,
+            "effects": [],
+            "metadata": {},
+            "clips": [
+                {
+                    "id": "clp_music",
+                    "name": "伴奏",
+                    "start": 0.0,
+                    "end": 8.0,
+                    "offset": 0.0,
+                    "volume": 1.0,
+                    "mute": False,
+                    "locked": False,
+                    "fade_in": 0.0,
+                    "fade_out": 0.0,
+                    "channel": "stereo",
+                    "time_stretch": 1.0,
+                    "file": r"C:\audio\music.wav",
+                    "effects": [],
+                    "volume_envelope": [],
+                    "metadata": {},
+                }
+            ],
+        },
+    )
+    return project
+
+
+def test_commands_accept_aliases_names_and_units() -> None:
+    service, _, _, _ = make_service([])
+    ctx = make_ctx()
+    result = service._execute_tool(
+        "apply_editor_commands",
+        {
+            "commands": [
+                {"action": "fade", "clip": "主歌", "fade_in": "1.5 s", "fade_out": 2},
+                {"action": "set_volume", "track": "人声", "volume": "0.8"},
+            ]
+        },
+        ctx,
+    )
+    assert result["ok"] is True, result
+    track = ctx["project"]["tracks"][0]
+    assert track["volume"] == 0.8
+    assert track["clips"][0]["fade_in"] == 1.5
+    assert track["clips"][0]["fade_out"] == 2.0
+
+
+def test_unknown_clip_returns_candidates_for_self_correction() -> None:
+    service, _, _, _ = make_service([])
+    ctx = make_ctx()
+    result = service._execute_tool(
+        "apply_editor_commands",
+        {"commands": [{"action": "update_clip", "clip": "不存在", "volume": 0.1}]},
+        ctx,
+    )
+    assert result["ok"] is False
+    assert "找不到片段" in result["error"]
+    assert result.get("hint")
+    assert [item["name"] for item in result.get("candidates", [])] == ["主歌"]
+
+
+def test_apply_vocal_preset_adds_chain_and_skips_existing() -> None:
+    service, _, _, _ = make_service([])
+    ctx = make_ctx()
+    first = service._execute_tool(
+        "apply_vocal_preset", {"scope": "track", "id": "人声", "preset": "pop"}, ctx
+    )
+    assert first["ok"] is True, first
+    types = [effect["type"] for effect in ctx["project"]["tracks"][0]["effects"]]
+    assert types[0] == "highpass"
+    assert "compressor" in types and "limiter" in types
+    assert len(types) == 5
+
+    second = service._execute_tool(
+        "apply_vocal_preset", {"scope": "track", "id": "人声", "preset": "pop"}, ctx
+    )
+    assert second["ok"] is True
+    assert second["added"] == []
+    assert len(ctx["project"]["tracks"][0]["effects"]) == 5
+
+
+def test_duck_music_writes_envelope_over_vocal_regions() -> None:
+    service, _, _, _ = make_service([])
+    ctx = make_ctx(make_duck_project())
+    result = service._execute_tool(
+        "duck_music",
+        {"music_track_id": "伴奏", "vocal_track_id": "人声", "amount_db": -6},
+        ctx,
+    )
+    assert result["ok"] is True, result
+    clip = ctx["project"]["tracks"][0]["clips"][0]
+    envelope = clip["volume_envelope"]
+    assert envelope
+    assert min(point["volume"] for point in envelope) < 0.6
+    # 人声从 0 秒就开始，没有前置恢复段：包络一开始就是压低值。
+    assert envelope[0]["volume"] < 0.6
+    assert [point["time"] for point in envelope] == sorted(point["time"] for point in envelope)
+
+
+def test_normalize_loudness_uses_measured_lufs() -> None:
+    service, _, _, _ = make_service([])
+    ctx = make_ctx()
+    service._tool_analyze = lambda args, context: {  # type: ignore[method-assign]
+        "ok": True,
+        "loudness": {"integrated_lufs": -20.0},
+    }
+    result = service._execute_tool(
+        "normalize_loudness", {"scope": "track", "id": "人声", "target_lufs": -14}, ctx
+    )
+    assert result["ok"] is True, result
+    effects = ctx["project"]["tracks"][0]["effects"]
+    gain = next(effect for effect in effects if effect["type"] == "gain")
+    assert abs(gain["params"]["gain_db"] - 6.0) < 0.01
+    assert result["before_lufs"] == -20.0
+    assert result["after_lufs"] == -14.0
+

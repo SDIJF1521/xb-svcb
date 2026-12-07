@@ -1680,6 +1680,9 @@ Object.assign(enExtraPhrases, {
     'This is an instrument plugin and cannot be added to an effect chain',
   'VST3 插件没有音频输入/输出，无法作为效果器':
     'The VST3 plugin has no audio input/output and cannot be used as an effect',
+  '把当前人声响度标准化到 -14 LUFS': 'Normalize the current vocal to -14 LUFS',
+  '人声出现时自动压低伴奏（避让 6 dB）': 'Duck the backing by 6 dB whenever the vocal plays',
+  '给当前人声套用流行风格的润色预设': 'Apply the pop vocal polish preset to the current vocal',
   '平衡人声和伴奏的响度': 'Balance vocal and backing loudness',
   '给当前人声加压缩和一点混响': 'Add compression and a little reverb to the current vocal',
   '分析当前片段的响度和静音': 'Analyze the current clip’s loudness and silence',
@@ -1878,6 +1881,9 @@ Object.assign(jaExtraPhrases, {
     'これは楽器プラグインのため、エフェクトチェーンには追加できません',
   'VST3 插件没有音频输入/输出，无法作为效果器':
     'この VST3 プラグインには音声入力/出力がないため、エフェクトとして使用できません',
+  '把当前人声响度标准化到 -14 LUFS': '現在のボーカルを -14 LUFS にそろえる',
+  '人声出现时自动压低伴奏（避让 6 dB）': 'ボーカルが入ると伴奏を 6 dB 下げる（ダッキング）',
+  '给当前人声套用流行风格的润色预设': '現在のボーカルにポップ向けの音作りプリセットを適用',
   '平衡人声和伴奏的响度': 'ボーカルと伴奏のラウドネスを揃える',
   '给当前人声加压缩和一点混响': '現在のボーカルにコンプレッションと軽いリバーブをかける',
   '分析当前片段的响度和静音': '現在のクリップのラウドネスと無音を分析',
@@ -2865,3 +2871,4 @@ export function translateDynamicPhrase(source: string, locale: 'en-US' | 'ja-JP'
   }
   return undefined
 }
+

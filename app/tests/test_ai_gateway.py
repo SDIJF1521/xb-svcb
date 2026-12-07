@@ -437,3 +437,52 @@ def test_secret_codec_roundtrip_and_masking() -> None:
     assert codec.unprotect(protected) == secret
     assert codec.unprotect("legacy-plain-key") == "legacy-plain-key"
     assert codec.describe()["scheme"] in {"windows-dpapi-user", "base64-fallback"}
+
+
+def test_parse_tool_arguments_repairs_common_model_output() -> None:
+    from infrastructure.ai_gateway import parse_tool_arguments
+
+    assert parse_tool_arguments({"a": 1}) == {"a": 1}
+    assert parse_tool_arguments('{"a": 1}') == {"a": 1}
+    # ```json 围栏 + 前后说明文字
+    assert parse_tool_arguments('```json\n{"commands": []}\n```') == {"commands": []}
+    assert parse_tool_arguments('好的，参数如下：{"volume": 0.8} 请执行') == {"volume": 0.8}
+    # 尾逗号
+    assert parse_tool_arguments('{"a": 1,}') == {"a": 1}
+    # 完全解析不了时留给上层报错
+    assert "__invalid_json__" in parse_tool_arguments("not json at all")
+
+
+def test_gateway_uses_repaired_tool_arguments() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": "",
+                            "tool_calls": [
+                                {
+                                    "id": "call_1",
+                                    "function": {
+                                        "name": "get_editor_state",
+                                        "arguments": '```json\n{"include_clips": false}\n```',
+                                    },
+                                }
+                            ],
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ],
+                "usage": {},
+            },
+        )
+
+    result = gateway(handler).chat(
+        deepseek_connection(),
+        "system",
+        [{"role": "user", "content": "hi"}],
+        [{"name": "get_editor_state", "description": "x", "parameters": {"type": "object"}}],
+    )
+    assert result["tool_calls"][0]["arguments"] == {"include_clips": False}

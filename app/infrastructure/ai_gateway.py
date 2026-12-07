@@ -88,6 +88,46 @@ def _supports_gemini_thinking(model: str) -> bool:
     return "gemini-2.5" in value or "gemini-3" in value
 
 
+_FENCE_RE = re.compile(r"^```(?:json|JSON)?\s*|\s*```$", re.M)
+_TRAILING_COMMA_RE = re.compile(r",(\s*[}\]])")
+
+
+def parse_tool_arguments(raw: Any) -> dict[str, Any]:
+    """把模型返回的工具参数尽量解析成对象。
+
+    各家模型偶尔会返回带 ```json 围栏、前后说明文字、尾逗号甚至单引号的
+    「JSON」，直接 json.loads 失败会让一次工具调用白白作废。这里做几层容错，
+    仍然失败时才交给上层回一条可自纠的错误。
+    """
+    if isinstance(raw, dict):
+        return raw
+    if not isinstance(raw, str):
+        return {}
+    text = raw.strip()
+    if not text:
+        return {}
+    try:
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, dict) else {}
+    except json.JSONDecodeError:
+        pass
+    # 去掉 ```json 围栏和围栏外的说明文字，只保留最外层大括号。
+    cleaned = _FENCE_RE.sub("", text).strip()
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start >= 0 and end > start:
+        cleaned = cleaned[start : end + 1]
+    candidates = [cleaned, _TRAILING_COMMA_RE.sub(r"\1", cleaned)]
+    for candidate in candidates:
+        try:
+            parsed = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+    return {"__invalid_json__": raw}
+
+
 def _merge_url(base: str, suffix: str) -> str:
     root = str(base or "").strip().rstrip("/")
     if not root:
@@ -381,10 +421,7 @@ class AiGateway:
                 function = call.get("function") if isinstance(call.get("function"), dict) else {}
                 arguments = function.get("arguments")
                 if isinstance(arguments, str):
-                    try:
-                        parsed = json.loads(arguments or "{}")
-                    except json.JSONDecodeError:
-                        parsed = {"__invalid_json__": arguments}
+                    parsed = parse_tool_arguments(arguments)
                 elif isinstance(arguments, dict):
                     parsed = arguments
                 else:
@@ -630,10 +667,7 @@ class AiGateway:
                 if isinstance(function_call, dict):
                     arguments = function_call.get("args")
                     if isinstance(arguments, str):
-                        try:
-                            arguments = json.loads(arguments)
-                        except json.JSONDecodeError:
-                            arguments = {"__invalid_json__": arguments}
+                        arguments = parse_tool_arguments(arguments)
                     tool_calls.append(
                         {
                             "id": f"gemini_call_{len(tool_calls)}",
