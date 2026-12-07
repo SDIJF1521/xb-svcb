@@ -123,6 +123,7 @@
               >
                 <el-icon><component :is="action.ok ? CircleCheck : Warning" /></el-icon>
                 {{ action.summary }}
+                <i v-if="!action.ok && action.error" class="ai-action-reason">{{ action.error }}</i>
               </span>
             </div>
             <div v-if="item.choice" class="ai-choice-card">
@@ -832,6 +833,11 @@ function makeTurnId() {
   return `turn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
 }
 
+function makeSessionId() {
+  // 先在前端生成会话 ID：首轮请求返回前用户也可能点「停止」，后端必须能按这个 ID 定位本轮。
+  return `ais_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`
+}
+
 async function refreshProgress(turnId: string) {
   try {
     const next = await api.getAiChatProgress(turnId)
@@ -885,6 +891,8 @@ async function send(textOverride?: string) {
   ) return
   const targetProjectId = String(props.project.id || '')
   if (textOverride === undefined) input.value = ''
+  const activeSessionId = sessionId.value || makeSessionId()
+  if (!sessionId.value) rememberSession(activeSessionId)
   busy.value = true
   stopping.value = false
   const turnId = makeTurnId()
@@ -901,7 +909,7 @@ async function send(textOverride?: string) {
     const result = await api.aiEditorChat({
       project_id: targetProjectId,
       message: text,
-      session_id: sessionId.value,
+      session_id: activeSessionId,
       connection_id: activeConnection.value?.id || '',
       model: model.value,
       turn_id: turnId,
@@ -918,7 +926,12 @@ async function send(textOverride?: string) {
     } else if (result.project) {
       ElMessage.warning(t('AI 已完成原工程的修改，当前工程已切换，请回到原工程查看。'))
     }
-    if (!result.ok && result.error) ElMessage.error(t(result.error))
+    if (result.cancelled) {
+      // 停止是用户主动操作，不是失败：只提示已停止，不弹错误。
+      ElMessage.info(t('已停止本轮 AI 操作'))
+    } else if (!result.ok && result.error) {
+      ElMessage.error(t(result.error))
+    }
     if (!result.session_id) {
       messages.value = [
         ...messages.value,
@@ -951,10 +964,15 @@ async function send(textOverride?: string) {
 }
 
 async function stop() {
-  if (!sessionId.value || stopping.value) return
+  if (stopping.value) return
   stopping.value = true
+  const activeSessionId = sessionId.value
+  if (!activeSessionId) {
+    stopping.value = false
+    return
+  }
   try {
-    await api.cancelAiChat(sessionId.value)
+    await api.cancelAiChat(activeSessionId)
   } catch {
     // 即使取消失败，当前请求返回后也会结束。
   }
@@ -1694,6 +1712,19 @@ function openDocs() {
 }
 .ai-action.failed :deep(svg) {
   color: var(--el-color-danger);
+}
+/* 失败动作直接带上原因，避免只看到「…失败」却不知道哪里失败。 */
+.ai-action-reason {
+  display: inline-block;
+  max-width: 320px;
+  margin-left: 2px;
+  overflow: hidden;
+  color: color-mix(in srgb, var(--el-color-danger) 72%, var(--xb-muted));
+  font-size: 9.5px;
+  font-style: normal;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
 }
 .thinking {
   display: inline-flex;

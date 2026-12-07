@@ -58,6 +58,7 @@ const phaseLabel = computed(() => {
   if (props.phase === 'waiting') return t('等待选择')
   if (props.phase === 'done') return t('已完成')
   if (props.phase === 'error') return t('失败')
+  if (props.phase === 'cancelled') return t('已停止')
   if (props.phase === 'tool') return t('执行中')
   return t('思考中')
 })
@@ -160,6 +161,10 @@ onMounted(() => {
 }
 .ai-task-live-dot.waiting {
   background: var(--el-color-warning);
+}
+.ai-task-live-dot.cancelled {
+  background: var(--xb-muted);
+  animation: none;
 }
 .ai-task-list {
   display: grid;

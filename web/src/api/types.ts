@@ -1881,6 +1881,7 @@ export interface AiChatPayload {
 export interface AiChatResult {
   ok: boolean
   code?: string
+  cancelled?: boolean
   error?: string
   session_id?: string
   message?: string

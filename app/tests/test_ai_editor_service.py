@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 import json
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -1177,3 +1179,164 @@ def test_normalize_loudness_uses_measured_lufs() -> None:
     assert result["before_lufs"] == -20.0
     assert result["after_lufs"] == -14.0
 
+
+# ---- analyze_audio 的目标解析与停止响应 ----
+
+class FakeRendered:
+    """渲染结果的最小替身：分析只用到 .exists() / .name，不必真的落盘。"""
+
+    name = "clip.wav"
+
+    def exists(self) -> bool:
+        return True
+
+
+class RenderedEditor(FakeEditor):
+    """带渲染能力的假编辑器：把分析目标视为一个已存在的 WAV 文件。"""
+
+    def __init__(self, project: dict[str, Any], rendered: Any = None) -> None:
+        super().__init__(project)
+        self.rendered = rendered if rendered is not None else FakeRendered()
+        self.render_calls: list[tuple[str, str]] = []
+
+    def render_clip(self, project_id: str, clip_id: str, fmt: str = "wav", *, cache: bool = False):
+        self.render_calls.append(("clip", clip_id))
+        return self.rendered
+
+    def render_track(self, project_id: str, track_id: str, fmt: str = "wav"):
+        self.render_calls.append(("track", track_id))
+        return self.rendered
+
+
+class FakeFfmpeg:
+    """只有探测成功、响度测量抛异常，用来验证单阶段失败不会拖垮整次分析。"""
+
+    def probe_audio(self, src: Path) -> dict[str, Any]:
+        return {"format": "wav", "duration": 8.0, "sample_rate": 44100, "channels": 2}
+
+    def measure_loudness(self, src: Path) -> dict[str, Any]:
+        raise RuntimeError("loudnorm 崩溃")
+
+    def measure_audio_stats(self, src: Path) -> dict[str, Any]:
+        return {"ok": True, "rms_db": -18.0}
+
+    def detect_silences(
+        self,
+        src: Path,
+        start: float = 0.0,
+        end: float | None = None,
+        noise_db: float = -40.0,
+        min_duration: float = 0.3,
+    ) -> list[dict[str, float]]:
+        return [{"start": 0.0, "end": 1.0, "duration": 1.0}]
+
+
+def make_analyze_service(editor: FakeEditor) -> AiEditorService:
+    service = AiEditorService(
+        editor,
+        MemorySettings(),
+        FakeGateway([]),
+        SecretCodec(),
+        plugins=FakePlugins(),
+        ffmpeg=FakeFfmpeg(),
+    )
+    service.save_connection({"provider": "deepseek", "api_key": "sk-test", "model": "deepseek-chat"})
+    return service
+
+
+def test_analyze_accepts_clip_name_and_id_aliases() -> None:
+    editor = RenderedEditor(make_project())
+    service = make_analyze_service(editor)
+    ctx = make_ctx()
+
+    # 名称：工具描述里允许「也可直接写名称」，实现必须真的解析。
+    by_name = service._execute_tool(
+        "analyze_audio", {"scope": "clip", "id": "主歌", "include_pitch": False}, ctx
+    )
+    assert by_name["ok"] is True, by_name
+    assert by_name["clip"]["id"] == "clp_1"
+    assert editor.render_calls[-1] == ("clip", "clp_1")
+
+    # 模型常把 id 写成 clip_id / target_id，并且可能漏写 scope。
+    by_alias = service._execute_tool(
+        "analyze_audio", {"clip_id": "clp_1", "include_pitch": False}, ctx
+    )
+    assert by_alias["ok"] is True, by_alias
+    assert by_alias["clip"]["id"] == "clp_1"
+
+    by_target = service._execute_tool(
+        "analyze_audio", {"scope": "track", "target_id": "人声", "include_pitch": False}, ctx
+    )
+    assert by_target["ok"] is True, by_target
+    assert by_target["track"]["id"] == "trk_1"
+
+
+def test_analyze_returns_candidates_and_survives_stage_failure() -> None:
+    service = make_analyze_service(RenderedEditor(make_project()))
+    ctx = make_ctx()
+
+    missing = service._execute_tool(
+        "analyze_audio", {"scope": "clip", "id": "不存在", "include_pitch": False}, ctx
+    )
+    assert missing["ok"] is False
+    assert "找不到片段" in missing["error"]
+    assert missing["hint"]
+    assert [item["name"] for item in missing["candidates"]] == ["主歌"]
+
+    # 响度测量抛异常时仍然返回其余指标，并把原因放进 warnings。
+    partial = service._execute_tool(
+        "analyze_audio", {"scope": "clip", "id": "clp_1", "include_pitch": False}, ctx
+    )
+    assert partial["ok"] is True, partial
+    assert partial["format"]["duration"] == 8.0
+    assert partial["silence"]["total_seconds"] == 1.0
+    assert any("测量响度失败" in item for item in partial["warnings"])
+
+    empty = service._execute_tool("analyze_audio", {"scope": "clip"}, ctx)
+    assert empty["ok"] is False
+    assert empty["hint"]
+
+
+def test_stop_returns_immediately_while_model_request_is_running() -> None:
+    class SlowGateway(FakeGateway):
+        def __init__(self) -> None:
+            super().__init__([])
+            self.started = threading.Event()
+            self.release = threading.Event()
+
+        def chat(self, connection, system, messages, tools, *, max_tokens=4096):
+            self.started.set()
+            self.release.wait(10)
+            return {"text": "迟到的回答", "tool_calls": [], "usage": {}}
+
+    editor = FakeEditor(make_project())
+    gateway = SlowGateway()
+    service = AiEditorService(editor, MemorySettings(), gateway, SecretCodec(), plugins=FakePlugins())
+    service.save_connection({"provider": "deepseek", "api_key": "sk-test", "model": "deepseek-chat"})
+    outcome: dict[str, Any] = {}
+
+    def run_chat() -> None:
+        outcome.update(service.chat("edt_ai", "分析一下", session_id="s-stop"))
+
+    worker = threading.Thread(target=run_chat)
+    worker.start()
+    try:
+        assert gateway.started.wait(5)
+        clicked_at = time.monotonic()
+        service.cancel("s-stop")
+        worker.join(3)
+        assert not worker.is_alive(), "停止后本轮请求仍在等待模型返回"
+        assert time.monotonic() - clicked_at < 1.5
+    finally:
+        gateway.release.set()
+        worker.join(5)
+
+    assert outcome["ok"] is False
+    assert outcome.get("cancelled") is True
+    assert "停止" in outcome["error"]
+    assert outcome["actions"] == []
+    assert editor.saved == 0
+    history = service._sessions["s-stop"]["ui"]
+    assert history[-1]["activity_phase"] == "cancelled"
+    assert history[-1].get("cancelled") is True
+    assert not history[-1].get("error")

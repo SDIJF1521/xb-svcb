@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -233,8 +234,11 @@ class VocalEnhancementProcessor:
             raise RuntimeError(f"音频分析输入不存在: {source}")
         if not self.available:
             raise RuntimeError("AI 人声修复环境未就绪")
-        with tempfile.TemporaryDirectory(prefix="xb-vocal-analysis-") as raw_temp:
-            result_file = Path(raw_temp) / "profile.json"
+        # Windows 上杀毒软件/索引器仍可能短暂占用子进程写出的 JSON，TemporaryDirectory
+        # 清理失败会抛 PermissionError，把已经算好的结果一起丢掉；这里自己清理并忽略失败。
+        raw_temp = Path(tempfile.mkdtemp(prefix="xb-vocal-analysis-"))
+        try:
+            result_file = raw_temp / "profile.json"
             cmd = [
                 str(config.VOCAL_ENHANCEMENT_PYTHON),
                 str(config.VOCAL_ENHANCEMENT_WORKER),
@@ -266,6 +270,8 @@ class VocalEnhancementProcessor:
                 raw = json.loads(result_file.read_text(encoding="utf-8"))
             except (OSError, ValueError) as exc:
                 raise RuntimeError("音频频谱/音域分析结果损坏") from exc
+        finally:
+            shutil.rmtree(raw_temp, ignore_errors=True)
         return {
             str(key): value
             for key, value in raw.items()

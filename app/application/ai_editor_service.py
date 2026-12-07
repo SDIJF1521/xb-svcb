@@ -18,13 +18,14 @@ import copy
 import hashlib
 import json
 import math
+import queue
 import re
 import threading
 import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from application.audio_editor_service import AudioEditorService
 from application.model_service import ModelService
@@ -851,6 +852,41 @@ class AiEditorService:
                 self._cancelled.add(session_id)
         return {"ok": True}
 
+    def _gateway_chat(
+        self,
+        session_id: str,
+        connection: dict[str, Any],
+        system: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        reasoning_effort: str,
+    ) -> dict[str, Any]:
+        """调用模型网关，并在等待模型返回期间响应「停止」。
+
+        网关用的是同步 HTTP 客户端，请求本身无法从另一条线程中断；把调用放到后台线程后，
+        主线程每 0.2 秒检查一次取消标记，用户点停止就能立刻结束本轮（后台请求返回后丢弃）。
+        """
+        box: queue.Queue[tuple[str, Any]] = queue.Queue(maxsize=1)
+
+        def worker() -> None:
+            try:
+                extra = {"reasoning_effort": reasoning_effort} if reasoning_effort else {}
+                box.put(("ok", self._gateway.chat(connection, system, messages, tools, **extra)))
+            except BaseException as exc:  # noqa: BLE001 - 在调用线程重新抛出，保留原始异常类型
+                box.put(("error", exc))
+
+        threading.Thread(target=worker, name="ai-editor-gateway", daemon=True).start()
+        while True:
+            try:
+                kind, payload = box.get(timeout=0.2)
+            except queue.Empty:
+                if self._is_cancelled(session_id):
+                    raise AiEditorError("已停止本轮 AI 操作", "cancelled") from None
+                continue
+            if kind == "error":
+                raise payload
+            return payload
+
     def _session(self, session_id: str, project_id: str) -> dict[str, Any]:
         with self._lock:
             session = self._sessions.get(session_id) if session_id else None
@@ -1083,12 +1119,13 @@ class AiEditorService:
                     raise AiEditorError("已停止本轮 AI 操作", "cancelled")
                 self._progress_update(turn_id, phase="thinking")
                 think_task = self._task_add(turn_id, "思考")
-                response = self._gateway.chat(
+                response = self._gateway_chat(
+                    str(session["id"]),
                     connection,
                     system,
                     self._context_messages(session["messages"]),
                     tools,
-                    **({"reasoning_effort": reasoning_effort} if reasoning_effort else {}),
+                    reasoning_effort,
                 )
                 usage = response.get("usage") if isinstance(response.get("usage"), dict) else {}
                 for key in usage_total:
@@ -1105,6 +1142,9 @@ class AiEditorService:
                 )
                 self._task_update(turn_id, planned_task, "done")
                 calls = response.get("tool_calls") if isinstance(response.get("tool_calls"), list) else []
+                # 停止请求可能正好在模型返回时到达：没有 tool_call 时直接结束，不再继续追问模型。
+                if not calls and self._is_cancelled(str(session["id"])):
+                    raise AiEditorError("已停止本轮 AI 操作", "cancelled")
                 if not calls:
                     need_edit = bool(previous_choice and not mutated and not allow_no_edit)
                     need_plugin = bool(
@@ -1158,7 +1198,11 @@ class AiEditorService:
                         output=self._tool_log(name, arguments),
                     )
                     if cancelled_now:
-                        result = {"ok": False, "error": "用户已停止本轮 AI 操作。"}
+                        result = {
+                            "ok": False,
+                            "cancelled": True,
+                            "error": "用户已停止本轮 AI 操作。",
+                        }
                     elif "__invalid_json__" in arguments:
                         result = {
                             "ok": False,
@@ -1176,8 +1220,10 @@ class AiEditorService:
                         }
                     )
                     action = self._action_record(name, arguments, result)
-                    actions.append(action)
-                    ctx["actions"].append(action)
+                    # 被停止跳过的工具只补 tool 结果保证会话结构合法，不作为失败动作展示。
+                    if not result.get("cancelled"):
+                        actions.append(action)
+                        ctx["actions"].append(action)
                     if result.get("ok", True) and name in _MUTATING_TOOLS:
                         mutated = True
                     if result.get("ok", True) and result.get("plugin_changed"):
@@ -1327,7 +1373,13 @@ class AiEditorService:
             if pending_choice:
                 result["choice"] = pending_choice
             return result
-        except (AiEditorError, EditorCommandError) as exc:
+        except AiEditorError as exc:
+            if exc.code == "cancelled":
+                return self._finish_cancelled(
+                    session, ctx, actions, usage_total, connection, turn_id, str(exc)
+                )
+            error_text = str(exc)
+        except EditorCommandError as exc:
             error_text = str(exc)
         except Exception as exc:  # 网关/网络/工具异常统一转成用户可读错误
             error_text = f"{type(exc).__name__}: {exc}"
@@ -1353,6 +1405,53 @@ class AiEditorService:
             "ok": False,
             "session_id": session["id"],
             "error": error_text or "AI 操作失败",
+            "actions": actions,
+            "project": self._result_project(ctx),
+            "usage": usage_total,
+            "connection_id": connection.get("id"),
+            "model": connection.get("model"),
+            "turn_id": turn_id,
+        }
+
+    def _finish_cancelled(
+        self,
+        session: dict[str, Any],
+        ctx: dict[str, Any],
+        actions: list[dict[str, Any]],
+        usage_total: dict[str, int],
+        connection: dict[str, Any],
+        turn_id: str,
+        message: str,
+    ) -> dict[str, Any]:
+        """把「用户停止」当成本轮的正常结束：不报错，也不提交未保存的工作副本。"""
+        text = message or "已停止本轮 AI 操作"
+        if ctx["dirty"] and not ctx["committed"]:
+            ctx["dirty"] = False
+        task_id = self._task_add(turn_id, "已停止")
+        self._task_update(turn_id, task_id, "done")
+        self._progress_update(turn_id, phase="cancelled", text=text, error="")
+        session["ui"].append(
+            {
+                "role": "assistant",
+                "content": text,
+                "actions": actions,
+                "activities": self._ui_tasks(turn_id),
+                "activity_phase": "cancelled",
+                "cancelled": True,
+                "at": _now(),
+            }
+        )
+        session["updated_at"] = _now()
+        session["actions"] = [*(session.get("actions") or []), *actions[-40:]][-200:]
+        session["usage"]["input_tokens"] += usage_total["input_tokens"]
+        session["usage"]["output_tokens"] += usage_total["output_tokens"]
+        session["usage"]["total_tokens"] += usage_total["total_tokens"]
+        return {
+            "ok": False,
+            "cancelled": True,
+            "session_id": session["id"],
+            "error": text,
+            "message": text,
             "actions": actions,
             "project": self._result_project(ctx),
             "usage": usage_total,
@@ -2837,21 +2936,47 @@ class AiEditorService:
 
     def _tool_analyze(self, args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
         scope = _text(args.get("scope"), 20).lower()
-        target_id = _text(args.get("id"), 200)
+        # 模型常把目标写成 clip_id / track_id / target_id / name；这里统一接受，
+        # 否则一个字段名写错就会让整次分析失败（还会被重试成两条相同的失败记录）。
+        target_id = _text(
+            args.get("id")
+            or args.get("target_id")
+            or args.get("clip_id")
+            or args.get("track_id")
+            or args.get("name"),
+            200,
+        )
         if ctx["dirty"]:
             self._commit(ctx)
+        if scope not in {"clip", "track"}:
+            scope = self._infer_analyze_scope(ctx, scope, target_id)
+        if not target_id:
+            return {
+                "ok": False,
+                "error": "缺少要分析的片段或音轨",
+                "hint": (
+                    'analyze_audio 需要 {"scope":"clip|track","id":"片段或音轨 ID（也可写名称）"}；'
+                    "先调用 get_editor_state 或参考本轮上下文里的选中目标。"
+                ),
+            }
+        warnings: list[str] = []
         if scope == "clip":
+            target_id, error = self._resolve_clip(ctx["project"], target_id)
+            if error:
+                return {"ok": False, **error}
             track, clip = find_clip(ctx["project"], target_id)
             if not track or not clip:
-                return {"ok": False, "error": "片段不存在"}
-            rendered = self._editor.render_clip(ctx["project_id"], target_id, "wav", cache=True)
+                return {"ok": False, "error": f"片段不存在：{target_id}"}
+            rendered, render_error = self._render_for_analysis(
+                lambda: self._editor.render_clip(ctx["project_id"], target_id, "wav", cache=True)
+            )
             info = {
                 "clip": {
                     "id": clip.get("id"),
                     "name": clip.get("name"),
                     "start": clip.get("start"),
                     "end": clip.get("end"),
-                    "duration": round(float(clip.get("end") or 0) - float(clip.get("start") or 0), 3),
+                    "duration": self._clip_span(clip),
                     "offset": clip.get("offset"),
                     "volume": clip.get("volume"),
                     "mute": clip.get("mute"),
@@ -2869,18 +2994,23 @@ class AiEditorService:
                     if isinstance(effect, dict)
                 ],
             }
-        elif scope == "track":
+        else:
+            target_id, error = self._resolve_track(ctx["project"], target_id)
+            if error:
+                return {"ok": False, **error}
             track = find_track(ctx["project"], target_id)
             if not track:
-                return {"ok": False, "error": "音轨不存在"}
-            rendered = self._editor.render_track(ctx["project_id"], target_id, "wav")
+                return {"ok": False, "error": f"音轨不存在：{target_id}"}
+            rendered, render_error = self._render_for_analysis(
+                lambda: self._editor.render_track(ctx["project_id"], target_id, "wav")
+            )
             clips = [
                 {
                     "id": clip.get("id"),
                     "name": clip.get("name"),
                     "start": clip.get("start"),
                     "end": clip.get("end"),
-                    "duration": round(float(clip.get("end") or 0) - float(clip.get("start") or 0), 3),
+                    "duration": self._clip_span(clip),
                     "offset": clip.get("offset"),
                     "volume": clip.get("volume"),
                     "mute": clip.get("mute"),
@@ -2911,24 +3041,43 @@ class AiEditorService:
                     if isinstance(effect, dict)
                 ],
             }
-        else:
-            return {"ok": False, "error": "scope 必须是 clip 或 track"}
         if not rendered or not rendered.exists():
-            return {"ok": False, "error": "渲染失败，无法分析音频", **info}
+            reason = render_error or "渲染没有产出音频文件"
+            return {
+                "ok": False,
+                "error": f"渲染失败，无法分析音频：{reason}",
+                "hint": "确认片段源文件还在原路径；如果效果链里有打不开的 VST3，先旁通插件再分析。",
+                **info,
+            }
         result: dict[str, Any] = {"ok": True, **info, "rendered_file": rendered.name}
         if self._ffmpeg is not None:
-            probe = self._ffmpeg.probe_audio(rendered)
+            probe = self._guard_measure(warnings, "读取音频信息", lambda: self._ffmpeg.probe_audio(rendered), {})
             result["format"] = probe
-            loudness = self._ffmpeg.measure_loudness(rendered)
+            loudness = self._guard_measure(
+                warnings, "测量响度", lambda: self._ffmpeg.measure_loudness(rendered), {}
+            )
             result["loudness"] = loudness
+            if isinstance(loudness, dict) and loudness.get("ok") is False:
+                warnings.append("响度测量不可用（ffmpeg 未就绪或音频近乎静音）")
             stats_reader = getattr(self._ffmpeg, "measure_audio_stats", None)
             if callable(stats_reader):
-                result["stats"] = stats_reader(rendered)
-            duration = float(probe.get("duration") or 0.0)
-            silences = self._ffmpeg.detect_silences(rendered, 0.0, duration or None, -40.0, 0.3)
+                stats = self._guard_measure(
+                    warnings, "测量统计指标", lambda: stats_reader(rendered), {}
+                )
+                result["stats"] = stats
+                if isinstance(stats, dict) and stats.get("ok") is False:
+                    warnings.append("统计指标测量不完整")
+            duration = float(probe.get("duration") or 0.0) if isinstance(probe, dict) else 0.0
+            silences = self._guard_measure(
+                warnings,
+                "检测静音区间",
+                lambda: self._ffmpeg.detect_silences(rendered, 0.0, duration or None, -40.0, 0.3),
+                [],
+            )
             silence_total = sum(
                 max(0.0, float(item.get("end") or 0) - float(item.get("start") or 0))
                 for item in silences
+                if isinstance(item, dict)
             )
             result["silence"] = {
                 "total_seconds": round(silence_total, 2),
@@ -2936,14 +3085,77 @@ class AiEditorService:
                 "intervals": silences[:30],
                 "interval_count": len(silences),
             }
-        if args.get("include_pitch") is not False:
-            profile = self._voice_profile(rendered)
-            if profile.get("ok"):
+        if self._include_pitch(args.get("include_pitch")):
+            # F0/音域要跑单独的人声分析子进程：失败只降级成一条说明，不能让整次响度分析失败。
+            profile = self._guard_measure(
+                warnings, "分析 F0/音域", lambda: self._voice_profile(rendered), {}
+            )
+            if isinstance(profile, dict) and profile.get("ok"):
                 result["pitch"] = self._pitch_summary(profile)
                 result["pitch"]["source"] = "F0/音域分析"
+                if not result["pitch"].get("ok"):
+                    warnings.append(str(result["pitch"].get("error") or "未检测到稳定的浊音基频"))
             else:
-                result["pitch"] = {"ok": False, "error": str(profile.get("error") or "F0 分析失败")}
+                error_text = str(
+                    (profile.get("error") if isinstance(profile, dict) else "") or "F0 分析失败"
+                )
+                result["pitch"] = {"ok": False, "error": error_text}
+                warnings.append(error_text)
+        if warnings:
+            result["warnings"] = warnings
         return result
+
+    @staticmethod
+    def _clip_span(clip: dict[str, Any]) -> float:
+        try:
+            return round(float(clip.get("end") or 0) - float(clip.get("start") or 0), 3)
+        except (TypeError, ValueError):
+            return 0.0
+
+    @staticmethod
+    def _include_pitch(value: Any) -> bool:
+        if value is False:
+            return False
+        if isinstance(value, str) and value.strip().lower() in {"false", "0", "no", "off"}:
+            return False
+        return True
+
+    @staticmethod
+    def _guard_measure(
+        warnings: list[str],
+        label: str,
+        callback: Callable[[], Any],
+        default: Any,
+    ) -> Any:
+        """单个测量阶段失败时记录原因并返回默认值，避免整次分析一起失败。"""
+        try:
+            return callback()
+        except Exception as exc:  # noqa: BLE001 - 测量失败要降级成提示，而不是抛给模型
+            warnings.append(f"{label}失败：{type(exc).__name__}: {exc}")
+            return default
+
+    @staticmethod
+    def _render_for_analysis(render: Callable[[], Any]) -> tuple[Any, str]:
+        try:
+            return render(), ""
+        except Exception as exc:  # noqa: BLE001 - 渲染是外部能力，失败原因要原样返回
+            return None, f"{type(exc).__name__}: {exc}"
+
+    def _infer_analyze_scope(self, ctx: dict[str, Any], scope: str, target_id: str) -> str:
+        if scope == "track":
+            return "track"
+        if scope == "clip":
+            return "clip"
+        selection = ctx.get("context", {}).get("selection") if isinstance(ctx.get("context"), dict) else {}
+        kind = str(selection.get("kind") or "") if isinstance(selection, dict) else ""
+        if kind in {"clip", "track"}:
+            return kind
+        track, clip = find_clip(ctx["project"], target_id) if target_id else (None, None)
+        if clip:
+            return "clip"
+        if target_id and find_track(ctx["project"], target_id):
+            return "track"
+        return "clip"
 
     def _tool_commands(self, args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
         commands = args.get("commands")
