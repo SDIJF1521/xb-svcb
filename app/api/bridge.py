@@ -1283,6 +1283,10 @@ class Api:
         path = self._editor.render(project_id, fmt)
         return str(path) if path else ""
 
+    def clear_editor_cache(self) -> dict[str, Any]:
+        """清空编辑器渲染/波形缓存（工程与源音频不受影响）。"""
+        return self._editor.clear_cache()
+
     def import_editor_project_to_works(
         self, project_id: str, fmt: str = "wav"
     ) -> dict[str, Any]:

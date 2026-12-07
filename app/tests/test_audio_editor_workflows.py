@@ -547,13 +547,31 @@ class AudioEditorWorkflowTests(unittest.TestCase):
             nested_file.write_bytes(b"audio")
             cache_root.mkdir(parents=True)
             owned_cache = cache_root / "project-1_render.wav"
-            other_cache = cache_root / "project-10_render.wav"
-            owned_cache.write_bytes(b"owned")
-            other_cache.write_bytes(b"other")
+            # 另一个仍存在的工程的缓存（内容哈希命名，靠归属索引识别）。
+            kept_project = root / "kept.wav"
+            kept_project.write_bytes(b"kept")
+            shared_cache = cache_root / "bus_track_000_ffffffffffffffffffffffff.wav"
+            owned_bus = cache_root / "bus_track_000_aaaaaaaaaaaaaaaaaaaaaaaa.wav"
+            (cache_root / "cache-owners.json").write_text(
+                json.dumps(
+                    {
+                        shared_cache.name: "project-2",
+                        owned_bus.name: "project-1",
+                        owned_bus.name + ".juce-request.json": "project-1",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            shared_cache.write_bytes(b"other")
+            owned_bus.write_bytes(b"owned-bus")
+            (cache_root / (owned_bus.name + ".juce-request.json")).write_bytes(b"{}")
             outside = root / "original.wav"
             outside.write_bytes(b"original")
             service, repo, _ = self.make_service(root)
             repo.add(self.project(outside))
+            kept = self.project(kept_project)
+            kept["id"] = "project-2"
+            repo.add(kept)
 
             with (
                 patch("application.audio_editor_service.config.EDITOR_DIR", editor_root),
@@ -565,7 +583,8 @@ class AudioEditorWorkflowTests(unittest.TestCase):
             self.assertIsNone(repo.get("project-1"))
             self.assertFalse(project_dir.exists())
             self.assertFalse(owned_cache.exists())
-            self.assertTrue(other_cache.exists())
+            self.assertFalse(owned_bus.exists())
+            self.assertTrue(shared_cache.exists())
             self.assertTrue(outside.exists())
 
     def test_ai_enhance_clip_uses_original_song_reference_and_keeps_timeline(self) -> None:
@@ -614,6 +633,9 @@ class AudioEditorWorkflowTests(unittest.TestCase):
             cache_root.mkdir(parents=True)
             (cache_root / "aud_shared.mp3").write_bytes(b"shared")
             (cache_root / "wf_shared.wav").write_bytes(b"waveform")
+            # 内容哈希命名的效果总线：文件名里没有工程 ID，删除最后一个工程时也必须清掉。
+            (cache_root / "bus_track_fx_0123456789abcdef01234567_busfx00.wav").write_bytes(b"bus")
+            (cache_root / "bus_track_fx_0123456789abcdef01234567_busfx00.wav.juce-request.json").write_bytes(b"{}")
             source = root / "source.wav"
             source.write_bytes(b"audio")
             service, repo, _ = self.make_service(root)

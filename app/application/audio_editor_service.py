@@ -335,7 +335,7 @@ class AudioEditorService:
             self._repo.remove(stored_id)
         except OSError:
             return False
-        self._cleanup_editor_cache_after_remove()
+        self._cleanup_editor_cache_after_remove(stored_id)
         return True
 
     def _cleanup_orphan_project_dirs(self) -> None:
@@ -359,32 +359,105 @@ class AudioEditorService:
         except (OSError, RuntimeError):
             return
 
-    def _cleanup_editor_cache_after_remove(self) -> None:
-        """删除无工程所有者的编辑器缓存；最后一个工程删除时清空整个缓存目录。"""
+    def _cleanup_editor_cache_after_remove(self, project_id: str = "") -> None:
+        """删除工程后清理它产生过的渲染缓存。
+
+        缓存文件按内容哈希命名（``bus_*`` / ``wf_*`` / ``aud_*``），文件名里没有
+        工程 ID，只能靠渲染时登记的归属索引找回。最后一个工程被删除时，整个
+        缓存目录都属于已删除工程，直接清空。
+        """
         try:
             cache_root = self._cache_root().resolve()
-            if not cache_root.exists():
-                return
-            remaining = {str(item.get("id") or "") for item in self._repo.all()}
-            for candidate in list(cache_root.iterdir()):
-                # 带工程 ID 的渲染缓存可以在删除对应工程时安全识别。
-                if any(candidate.name.startswith(f"{project_id}_") for project_id in remaining if project_id):
-                    continue
-                if remaining and not candidate.name.startswith("edt_"):
-                    continue
-                if not remaining and not candidate.name.startswith(
-                    ("aud_", "wf_", "fx_", "plugin_", "juce_", "edt_")
-                ):
-                    continue
-                resolved = candidate.resolve()
-                if resolved.parent != cache_root:
-                    continue
-                if candidate.is_symlink() or candidate.is_file():
-                    candidate.unlink()
-                elif candidate.is_dir():
-                    shutil.rmtree(candidate)
         except (OSError, RuntimeError):
             return
+        if not cache_root.exists():
+            return
+        try:
+            remaining = {str(item.get("id") or "") for item in self._repo.all() if item.get("id")}
+        except (OSError, RuntimeError):
+            remaining = set()
+        if not remaining:
+            self.clear_cache()
+            return
+        names: list[str] = []
+        try:
+            names = self._render.release_cache(project_id) if project_id else []
+        except (OSError, RuntimeError, ValueError):
+            names = []
+        if project_id:
+            # 旧版本没有登记归属，只能按 ``<工程ID>_`` 前缀兜底。
+            try:
+                names.extend(
+                    entry.name
+                    for entry in cache_root.iterdir()
+                    if entry.name.startswith(f"{project_id}_")
+                )
+            except OSError:
+                pass
+        for name in dict.fromkeys(names):
+            candidate = cache_root / name
+            try:
+                resolved = candidate.resolve()
+            except (OSError, RuntimeError):
+                continue
+            if resolved.parent != cache_root:
+                continue
+            targets = [candidate]
+            # 效果总线的旁路请求文件跟着 wav 一起删。
+            if name.endswith(".wav"):
+                targets.append(cache_root / f"{name}.juce-request.json")
+            for target in targets:
+                try:
+                    if target.is_symlink() or target.is_file():
+                        target.unlink()
+                    elif target.is_dir():
+                        shutil.rmtree(target)
+                except OSError:
+                    continue
+
+    def clear_cache(self) -> dict[str, Any]:
+        """清空编辑器渲染/波形缓存（工程与源音频不受影响，缓存会按需重建）。"""
+        try:
+            cache_root = self._cache_root().resolve()
+        except (OSError, RuntimeError):
+            return {"ok": False, "error": "缓存目录不可用", "freed": 0}
+        freed = 0
+        removed = 0
+        if cache_root.exists():
+            try:
+                entries = list(cache_root.iterdir())
+            except OSError:
+                entries = []
+            for entry in entries:
+                try:
+                    if entry.resolve().parent != cache_root:
+                        continue
+                except (OSError, RuntimeError):
+                    continue
+                size = self._entry_size(entry)
+                try:
+                    if entry.is_symlink() or entry.is_file():
+                        entry.unlink()
+                    elif entry.is_dir():
+                        shutil.rmtree(entry)
+                    else:
+                        continue
+                except OSError:
+                    continue
+                freed += size
+                removed += 1
+        return {"ok": True, "freed": freed, "removed": removed}
+
+    @staticmethod
+    def _entry_size(entry: Path) -> int:
+        try:
+            if entry.is_file():
+                return entry.stat().st_size
+            if entry.is_dir():
+                return sum(p.stat().st_size for p in entry.rglob("*") if p.is_file())
+        except OSError:
+            return 0
+        return 0
 
     def set_ui_locale(self, locale: str) -> None:
         """记录界面语言：新建工程时自动生成的音轨名按它落库。"""
@@ -1640,7 +1713,11 @@ class AudioEditorService:
                     history = history[-self._HISTORY_LIMIT :]
                 cleaned["history"] = history
                 cleaned["future"] = [] if push_history else list(current.get("future", []) or [])
-                self._repo.update(project_id, cleaned)
+                if not self._repo.update(project_id, cleaned):
+                    # 读取与写入之间记录消失（并发写/文件被短暂占用）：补一条新记录，
+                    # 而不是让仓储把整张表覆盖成空表。
+                    cleaned["created_at"] = cleaned.get("created_at") or self._now()
+                    self._repo.add(cleaned)
             else:
                 now = cleaned.get("created_at") or self._now()
                 cleaned["created_at"] = now
