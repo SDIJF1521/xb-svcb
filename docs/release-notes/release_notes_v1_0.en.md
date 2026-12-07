@@ -13,14 +13,16 @@
 
 </div>
 
-> **In one line:** v1.0 adds a built-in AI audio editing assistant (multi-provider, tool calls, undoable, VST3 stays adjustable), an upgraded plugin system with automatically managed per-plugin environments and a theme-aware SDK, plus low-memory PyMSS separation, Audio Editor timeline performance, a same-window startup animation, API tray mode and RVC environment checks.
+> **In one line:** v1.0 adds a built-in AI audio editing assistant (multi-provider, tool calls, undoable, VST3 stays adjustable), an upgraded plugin system with automatically managed per-plugin environments and a theme-aware SDK, plus a marketplace-driven Plugin Center (default index, search and paging, mirror fallback, download progress), low-memory PyMSS separation, Audio Editor timeline performance with safer project storage, a same-window startup animation, API tray mode and RVC environment checks.
 
 ## ✨ Highlights
 
 | Area | What changed |
 | :--- | :--- |
 | 🤖 **AI editing assistant** | New: conversational editing of clips/tracks/roles/effect chains • multiple providers and API keys • task stream • choice cards • per-turn undo • human/AI conflict protection |
+| 🛠️ **Robust tool calls** | Argument repair (code fences, trailing commas, units, booleans) • target lookup by name • command aliases • new loudness-normalize, ducking and vocal-preset tools |
 | 🎛️ **VST3 parameter mapping** | The host samples 9 normalized points per parameter; AI uses `map_vst3_parameters` to map Hz/dB/Q/enum labels instead of calculating normalized values |
+| 🛒 **Plugin Center** | Default marketplace works out of the box • search and paging for both marketplace and installed lists • three-tab layout • drag-and-drop bundle install • automatic mirror fallback on unreliable networks • download progress in Transfers |
 | 🧩 **Plugin system and SDK** | Per-plugin venvs for Python/hybrid plugins • automatic dependency installation and checks • rollback on upgrade failure and environment cleanup on uninstall • live host theme variables |
 | 🧠 **Low-memory separation** | PyMSS automatically retries with smaller chunks when memory is short (485100 → 264600 → 176400); chunk/batch size can be pinned with environment variables |
 | ⚡ **Editor performance** | One SVG waveform per clip, playhead outside Vue reactivity, pointer events coalesced per frame, undo snapshots without waveform-cache copies |
@@ -68,6 +70,21 @@ AI can only call a fixed tool set. Every change lands in `AudioEditorService` an
 - **Non-destructive**: only the current editor project JSON changes. VST3 stays an effect node and is never baked into source audio. Deleting clips/tracks only removes project references.
 - **Improved intent recognition**: requests to listen, keep the current project, pause or make no changes are recognized as analysis-only/no-edit intent, reducing accidental project changes when the user only wants an explanation or preview.
 
+### Tool-call robustness
+
+- **Argument cleanup**: ` ```json ` fences, surrounding prose and trailing commas returned by models are repaired in the gateway first; the OpenAI-compatible and Gemini paths share the same logic, so a valid action is no longer lost to a formatting slip.
+- **Command tolerance**: numbers accept unit suffixes such as `"1.5 s"`, `"-1.5 dB"` or `"250 Hz"`; booleans accept `"true" / "否" / "开"`; `clip_ids` accepts a comma-separated string.
+- **Target lookup**: `track_id`, `clip_id`, `role_id` and `effect_id` may be plain names (for example “伴奏” or “主歌”), matched by ID → exact name → unique substring; ambiguous matches return a candidate list so the model can correct itself in one step.
+- **Command aliases**: intuitive spellings such as `set_volume`, `mute_track`, `rename_clip`, `fade` or `trim_clip` are mapped to the canonical commands, cutting “unknown action” round trips.
+- **Actionable errors**: every error carries a `hint` and candidate targets, so the model can recover instead of failing the whole turn.
+
+### One-call mixing tools
+
+- **`normalize_loudness`**: measures EBU R128 integrated loudness and adds/updates a `gain` effect toward the target (default -14 LUFS, max ±12 dB per call), returning before/after values; an existing `gain` effect is updated instead of stacked.
+- **`duck_music`**: writes a volume envelope on the backing track over vocal regions (default -6 dB, adjustable attack/release); boundary duplicates are resolved in favour of ducking so the duck actually takes effect.
+- **`apply_vocal_preset`**: one call applies a full vocal chain (high-pass → EQ → compressor → limiter, plus reverb for ballads) with pop / rap / ballad / podcast presets; existing effects of the same type are skipped instead of stacked.
+- The system prompt now routes “loudness imbalance → normalize”, “vocal buried → duck”, “vocal needs polish → preset”, so the model no longer hand-builds long command lists.
+
 ## 🎛️ VST3 Parameters and Fallback
 
 - The native JUCE host `inspect` now returns 9 normalized samples (0, 1/8 … 1) plus display text for each parameter.
@@ -110,6 +127,16 @@ set XB_PYMSS_BATCH_SIZE=1
 - Tray menu, tooltip and notification balloon follow the UI language; stopping the API restores a hidden window; the API page shows a tray-mode hint while running.
 - If the tray icon cannot be created (for example, Explorer is unavailable), normal close is restored so the window cannot get stuck hidden.
 
+## 🛒 Plugin Center and Marketplace
+
+- **Default marketplace out of the box**: the default index is `https://raw.githubusercontent.com/SDIJF1521/xb-svcb-mall-index/master/market.json`; leaving the field empty uses it, and a custom address or **Restore default marketplace** is one click away.
+- **Works on unreliable networks**: index fetches and bundle downloads retry in order — direct → `ghproxy.net` / `gh-proxy.com` / `ghfast.top` → jsDelivr (index only). Mirrors only change the transport path; content still comes from the same GitHub URL, and hosts outside the allow-list are rejected. Self-hosted proxies can be added with `XB_GITHUB_PROXY`.
+- **Search and paging**: both the marketplace and the installed list support keyword search (name / ID / author / version / tag), 12/24/48 items per page and independent pagination; changing the query or page size returns to page 1, and shrinking lists clamp the page number.
+- **Tabbed layout**: the Plugin Center is split into Marketplace / Installed / Install from bundle tabs, so each screen does one thing; the index address lives in a collapsible **Marketplace settings** panel that opens automatically and shows the failure reason plus attempted addresses when a refresh fails.
+- **Bundle install**: a dedicated drop zone and file picker for `.xbplugin` / `.zip` (≤ 20 MB per bundle), refreshing the list after install.
+- **Download progress**: marketplace plugins download as background jobs with an inline progress bar on the card (size and percentage), and the same job appears in the header **Transfers** panel; the installed list refreshes on completion or failure.
+- **No stale results**: a failed marketplace refresh clears the list and shows the error instead of presenting the previous result as the new one.
+
 ## 🧩 Plugin System and SDK
 
 - **Independent environment per plugin**: the Python 3.12 bootstrap creates a dedicated venv for every Python/hybrid plugin, installs its requirements and runs `pip check`. Plugins do not share `site-packages` with other plugins or the AI environment.
@@ -139,6 +166,8 @@ set XB_PYMSS_BATCH_SIZE=1
 - The AI panel no longer passes a reactive playhead into the timeline, renders only comment nodes while closed, and loads models/balance only when opened.
 - The VST3 host cleans up stale plugin-window sessions on startup and exit, synchronizes old window state and prevents duplicate opens, fixing plugin windows stuck behind old sessions.
 - VST3 state synchronization merges only the matching effect's parameters instead of replacing the whole project, preserving other effects and manual edits while reusing the save lock.
+- Fixed a hazard that could wipe the whole editor project list: write paths no longer treat a temporarily unreadable file as an empty table, `ListRepository.update()` no longer rewrites the table when the target record is missing, and every write keeps a `.bak` copy. Concurrent AI and manual saves no longer overwrite each other.
+- Deleting an editor project now removes the render caches it produced (including content-hash-named `bus_*` effect buses and their `.juce-request.json` sidecars); deleting the last project clears `editor/cache` entirely instead of leaving gigabytes of orphaned stems.
 
 ## 🧱 Architecture and Docs
 
@@ -158,3 +187,5 @@ set XB_PYMSS_BATCH_SIZE=1
 - If the installer reports incomplete RVC dependencies, run `setup_env.bat --only rvc`; if the log shows missing offline wheels, set `XB_WHEELHOUSE_STRICT=0` to fall back to online PyPI.
 - Installing dependencies for Python/hybrid plugins may require network access. If an existing plugin reports a missing environment or changed dependencies, reinstall the same plugin ID to rebuild its environment. To repair the host bootstrap environment, run `setup_env.bat --only plugins`.
 - Uninstalling removes the plugin's code, configuration data and dedicated environment, so back up important data first. An isolated venv separates dependencies, not security boundaries: Python plugins still run with the current user's permissions. Only install plugins from sources you trust.
+
+
