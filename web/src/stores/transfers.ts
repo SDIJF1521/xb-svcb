@@ -34,7 +34,10 @@ export const useTransfersStore = defineStore('transfers', () => {
         for (const j of jobs.value) {
           if (j.status === 'running') settled.delete(j.key)
           if (j.status === 'done' && !settled.has(j.key)) {
-            if (j.kind === 'download') await useModelsStore().load()
+            // 只有模型下载完成才需要刷新本地模型列表；插件包等任务跳过。
+            if (j.kind === 'download' && j.phase !== 'plugin-download') {
+              await useModelsStore().load()
+            }
             settled.add(j.key)
           }
           if (j.status === 'failed') settled.add(j.key)

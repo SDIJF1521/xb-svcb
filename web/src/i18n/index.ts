@@ -199,6 +199,44 @@ const enPhrases: Record<string, string> = {
   '安装本地插件包': 'Install Local Plugin Package', '开发目录': 'Development Directory', '已安装插件': 'Installed Plugins',
   '插件运行中': 'Plugins running', '插件已暂停': 'Plugins paused', '官方': 'Official', '市场': 'Marketplace',
   '暂无说明': 'No description', '未知作者': 'Unknown author', '安装': 'Install', '仅索引': 'Index only', '卸载': 'Uninstall',
+  '管理本机插件、浏览商城并安装插件包': 'Manage local plugins, browse the marketplace and install bundles',
+  '插件功能已开启': 'Plugin runtime on', '插件功能已关闭': 'Plugin runtime off',
+  '插件运行时已启用': 'Plugin runtime is enabled', '插件运行时处于关闭状态': 'Plugin runtime is disabled',
+  '插件商城': 'Plugin Marketplace', '商城索引': 'Marketplace index', '刷新商城': 'Refresh marketplace',
+  '保存地址': 'Save address', '恢复默认商城': 'Restore default marketplace', '默认商城': 'Default marketplace',
+  '兼容 NoneBot2 风格 plugins.json5 索引，可自定义地址': 'Compatible with NoneBot2-style plugins.json5 indexes; custom address supported',
+  '商城插件': 'Marketplace plugins', '搜索并安装社区插件': 'Search and install community plugins',
+  '搜索插件：名称 / ID / 作者 / 标签': 'Search plugins: name / ID / author / tag',
+  '正在读取商城…': 'Loading marketplace…', '已安装': 'Installed', '重新安装': 'Reinstall',
+  '镜像加速': 'Mirror', '直连': 'Direct',
+  '部分网络访问 GitHub 会被 DNS 污染；拉取索引与下载插件包都会自动按「直连 → 镜像 → jsDelivr」重试。':
+    'Some networks cannot resolve GitHub reliably; index fetches and bundle downloads retry automatically (direct → mirror → jsDelivr).',
+  '没有匹配的商城插件': 'No matching marketplace plugins', '商城中还没有插件': 'The marketplace has no plugins yet',
+  '换个关键词试试，或清空搜索框。': 'Try another keyword, or clear the search box.',
+  '可以检查上方索引地址，或把插件包拖到下面的「插件包安装」。':
+    'Check the index address above, or drop a plugin bundle into “Install from bundle” below.',
+  '搜索已安装：名称 / ID / 作者': 'Search installed plugins: name / ID / author',
+  '没有匹配的已安装插件': 'No matching installed plugins', '尚未安装任何插件': 'No plugins installed yet',
+  '清空搜索框查看全部。': 'Clear the search box to see everything.',
+  '从上方商城安装，或用下面的插件包安装。': 'Install from the marketplace above, or use the bundle installer below.',
+  '插件包安装': 'Install from bundle', '用本地 .xbplugin / .zip 插件包安装或覆盖更新':
+    'Install or update from a local .xbplugin / .zip bundle',
+  '把插件包拖到这里，或': 'Drop a bundle here, or', '选择文件': 'Choose file',
+  '单包最大 20 MB；Python / 混合插件会在数据目录创建独立虚拟环境。':
+    'Up to 20 MB per bundle; Python / hybrid plugins get their own virtual environment in the data directory.',
+  '插件目录': 'Plugin directory', '运行环境目录': 'Runtime directory',
+  '商城中没有可安装的插件': 'The marketplace has no installable plugins',
+  '商城地址无效': 'Invalid marketplace address', '保存商城地址失败': 'Failed to save the marketplace address',
+  '商城加载失败': 'Failed to load the marketplace', '该商城条目没有提供可安装的插件包':
+    'This marketplace entry provides no installable bundle',
+  '安装商城插件失败': 'Failed to install the marketplace plugin',
+  '商城设置': 'Marketplace settings', '尚未读取商城索引': 'Marketplace index not loaded yet',
+  '每个插件都需要单独授权后才能运行；卸载会删除插件文件与独立环境。':
+    'Every plugin needs its own authorization before it runs; uninstalling removes its files and environment.',
+  '展开「商城设置」检查索引地址，或到「插件包安装」用本地文件安装。':
+    'Open “Marketplace settings” to check the index address, or install a local file from “Install from bundle”.',
+  '到「插件商城」安装，或用「插件包安装」导入本地文件。':
+    'Install from “Marketplace”, or import a local file from “Install from bundle”.',
   '主题': 'Theme', '自定义主题': 'Custom Theme', '背景与粒子': 'Background & Particles', '添加背景': 'Add Background',
   '更换背景': 'Change Background', '背景遮罩': 'Background Overlay', '动态粒子': 'Animated Particles',
   '粒子数量': 'Particle Count', '粒子大小': 'Particle Size', '恢复默认': 'Restore Default', '更换头像': 'Change Avatar',
@@ -354,6 +392,44 @@ const jaPhrases: Record<string, string> = {
   '安装本地插件包': 'ローカルプラグインをインストール', '开发目录': '開発ディレクトリ', '已安装插件': 'インストール済みプラグイン',
   '插件运行中': 'プラグイン稼働中', '插件已暂停': 'プラグイン停止中', '官方': '公式', '市场': 'マーケット',
   '暂无说明': '説明なし', '未知作者': '作者不明', '安装': 'インストール', '仅索引': 'インデックスのみ', '卸载': 'アンインストール',
+  '管理本机插件、浏览商城并安装插件包': 'ローカルプラグインの管理・マーケットの閲覧・プラグインのインストール',
+  '插件功能已开启': 'プラグイン機能オン', '插件功能已关闭': 'プラグイン機能オフ',
+  '插件运行时已启用': 'プラグイン実行環境は有効です', '插件运行时处于关闭状态': 'プラグイン実行環境は停止中です',
+  '插件商城': 'プラグインマーケット', '商城索引': 'マーケットインデックス', '刷新商城': 'マーケットを更新',
+  '保存地址': 'アドレスを保存', '恢复默认商城': '既定のマーケットに戻す', '默认商城': '既定のマーケット',
+  '兼容 NoneBot2 风格 plugins.json5 索引，可自定义地址': 'NoneBot2 形式の plugins.json5 インデックスに対応（アドレス変更可）',
+  '商城插件': 'マーケットのプラグイン', '搜索并安装社区插件': 'コミュニティプラグインを検索してインストール',
+  '搜索插件：名称 / ID / 作者 / 标签': 'プラグイン検索：名前 / ID / 作者 / タグ',
+  '正在读取商城…': 'マーケットを読み込み中…', '已安装': 'インストール済み', '重新安装': '再インストール',
+  '镜像加速': 'ミラー経由', '直连': '直結',
+  '部分网络访问 GitHub 会被 DNS 污染；拉取索引与下载插件包都会自动按「直连 → 镜像 → jsDelivr」重试。':
+    '一部のネットワークでは GitHub が DNS 汚染されます。インデックス取得とパッケージ取得は「直結 → ミラー → jsDelivr」の順に自動で再試行します。',
+  '没有匹配的商城插件': '一致するプラグインがありません', '商城中还没有插件': 'マーケットにプラグインがまだありません',
+  '换个关键词试试，或清空搜索框。': '別のキーワードを試すか、検索欄をクリアしてください。',
+  '可以检查上方索引地址，或把插件包拖到下面的「插件包安装」。':
+    '上のインデックスアドレスを確認するか、下の「パッケージからインストール」にドロップしてください。',
+  '搜索已安装：名称 / ID / 作者': 'インストール済みを検索：名前 / ID / 作者',
+  '没有匹配的已安装插件': '一致するインストール済みプラグインがありません', '尚未安装任何插件': 'プラグインはまだインストールされていません',
+  '清空搜索框查看全部。': '検索欄をクリアするとすべて表示されます。',
+  '从上方商城安装，或用下面的插件包安装。': '上のマーケットからインストールするか、下のパッケージからインストールしてください。',
+  '插件包安装': 'パッケージからインストール', '用本地 .xbplugin / .zip 插件包安装或覆盖更新':
+    'ローカルの .xbplugin / .zip パッケージでインストールまたは更新します',
+  '把插件包拖到这里，或': 'ここにパッケージをドロップ、または', '选择文件': 'ファイルを選択',
+  '单包最大 20 MB；Python / 混合插件会在数据目录创建独立虚拟环境。':
+    '1 パッケージ最大 20 MB。Python / ハイブリッドプラグインはデータフォルダーに専用の仮想環境を作成します。',
+  '插件目录': 'プラグインフォルダー', '运行环境目录': '実行環境フォルダー',
+  '商城中没有可安装的插件': 'インストール可能なプラグインがありません',
+  '商城地址无效': 'マーケットアドレスが不正です', '保存商城地址失败': 'マーケットアドレスの保存に失敗しました',
+  '商城加载失败': 'マーケットの読み込みに失敗しました', '该商城条目没有提供可安装的插件包':
+    'このマーケット項目にはインストール可能なパッケージがありません',
+  '安装商城插件失败': 'マーケットのプラグインのインストールに失敗しました',
+  '商城设置': 'マーケット設定', '尚未读取商城索引': 'マーケットインデックスは未取得です',
+  '每个插件都需要单独授权后才能运行；卸载会删除插件文件与独立环境。':
+    '各プラグインは個別に許可しないと実行されません。アンインストールするとファイルと専用環境も削除されます。',
+  '展开「商城设置」检查索引地址，或到「插件包安装」用本地文件安装。':
+    '「マーケット設定」でインデックスアドレスを確認するか、「パッケージからインストール」でローカルファイルを使ってください。',
+  '到「插件商城」安装，或用「插件包安装」导入本地文件。':
+    '「プラグインマーケット」からインストールするか、「パッケージからインストール」でローカルファイルを読み込んでください。',
   '主题': 'テーマ', '自定义主题': 'カスタムテーマ', '背景与粒子': '背景とパーティクル', '添加背景': '背景を追加', '更换背景': '背景を変更',
   '背景遮罩': '背景オーバーレイ', '动态粒子': 'アニメーション粒子', '粒子数量': '粒子数', '粒子大小': '粒子サイズ',
   '恢复默认': 'デフォルトに戻す', '更换头像': 'アバターを変更', '昵称': 'ニックネーム', '消息': 'メッセージ',

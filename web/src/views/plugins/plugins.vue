@@ -1,86 +1,140 @@
-<template>
-  <div class="page">
-    <div class="page-head">
-      <div class="heading-wrap">
-        <div class="heading-icon"><el-icon><Grid /></el-icon></div>
-        <div><p class="eyebrow">// EXTENSIONS / WORKSPACE</p><h1>{{ translateUiText('插件中心') }}</h1><p class="page-sub">{{ translateUiText('扩展翻唱流程，安装用户页面，把工作台变成你的工作台') }}</p></div>
-      </div>
-      <div class="master-control" :class="{ active: enabled }"><el-tag :type="enabled ? 'success' : 'warning'" effect="light">{{ translateUiText(enabled ? '插件运行中' : '插件已暂停') }}</el-tag><el-switch v-model="enabled" :loading="saving" inline-prompt :active-text="translateUiText('开')" :inactive-text="translateUiText('关')" @change="saveEnabled" /></div>
-    </div>
-
-    <div class="status-banner" :class="{ active: enabled }"><div class="status-mark"><el-icon><CircleCheck /></el-icon></div><div class="status-copy"><strong>{{ translateUiText(enabled ? '扩展能力已接入当前工作流' : '扩展能力当前处于暂停状态') }}</strong><span>{{ translateUiText(enabled ? '已授权的插件页面和翻唱钩子可以正常使用。' : '开启后仍需单独启用每个插件，现有翻唱流程不会受到影响。') }}</span></div><span class="status-count">{{ plugins.length }} {{ translateUiText('个已安装') }}</span></div>
-
-    <section class="settings glass" data-guide="plugin-settings">
-      <div class="section-head">
-        <div class="section-title"><span class="section-kicker">01</span><div><h2>{{ translateUiText('插件功能') }}</h2><p>{{ translateUiText('控制扩展运行环境与市场来源') }}</p></div></div>
-      </div>
-      <p class="security">{{ translateUiText(status.security) }}</p>
-      <div class="market-row">
-        <label for="market-url">{{ translateUiText('插件市场索引') }}</label>
-        <el-input id="market-url" v-model="marketUrl" placeholder="https://raw.githubusercontent.com/<owner>/<repo>/<branch>/assets/plugins.json5" @change="saveMarket" />
-        <el-button :loading="marketLoading" @click="loadMarket">{{ translateUiText('刷新市场') }}</el-button>
-      </div>
-      <div class="local-row">
-        <el-button class="install-btn" :loading="localInstalling" @click="installLocal"><el-icon><Upload /></el-icon>{{ translateUiText('安装本地插件包') }}</el-button><input ref="pluginFileInput" class="plugin-file-input" type="file" accept=".xbplugin,.zip,application/zip" @change="installSelectedLocal">
-        <span class="dev-path"><span>{{ translateUiText('开发目录') }}</span><code>{{ status.development_dir || translateUiText('加载中…') }}</code></span>
-      </div>
-      <p class="environment-note">{{ translateUiText('Python/混合插件安装时会自动创建独立虚拟环境并安装声明的依赖；卸载时会一并移除。') }}<br><code>{{ status.environment_dir }}</code></p>
-    </section>
-
-    <section v-if="market.length" class="section" data-guide="plugin-market">
-      <div class="section-head"><div class="section-title"><span class="section-kicker">02</span><div><h2>{{ translateUiText('插件市场') }}</h2><p>{{ translateUiText('兼容 NoneBot2 风格 plugins.json5 索引') }}</p></div></div><span class="section-note">NONEBOT2 / GITHUB JSON5</span></div>
-      <div class="plugin-grid">
-        <article v-for="item in market" :key="item.id" class="plugin-card glass">
-          <div class="plugin-title"><div class="plugin-identity"><div class="plugin-avatar market"><el-icon><Grid /></el-icon></div><div><h3>{{ item.name }}</h3><span>{{ marketSubtitle(item) }}</span></div></div><span class="tag">{{ translateUiText(item.is_official ? '官方' : '市场') }}</span></div>
-          <p>{{ item.description || translateUiText('暂无说明') }}</p>
-          <div v-if="item.tags?.length" class="market-tags"><el-tag v-for="tag in item.tags" :key="tag.label" size="small" effect="plain">{{ tag.label }}</el-tag></div>
-          <footer><span class="author">{{ item.author || item.project_link || translateUiText('未知作者') }}</span><el-button size="small" :disabled="!item.bundle_url" :loading="installingMarketUrl === item.bundle_url" @click="installMarket(item.bundle_url || '')">{{ translateUiText(item.bundle_url ? '安装' : '仅索引') }} <el-icon><ArrowRight /></el-icon></el-button></footer>
-        </article>
-      </div>
-    </section>
-
-    <section class="section" data-guide="plugin-installed">
-      <div class="section-head"><div class="section-title"><span class="section-kicker">03</span><div><h2>{{ translateUiText('已安装插件') }}</h2><p>{{ translateUiText('每个插件都需要单独授权后才能运行') }}</p></div></div><span class="section-note">LOCAL RUNTIME</span></div>
-      <div v-if="plugins.length" class="plugin-grid">
-        <article v-for="plugin in plugins" :key="plugin.id" class="plugin-card glass">
-          <div class="plugin-title"><div class="plugin-identity"><div class="plugin-avatar" :class="plugin.runtime"><el-icon><component :is="plugin.runtime === 'frontend' ? Grid : Cpu" /></el-icon></div><div><h3>{{ plugin.name }}</h3><span>{{ plugin.id }} · v{{ plugin.version }}</span></div></div><el-switch :model-value="plugin.enabled" :disabled="plugin.runtime_status?.ready === false && !plugin.enabled" inline-prompt :active-text="translateUiText('开')" :inactive-text="translateUiText('关')" @change="togglePlugin(plugin, $event)" /></div>
-          <div class="runtime-row"><span class="runtime-tag" :class="plugin.runtime">{{ translateUiText(runtimeLabel(plugin.runtime)) }}</span><span v-if="plugin.runtime_status?.managed" class="environment-tag" :class="{ ready: plugin.runtime_status.ready }" :title="plugin.runtime_status.path">{{ translateUiText(environmentLabel(plugin)) }}</span><span v-if="plugin.permissions.length" class="permission-text">{{ translateUiText(permissionSummary(plugin.permissions)) }}</span></div>
-          <div v-if="pluginError(plugin)" class="plugin-error" :title="pluginError(plugin)"><el-icon><WarningFilled /></el-icon><span>{{ pluginError(plugin) }}</span></div>
-          <p>{{ plugin.description || translateUiText('暂无说明') }}</p>
-          <footer>
-            <span class="author">{{ plugin.author || translateUiText('未知作者') }}</span>
-            <span class="card-actions"><el-button v-if="plugin.pages.length || plugin.frontend?.entry" size="small" :disabled="!enabled || !plugin.enabled" @click="openPlugin(plugin)">{{ translateUiText('打开') }}</el-button><el-button size="small" type="danger" plain :loading="removingPluginId === plugin.id" :disabled="Boolean(removingPluginId)" @click="removePlugin(plugin.id)">{{ translateUiText('卸载') }}</el-button></span>
-          </footer>
-        </article>
-      </div>
-      <div v-else class="empty glass">{{ translateUiText('尚未安装插件。可从 GitHub 市场安装，或选择本地') }} <code>.xbplugin</code> {{ translateUiText('包。') }}</div>
-    </section>
-  </div>
-</template>
-
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, markRaw, onMounted, ref, watch } from 'vue'
 import 'element-plus/es/components/notification/style/css'
 import 'element-plus/es/components/message-box/style/css'
 import { ElMessageBox, ElNotification } from 'element-plus'
-import { ArrowRight, CircleCheck, Cpu, Grid, Upload, WarningFilled } from '@element-plus/icons-vue'
+import {
+  ArrowRight,
+  CircleCheck,
+  Cpu,
+  Grid,
+  Refresh,
+  Search,
+  Setting,
+  Shop,
+  Upload,
+  WarningFilled,
+} from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
-import { api, type PluginInfo, type PluginInstallResult, type PluginMarketItem, type PluginStatus } from '@/api'
+import { api, type HubJob, type PluginInfo, type PluginInstallResult, type PluginMarketItem, type PluginStatus } from '@/api'
 import { translateUiText } from '@/i18n'
+import { useTransfersStore } from '@/stores/transfers'
+import {
+  filterInstalledPlugins,
+  filterMarketItems,
+  pageSlice,
+} from '@/utils/pluginCatalog'
 
 defineOptions({ name: 'PluginsPage' })
 const router = useRouter()
-const status = ref<PluginStatus>({ enabled: false, market_url: '', development_dir: '', environment_dir: '', security: '' })
+const transfers = useTransfersStore()
+
+const status = ref<PluginStatus>({
+  enabled: false,
+  market_url: '',
+  market_default: '',
+  market_custom: false,
+  mirrors: [],
+  development_dir: '',
+  environment_dir: '',
+  security: '',
+})
 const enabled = ref(false)
 const marketUrl = ref('')
 const plugins = ref<PluginInfo[]>([])
 const market = ref<PluginMarketItem[]>([])
 const saving = ref(false)
+const savingMarket = ref(false)
 const marketLoading = ref(false)
 const localInstalling = ref(false)
-const installingMarketUrl = ref('')
 const removingPluginId = ref('')
 const pluginFileInput = ref<HTMLInputElement | null>(null)
+
+// 市场加载状态：失败时清空列表并留下原因，避免旧数据冒充新结果。
+const marketError = ref('')
+const marketSource = ref('')
+const marketMirrored = ref(false)
+const marketFetchedAt = ref('')
+
+// 搜索与分页（市场 / 已安装各一套）。
+const marketQuery = ref('')
+const marketPage = ref(1)
+const marketPageSize = ref(12)
+const installedQuery = ref('')
+const installedPage = ref(1)
+const installedPageSize = ref(12)
+const dragActive = ref(false)
+const PAGE_SIZES = [12, 24, 48]
+
+// 分页签：一屏只展示一件事（商城 / 已安装 / 插件包），避免整页堆叠。
+type PluginTab = 'market' | 'installed' | 'bundle'
+const TAB_STORAGE_KEY = 'xb-plugins-tab'
+function readStoredTab(): PluginTab {
+  try {
+    const saved = localStorage.getItem(TAB_STORAGE_KEY)
+    if (saved === 'market' || saved === 'installed' || saved === 'bundle') return saved
+  } catch {
+    /* 隐私模式下 localStorage 可能不可用 */
+  }
+  return 'market'
+}
+const activeTab = ref<PluginTab>(readStoredTab())
+watch(activeTab, (tab) => {
+  try {
+    localStorage.setItem(TAB_STORAGE_KEY, tab)
+  } catch {
+    /* ignore */
+  }
+})
+const tabs = computed(() => [
+  { id: 'market' as const, label: '插件商城', icon: markRaw(Shop), count: market.value.length },
+  { id: 'installed' as const, label: '已安装插件', icon: markRaw(Grid), count: plugins.value.length },
+  { id: 'bundle' as const, label: '插件包安装', icon: markRaw(Upload), count: null as number | null },
+])
+// 索引地址属于低频设置：默认收起，出错时自动展开提示改地址。
+const showMarketSettings = ref(false)
+watch(marketError, (error) => {
+  if (error) showMarketSettings.value = true
+})
+
+const filteredMarket = computed(() => filterMarketItems(market.value, marketQuery.value))
+const marketView = computed(() =>
+  pageSlice(filteredMarket.value, marketPage.value, marketPageSize.value),
+)
+const filteredInstalled = computed(() =>
+  filterInstalledPlugins(plugins.value, installedQuery.value),
+)
+const installedView = computed(() =>
+  pageSlice(filteredInstalled.value, installedPage.value, installedPageSize.value),
+)
+const installedIds = computed(() => new Set(plugins.value.map((plugin) => plugin.id)))
+const marketFetchedLabel = computed(() => {
+  if (!marketFetchedAt.value) return ''
+  const date = new Date(marketFetchedAt.value)
+  return Number.isNaN(date.getTime())
+    ? ''
+    : date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+})
+
+watch([marketQuery, marketPageSize], () => {
+  marketPage.value = 1
+})
+watch([installedQuery, installedPageSize], () => {
+  installedPage.value = 1
+})
+// 列表变短后当前页可能越界：跟着切片结果收敛，分页器不会停在空页上。
+watch(
+  () => marketView.value.page,
+  (page) => {
+    if (page !== marketPage.value) marketPage.value = page
+  },
+)
+watch(
+  () => installedView.value.page,
+  (page) => {
+    if (page !== installedPage.value) installedPage.value = page
+  },
+)
 
 function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : String(error || fallback)
@@ -124,12 +178,13 @@ async function load() {
   try {
     status.value = await api.getPluginStatus()
     enabled.value = status.value.enabled
-    marketUrl.value = status.value.market_url
+    marketUrl.value = status.value.market_url || status.value.market_default || ''
     plugins.value = await api.listPlugins()
   } catch (error) {
     notifyError(errorMessage(error, '加载插件中心失败'))
   }
 }
+
 async function saveEnabled() {
   const previous = status.value.enabled
   saving.value = true
@@ -148,53 +203,63 @@ async function saveEnabled() {
     saving.value = false
   }
 }
+
 async function saveMarket(): Promise<boolean> {
+  if (savingMarket.value) return false
+  savingMarket.value = true
   try {
     const next = await api.configurePlugins({ market_url: marketUrl.value.trim() })
     if (next.ok === false) {
-      notifyError(next.error || '市场地址无效')
+      notifyError(next.error || '商城地址无效')
       return false
     }
     status.value = next
+    marketUrl.value = next.market_url || marketUrl.value
     return true
   } catch (error) {
-    notifyError(errorMessage(error, '保存市场地址失败'))
+    notifyError(errorMessage(error, '保存商城地址失败'))
     return false
+  } finally {
+    savingMarket.value = false
   }
 }
-async function loadMarket() {
-  if (!(await saveMarket())) return
+
+async function reloadMarket(useSaved = false) {
+  if (marketLoading.value) return
+  if (!useSaved && !(await saveMarket())) return
   marketLoading.value = true
+  marketError.value = ''
   try {
     const result = await api.fetchPluginMarket()
     if (!result.ok) {
-      notifyError(result.error || '市场加载失败')
+      // 刷新失败就清空：宁可显示错误，也不要让上一次的列表冒充新结果。
+      market.value = []
+      marketError.value = result.error || '商城加载失败'
+      notifyError(marketError.value)
       return
     }
-    market.value = result.items
-    if (!market.value.length) notifyInfo('市场中没有可安装的插件')
+    market.value = result.items || []
+    marketSource.value = result.source_url || marketUrl.value
+    marketMirrored.value = Boolean(result.mirrored)
+    marketFetchedAt.value = new Date().toISOString()
+    marketPage.value = 1
+    if (!market.value.length) notifyInfo('商城中没有可安装的插件')
   } catch (error) {
-    notifyError(errorMessage(error, '市场加载失败'))
+    market.value = []
+    marketError.value = errorMessage(error, '商城加载失败')
+    notifyError(marketError.value)
   } finally {
     marketLoading.value = false
   }
 }
-function installLocal() {
-  if (localInstalling.value) return
-  const input = pluginFileInput.value
-  if (!input) {
-    notifyError('插件包选择器未就绪')
-    return
-  }
-  input.value = ''
-  input.click()
+
+async function resetMarketUrl() {
+  marketUrl.value = status.value.market_default || ''
+  await reloadMarket()
 }
 
-async function installSelectedLocal(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file) return
+async function installFile(file: File | undefined | null) {
+  if (!file || localInstalling.value) return
   if (file.size > 20 * 1024 * 1024) {
     notifyError('插件包超过 20 MB 限制')
     return
@@ -215,34 +280,104 @@ async function installSelectedLocal(event: Event) {
     localInstalling.value = false
   }
 }
-function marketSubtitle(item: PluginMarketItem) {
-  const parts = [item.module_name || item.id]
-  if (item.project_link) parts.push(item.project_link)
-  if (item.version) parts.push('v' + item.version)
-  return parts.join(' · ')
-}
 
-async function installMarket(url: string) {
-  if (!url) {
-    notifyInfo('该市场条目没有提供可安装的插件包')
+function installLocal() {
+  if (localInstalling.value) return
+  const input = pluginFileInput.value
+  if (!input) {
+    notifyError('插件包选择器未就绪')
     return
   }
-  if (installingMarketUrl.value) return
-  installingMarketUrl.value = url
+  input.value = ''
+  input.click()
+}
+
+function installSelectedLocal(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  void installFile(file)
+}
+
+function onDrop(event: DragEvent) {
+  dragActive.value = false
+  void installFile(event.dataTransfer?.files?.[0])
+}
+
+function marketSubtitle(item: PluginMarketItem) {
+  const parts: string[] = []
+  if (item.module_name && item.module_name !== item.id) parts.push(item.module_name)
+  if (item.version) parts.push(`v${item.version}`)
+  if (item.author) parts.push(item.author)
+  return parts.join(' · ') || item.id
+}
+
+// 商城插件下载走后台任务：卡片上显示进度条，传输中心（顶栏）也能看到同一条任务。
+const installKeys = ref<Record<string, string>>({})
+const handledPluginJobs = new Set<string>()
+
+function pluginJob(item: PluginMarketItem): HubJob | undefined {
+  const key = installKeys.value[item.id]
+  const byKey = key ? transfers.jobByKey(key) : undefined
+  if (byKey) return byKey
+  // 刷新页面后 key 映射丢失：用下载地址把正在跑的任务找回来。
+  const url = item.bundle_url || ''
+  if (!url) return undefined
+  return transfers.jobs.find(
+    (job) => job.phase === 'plugin-download' && job.url === url,
+  )
+}
+
+function pluginJobRunning(item: PluginMarketItem): boolean {
+  return pluginJob(item)?.status === 'running'
+}
+
+async function installMarket(item: PluginMarketItem) {
+  const url = item.bundle_url || ''
+  if (!url) {
+    notifyInfo('该商城条目没有提供可安装的插件包')
+    return
+  }
+  if (pluginJobRunning(item)) return
   try {
-    const result = await api.installPluginFromMarket(url)
-    if (!result.ok) {
-      notifyError(result.error || '安装失败')
+    const result = await api.startPluginMarketInstall(url, item.name)
+    if (!result.ok || !result.key) {
+      notifyError(result.error || '安装商城插件失败')
       return
     }
-    notifySuccess(installSuccessMessage(result))
-    await load()
+    installKeys.value = { ...installKeys.value, [item.id]: result.key }
+    handledPluginJobs.delete(result.key)
+    // 传输中心负责轮询，这里只需要确保它在跑。
+    transfers.start()
+    await transfers.refresh()
   } catch (error) {
-    notifyError(errorMessage(error, '安装市场插件失败'))
-  } finally {
-    installingMarketUrl.value = ''
+    notifyError(errorMessage(error, '安装商城插件失败'))
   }
 }
+
+// 任务结束（完成 / 失败）时提示一次并刷新已安装列表，随后释放卡片上的进度条。
+watch(
+  () => transfers.jobs.map((job) => `${job.key}:${job.status}`).join('|'),
+  () => {
+    for (const job of transfers.jobs) {
+      if (job.phase !== 'plugin-download') continue
+      if (job.status === 'running' || handledPluginJobs.has(job.key)) continue
+      handledPluginJobs.add(job.key)
+      if (job.status === 'done') {
+        notifySuccess(job.msg || '插件已安装')
+        void load()
+      } else {
+        notifyError(job.error || '插件下载失败')
+      }
+      const next: Record<string, string> = {}
+      for (const [id, key] of Object.entries(installKeys.value)) {
+        if (key !== job.key) next[id] = key
+      }
+      installKeys.value = next
+    }
+  },
+)
+
 async function togglePlugin(plugin: PluginInfo, value: string | number | boolean) {
   const next = Boolean(value)
   if (next && plugin.runtime !== 'frontend') {
@@ -267,6 +402,7 @@ async function togglePlugin(plugin: PluginInfo, value: string | number | boolean
     notifyError(errorMessage(error, next ? '启用插件失败' : '禁用插件失败'))
   }
 }
+
 function runtimeLabel(runtime: PluginInfo['runtime']) {
   return ({ frontend: '纯前端', python: '纯 Python', hybrid: '前端 + Python' })[runtime]
 }
@@ -312,18 +448,413 @@ async function removePlugin(id: string) {
     removingPluginId.value = ''
   }
 }
-onMounted(load)
+
+onMounted(async () => {
+  await load()
+  // 默认商城开箱可用：进页面就拉一次索引（失败会在市场区显示原因）。
+  await reloadMarket(true)
+})
 </script>
+
+<template>
+  <div class="page">
+    <header class="page-head">
+      <div class="heading-wrap">
+        <div class="heading-icon"><el-icon><Grid /></el-icon></div>
+        <div>
+          <p class="eyebrow">EXTENSIONS</p>
+          <h1>{{ translateUiText('插件中心') }}</h1>
+          <p class="page-sub">{{ translateUiText('管理本机插件、浏览商城并安装插件包') }}</p>
+        </div>
+      </div>
+      <div class="master-control" :class="{ active: enabled }">
+        <span class="master-state"><i></i>{{ translateUiText(enabled ? '插件功能已开启' : '插件功能已关闭') }}</span>
+        <el-switch v-model="enabled" :loading="saving" @change="saveEnabled" />
+      </div>
+    </header>
+
+    <div class="status-banner" :class="{ active: enabled }">
+      <el-icon class="status-mark"><CircleCheck v-if="enabled" /><WarningFilled v-else /></el-icon>
+      <div class="status-copy">
+        <strong>{{ translateUiText(enabled ? '插件运行时已启用' : '插件运行时处于关闭状态') }}</strong>
+        <span>{{ translateUiText(status.security) }}</span>
+      </div>
+      <span class="status-count">{{ translateUiText(`${plugins.length} 个已安装`) }}</span>
+    </div>
+
+    <!-- 分页签：商城 / 已安装 / 插件包，一屏只展示一件事 -->
+    <nav class="tabs" role="tablist">
+      <button
+        v-for="tab in tabs"
+        :key="tab.id"
+        type="button"
+        role="tab"
+        class="tab"
+        :class="{ active: activeTab === tab.id }"
+        :aria-selected="activeTab === tab.id"
+        @click="activeTab = tab.id"
+      >
+        <el-icon class="tab-icon"><component :is="tab.icon" /></el-icon>
+        <span>{{ translateUiText(tab.label) }}</span>
+        <span v-if="tab.count !== null" class="tab-count">{{ tab.count }}</span>
+      </button>
+    </nav>
+
+    <!-- 商城：索引设置 + 搜索 / 分页 -->
+    <div v-show="activeTab === 'market'" class="tab-panel" role="tabpanel">
+      <div class="glass market-config">
+        <div class="market-config-head">
+          <p v-if="marketError" class="market-error">
+            <el-icon><WarningFilled /></el-icon>
+            <span>{{ translateUiText(marketError) }}</span>
+          </p>
+          <p v-else-if="marketFetchedAt" class="market-meta">
+            <b>{{ translateUiText(`${market.length} 个商城插件`) }}</b>
+            · {{ marketMirrored ? translateUiText('镜像加速') : translateUiText('直连') }}
+            · {{ translateUiText(`更新于 ${marketFetchedLabel}`) }}
+            <span v-if="marketSource" class="market-source" :title="marketSource">{{ marketSource }}</span>
+          </p>
+          <p v-else class="market-meta">{{ translateUiText('尚未读取商城索引') }}</p>
+          <div class="market-config-actions">
+            <el-button size="small" @click="showMarketSettings = !showMarketSettings">
+              <el-icon class="el-icon--left"><Setting /></el-icon>{{ translateUiText('商城设置') }}
+            </el-button>
+            <el-button type="primary" size="small" :loading="marketLoading" @click="reloadMarket()">
+              <el-icon class="el-icon--left"><Refresh /></el-icon>{{ translateUiText('刷新商城') }}
+            </el-button>
+          </div>
+        </div>
+        <div v-show="showMarketSettings" class="market-config-body">
+          <div class="market-row">
+            <label for="market-url">{{ translateUiText('商城索引') }}</label>
+            <el-input
+              id="market-url"
+              v-model="marketUrl"
+              clearable
+              :placeholder="status.market_default || 'https://raw.githubusercontent.com/<owner>/<repo>/<branch>/market.json'"
+              @keyup.enter="reloadMarket()"
+            />
+          </div>
+          <div class="market-actions">
+            <el-button size="small" :loading="savingMarket" @click="saveMarket">{{ translateUiText('保存地址') }}</el-button>
+            <el-button size="small" :disabled="!status.market_custom" @click="resetMarketUrl">{{ translateUiText('恢复默认商城') }}</el-button>
+            <span class="hint">{{ translateUiText('默认商城') }}：<code>{{ status.market_default }}</code></span>
+          </div>
+          <p class="mirror-note">
+            {{ translateUiText('部分网络访问 GitHub 会被 DNS 污染；拉取索引与下载插件包都会自动按「直连 → 镜像 → jsDelivr」重试。') }}
+          </p>
+        </div>
+      </div>
+
+      <div class="list-toolbar">
+        <el-input v-model="marketQuery" class="search" clearable :placeholder="translateUiText('搜索插件：名称 / ID / 作者 / 标签')">
+          <template #prefix><el-icon><Search /></el-icon></template>
+        </el-input>
+        <el-select v-model="marketPageSize" class="size-select" size="default">
+          <el-option v-for="size in PAGE_SIZES" :key="size" :label="translateUiText(`${size} / 页`)" :value="size" />
+        </el-select>
+      </div>
+      <div v-if="marketLoading" class="empty glass">
+        <el-icon class="empty-icon spin"><Refresh /></el-icon>
+        <p class="empty-title">{{ translateUiText('正在读取商城…') }}</p>
+      </div>
+      <div v-else-if="marketView.items.length" class="plugin-grid">
+        <article v-for="item in marketView.items" :key="item.id" class="plugin-card glass">
+          <div class="plugin-title">
+            <div class="plugin-identity">
+              <div class="plugin-avatar market"><el-icon><Grid /></el-icon></div>
+              <div>
+                <h3>{{ item.name }}</h3>
+                <span>{{ marketSubtitle(item) }}</span>
+              </div>
+            </div>
+            <span class="tag">{{ translateUiText(item.is_official ? '官方' : '商城') }}</span>
+          </div>
+          <p>{{ item.description || translateUiText('暂无说明') }}</p>
+          <div v-if="item.tags?.length" class="market-tags">
+            <el-tag v-for="tag in item.tags" :key="tag.label" size="small" effect="plain">{{ tag.label }}</el-tag>
+          </div>
+          <!-- 下载进度：与传输中心是同一条任务，这里内联展示 -->
+          <div v-if="pluginJob(item)" class="install-progress">
+            <el-progress
+              :percentage="Math.round(pluginJob(item)?.pct || 0)"
+              :stroke-width="5"
+              :show-text="false"
+              :status="pluginJob(item)?.status === 'failed' ? 'exception' : pluginJob(item)?.status === 'done' ? 'success' : ''"
+              striped
+              :striped-flow="pluginJobRunning(item)"
+            />
+            <span class="install-progress-msg" :class="pluginJob(item)?.status">
+              {{ pluginJob(item)?.status === 'failed' ? (pluginJob(item)?.error || translateUiText('下载失败')) : pluginJob(item)?.msg }}
+            </span>
+          </div>
+          <footer>
+            <span class="author">{{ item.author || item.project_link || translateUiText('未知作者') }}</span>
+            <span class="card-actions">
+              <el-tag v-if="installedIds.has(item.id)" size="small" type="success" effect="plain">{{ translateUiText('已安装') }}</el-tag>
+              <el-button
+                size="small"
+                :disabled="!item.bundle_url || pluginJobRunning(item)"
+                :loading="pluginJobRunning(item)"
+                @click="installMarket(item)"
+              >
+                {{ translateUiText(!item.bundle_url ? '仅索引' : installedIds.has(item.id) ? '重新安装' : '安装') }}
+                <el-icon><ArrowRight /></el-icon>
+              </el-button>
+            </span>
+          </footer>
+        </article>
+      </div>
+      <div v-else class="empty glass">
+        <el-icon class="empty-icon"><Search /></el-icon>
+        <p class="empty-title">{{ translateUiText(marketQuery ? '没有匹配的商城插件' : '商城中还没有插件') }}</p>
+        <p class="empty-sub">{{ translateUiText(marketQuery ? '换个关键词试试，或清空搜索框。' : '展开「商城设置」检查索引地址，或到「插件包安装」用本地文件安装。') }}</p>
+      </div>
+      <div v-if="filteredMarket.length > marketPageSize" class="pager">
+        <span class="pager-total">
+          {{ translateUiText(`第 ${marketView.page} / ${marketView.pageCount} 页 · 共 ${filteredMarket.length} 个`) }}
+        </span>
+        <el-pagination
+          background
+          :total="filteredMarket.length"
+          :page-size="marketPageSize"
+          :current-page="marketView.page"
+          :pager-count="7"
+          layout="prev, pager, next, jumper"
+          @current-change="(page: number) => (marketPage = page)"
+        />
+      </div>
+    </div>
+
+    <!-- 已安装：搜索 / 分页 / 管理 -->
+    <div v-show="activeTab === 'installed'" class="tab-panel" role="tabpanel">
+      <p class="panel-hint">{{ translateUiText('每个插件都需要单独授权后才能运行；卸载会删除插件文件与独立环境。') }}</p>
+      <div class="list-toolbar">
+        <el-input v-model="installedQuery" class="search" clearable :placeholder="translateUiText('搜索已安装：名称 / ID / 作者')">
+          <template #prefix><el-icon><Search /></el-icon></template>
+        </el-input>
+        <el-select v-model="installedPageSize" class="size-select" size="default">
+          <el-option v-for="size in PAGE_SIZES" :key="size" :label="translateUiText(`${size} / 页`)" :value="size" />
+        </el-select>
+      </div>
+      <div v-if="installedView.items.length" class="plugin-grid">
+        <article v-for="plugin in installedView.items" :key="plugin.id" class="plugin-card glass">
+          <div class="plugin-title">
+            <div class="plugin-identity">
+              <div class="plugin-avatar" :class="plugin.runtime">
+                <el-icon><component :is="plugin.runtime === 'frontend' ? Grid : Cpu" /></el-icon>
+              </div>
+              <div>
+                <h3>{{ plugin.name }}</h3>
+                <span>{{ plugin.id }} · v{{ plugin.version }}</span>
+              </div>
+            </div>
+            <el-switch
+              :model-value="plugin.enabled"
+              :disabled="plugin.runtime_status?.ready === false && !plugin.enabled"
+              inline-prompt
+              :active-text="translateUiText('开')"
+              :inactive-text="translateUiText('关')"
+              @change="togglePlugin(plugin, $event)"
+            />
+          </div>
+          <div class="runtime-row">
+            <span class="runtime-tag" :class="plugin.runtime">{{ translateUiText(runtimeLabel(plugin.runtime)) }}</span>
+            <span
+              v-if="plugin.runtime_status?.managed"
+              class="environment-tag"
+              :class="{ ready: plugin.runtime_status.ready }"
+              :title="plugin.runtime_status.path"
+            >{{ translateUiText(environmentLabel(plugin)) }}</span>
+            <span v-if="plugin.permissions.length" class="permission-text">{{ translateUiText(permissionSummary(plugin.permissions)) }}</span>
+          </div>
+          <div v-if="pluginError(plugin)" class="plugin-error" :title="pluginError(plugin)">
+            <el-icon><WarningFilled /></el-icon><span>{{ pluginError(plugin) }}</span>
+          </div>
+          <p>{{ plugin.description || translateUiText('暂无说明') }}</p>
+          <footer>
+            <span class="author">{{ plugin.author || translateUiText('未知作者') }}</span>
+            <span class="card-actions">
+              <el-button
+                v-if="plugin.pages.length || plugin.frontend?.entry"
+                size="small"
+                :disabled="!enabled || !plugin.enabled"
+                @click="openPlugin(plugin)"
+              >{{ translateUiText('打开') }}</el-button>
+              <el-button
+                size="small"
+                type="danger"
+                plain
+                :loading="removingPluginId === plugin.id"
+                :disabled="Boolean(removingPluginId)"
+                @click="removePlugin(plugin.id)"
+              >{{ translateUiText('卸载') }}</el-button>
+            </span>
+          </footer>
+        </article>
+      </div>
+      <div v-else class="empty glass">
+        <el-icon class="empty-icon"><Grid /></el-icon>
+        <p class="empty-title">{{ translateUiText(installedQuery ? '没有匹配的已安装插件' : '尚未安装任何插件') }}</p>
+        <p class="empty-sub">{{ translateUiText(installedQuery ? '清空搜索框查看全部。' : '到「插件商城」安装，或用「插件包安装」导入本地文件。') }}</p>
+      </div>
+      <div v-if="filteredInstalled.length > installedPageSize" class="pager">
+        <span class="pager-total">
+          {{ translateUiText(`第 ${installedView.page} / ${installedView.pageCount} 页 · 共 ${filteredInstalled.length} 个`) }}
+        </span>
+        <el-pagination
+          background
+          :total="filteredInstalled.length"
+          :page-size="installedPageSize"
+          :current-page="installedView.page"
+          :pager-count="7"
+          layout="prev, pager, next, jumper"
+          @current-change="(page: number) => (installedPage = page)"
+        />
+      </div>
+    </div>
+
+    <!-- 插件包安装 -->
+    <div v-show="activeTab === 'bundle'" class="tab-panel" role="tabpanel">
+      <div
+        class="dropzone glass"
+        :class="{ 'is-dragover': dragActive }"
+        @dragenter.prevent="dragActive = true"
+        @dragover.prevent="dragActive = true"
+        @dragleave.prevent="dragActive = false"
+        @drop.prevent="onDrop"
+      >
+        <el-icon class="dz-icon"><Upload /></el-icon>
+        <p class="dz-main">
+          {{ translateUiText('把插件包拖到这里，或') }}
+          <button class="link-btn" :disabled="localInstalling" @click="installLocal">{{ translateUiText('选择文件') }}</button>
+        </p>
+        <p class="dz-sub">{{ translateUiText('单包最大 20 MB；Python / 混合插件会在数据目录创建独立虚拟环境。') }}</p>
+        <input
+          ref="pluginFileInput"
+          class="plugin-file-input"
+          type="file"
+          accept=".xbplugin,.zip,application/zip"
+          @change="installSelectedLocal"
+        />
+      </div>
+      <p class="environment-note">
+        {{ translateUiText('插件目录') }}：<code>{{ status.development_dir || translateUiText('加载中…') }}</code>
+        <br>
+        {{ translateUiText('运行环境目录') }}：<code>{{ status.environment_dir }}</code>
+      </p>
+    </div>
+  </div>
+</template>
 
 <style scoped>
 .page { max-width: var(--xb-page-max, 1240px); margin: 0 auto; padding: 34px var(--xb-page-gutter, 28px) 70px; }
-.page-head, .section-head, .market-row, .local-row, .plugin-title, footer { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
-.page-head { margin-bottom: 18px; }.heading-wrap { display: flex; align-items: center; gap: 15px; }.heading-icon { width: 48px; height: 48px; display: grid; place-items: center; color: var(--xb-on-primary); font-size: 23px; border-radius: 12px; background: linear-gradient(135deg, var(--xb-primary), var(--xb-primary-2)); box-shadow: 0 0 24px rgba(var(--xb-primary-rgb), .25); }.eyebrow { color: var(--xb-primary); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0 0 7px; font-size: 11px; letter-spacing: .08em; }.page-head h1, h2, h3, p { margin-top: 0; }.page-head h1 { margin-bottom: 6px; font-size: 30px; letter-spacing: .01em; }.page-sub, .section-head p, .plugin-card p { color: var(--xb-muted); margin-bottom: 0; }.master-control { display: flex; align-items: center; gap: 13px; padding: 10px 13px 10px 15px; border: 1px solid var(--xb-border); border-radius: 10px; background: rgba(var(--xb-fill-rgb), .035); }.master-control.active { border-color: rgba(var(--xb-success-rgb), .4); background: rgba(var(--xb-success-rgb), .07); }.master-state { display: inline-flex; align-items: center; gap: 8px; color: var(--xb-muted); font-size: 12px; white-space: nowrap; }.master-control.active .master-state { color: var(--xb-success); }.master-state i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 10px currentColor; }
-.status-banner { display: flex; align-items: center; gap: 13px; min-height: 62px; margin-bottom: 25px; padding: 13px 16px; border: 1px solid rgba(var(--xb-warn-rgb), .28); border-left: 3px solid var(--xb-warn); border-radius: 8px; background: rgba(var(--xb-warn-rgb), .065); }.status-banner.active { border-color: rgba(var(--xb-success-rgb), .3); border-left-color: var(--xb-success); background: rgba(var(--xb-success-rgb), .065); }.status-mark { width: 32px; height: 32px; display: grid; place-items: center; flex-shrink: 0; color: var(--xb-warn); font-size: 19px; }.status-banner.active .status-mark { color: var(--xb-success); }.status-copy { display: grid; gap: 4px; flex: 1; }.status-copy strong { color: var(--xb-text); font-size: 13px; }.status-copy span { color: var(--xb-muted); font-size: 12px; }.status-count, .section-note { color: var(--xb-muted); font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .06em; white-space: nowrap; }
-.glass { background: var(--xb-panel); border: 1px solid var(--xb-border); border-radius: 8px; backdrop-filter: blur(15px); }.settings { padding: 22px; }.section { margin-top: 30px; }.section-head { margin-bottom: 15px; }.section-title { display: flex; align-items: center; gap: 11px; }.section-kicker { color: var(--xb-primary); font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; }.section-head h2 { margin-bottom: 5px; font-size: 18px; }.security { color: var(--xb-muted); font-size: 12px; line-height: 1.5; margin: 18px 0 0; padding: 11px 13px; background: rgba(var(--xb-success-rgb), .07); border-left: 3px solid var(--xb-success); }.market-row { margin-top: 18px; }.market-row label { min-width: 108px; color: var(--xb-text); font-size: 12px; font-weight: 650; }.market-row :deep(.el-input) { flex: 1; }.market-row :deep(.el-input__wrapper) { min-height: 40px; background: rgba(var(--xb-fill-rgb), .045); box-shadow: 0 0 0 1px var(--xb-border) inset; }.local-row { justify-content: flex-start; margin-top: 15px; color: var(--xb-muted); font-size: 12px; }.plugin-file-input { display: none; }.install-btn { background: rgba(var(--xb-primary-rgb), .1) !important; border-color: rgba(var(--xb-primary-rgb), .35) !important; color: var(--xb-primary) !important; }.dev-path { display: inline-flex; align-items: center; gap: 9px; min-width: 0; }.dev-path > span { color: var(--xb-muted); }.dev-path code { max-width: 560px; overflow: hidden; color: var(--xb-primary); text-overflow: ellipsis; white-space: nowrap; }code { color: var(--xb-primary); overflow-wrap: anywhere; }.plugin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 15px; }.plugin-card { position: relative; min-height: 188px; padding: 19px; display: flex; flex-direction: column; gap: 15px; overflow: hidden; transition: border-color .2s ease, transform .2s ease, box-shadow .2s ease; }.plugin-card::before { content: ''; position: absolute; inset: 0 0 auto; height: 2px; background: linear-gradient(90deg, var(--xb-primary), transparent 70%); opacity: .65; }.plugin-card:hover { border-color: rgba(var(--xb-primary-rgb), .48); transform: translateY(-2px); box-shadow: 0 10px 26px rgba(0, 0, 0, .14); }.plugin-title h3 { margin-bottom: 4px; font-size: 16px; }.plugin-title span, footer { color: var(--xb-muted); font-size: 11px; }.plugin-identity { display: flex; align-items: center; gap: 11px; min-width: 0; }.plugin-avatar { width: 37px; height: 37px; display: grid; place-items: center; flex-shrink: 0; border: 1px solid rgba(var(--xb-primary-rgb), .3); border-radius: 9px; color: var(--xb-primary); background: rgba(var(--xb-primary-rgb), .1); font-size: 18px; }.plugin-avatar.market { color: var(--xb-accent); border-color: rgba(var(--xb-accent-rgb), .3); background: rgba(var(--xb-accent-rgb), .1); }.tag { padding: 4px 7px; color: var(--xb-primary) !important; border: 1px solid rgba(var(--xb-primary-rgb), .25); border-radius: 5px; background: rgba(var(--xb-primary-rgb), .08); font-size: 10px !important; }.plugin-card p { font-size: 13px; line-height: 1.6; flex: 1; }.plugin-card footer { padding-top: 12px; border-top: 1px solid rgba(var(--xb-fill-rgb), .08); }.author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.card-actions { display: flex; gap: 8px; }.card-actions :deep(.el-button), .plugin-card footer :deep(.el-button) { display: inline-flex; align-items: center; gap: 5px; }.empty { padding: 42px 24px; color: var(--xb-muted); text-align: center; }
+.page-head, .market-row, .market-actions, .plugin-title, footer { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+.page-head { margin-bottom: 18px; }
+.heading-wrap { display: flex; align-items: center; gap: 15px; }
+.heading-icon { width: 48px; height: 48px; display: grid; place-items: center; color: var(--xb-on-primary); font-size: 23px; border-radius: 12px; background: linear-gradient(135deg, var(--xb-primary), var(--xb-primary-2)); box-shadow: 0 0 24px rgba(var(--xb-primary-rgb), .25); }
+.eyebrow { color: var(--xb-primary); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0 0 7px; font-size: 11px; letter-spacing: .08em; }
+.page-head h1 { margin-bottom: 6px; font-size: 30px; letter-spacing: .01em; }
+.page-sub, .plugin-card p { color: var(--xb-muted); margin-bottom: 0; }
+.plugin-error { color: var(--xb-warn); }
+.master-control { display: flex; align-items: center; gap: 13px; padding: 10px 13px 10px 15px; border: 1px solid var(--xb-border); border-radius: 10px; background: rgba(var(--xb-fill-rgb), .035); }
+.master-control.active { border-color: rgba(var(--xb-success-rgb), .4); background: rgba(var(--xb-success-rgb), .07); }
+.master-state { display: inline-flex; align-items: center; gap: 8px; color: var(--xb-muted); font-size: 12px; white-space: nowrap; }
+.master-control.active .master-state { color: var(--xb-success); }
+.master-state i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 10px currentColor; }
+.status-banner { display: flex; align-items: center; gap: 13px; min-height: 62px; margin-bottom: 25px; padding: 13px 16px; border: 1px solid rgba(var(--xb-warn-rgb), .28); border-left: 3px solid var(--xb-warn); border-radius: 8px; background: rgba(var(--xb-warn-rgb), .065); }
+.status-banner.active { border-color: rgba(var(--xb-success-rgb), .3); border-left-color: var(--xb-success); background: rgba(var(--xb-success-rgb), .065); }
+.status-mark { width: 32px; height: 32px; display: grid; place-items: center; flex-shrink: 0; color: var(--xb-warn); font-size: 19px; }
+.status-banner.active .status-mark { color: var(--xb-success); }
+.status-copy { display: grid; gap: 4px; flex: 1; }
+.status-copy strong { color: var(--xb-text); font-size: 13px; }
+.status-copy span { color: var(--xb-muted); font-size: 12px; }
+.status-count, .section-note { color: var(--xb-muted); font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .06em; white-space: nowrap; }
+/* 分页签：商城 / 已安装 / 插件包 */
+.tabs { display: flex; gap: 6px; margin-bottom: 18px; padding: 5px; border: 1px solid var(--xb-border); border-radius: 12px; background: rgba(var(--xb-fill-rgb), .035); overflow-x: auto; }
+.tab { display: inline-flex; align-items: center; gap: 8px; padding: 9px 16px; border: 0; border-radius: 9px; background: transparent; color: var(--xb-muted); font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: color .15s ease, background .15s ease; }
+.tab:hover { color: var(--xb-text); background: rgba(var(--xb-fill-rgb), .07); }
+.tab.active { color: var(--xb-text); background: rgba(var(--xb-primary-rgb), .16); box-shadow: inset 0 0 0 1px rgba(var(--xb-primary-rgb), .35); }
+.tab-icon { font-size: 15px; }
+.tab.active .tab-icon { color: var(--xb-primary); }
+.tab-count { min-width: 20px; padding: 1px 7px; border-radius: 999px; background: rgba(var(--xb-fill-rgb), .12); font-size: 10.5px; font-weight: 600; text-align: center; }
+.tab.active .tab-count { color: var(--xb-primary); background: rgba(var(--xb-primary-rgb), .25); }
+.tab-panel { animation: xb-tab-in .18s ease; }
+@keyframes xb-tab-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.panel-hint { margin: 0 0 12px; color: var(--xb-muted); font-size: 12px; }
+/* 商城状态条 + 可收起的索引设置 */
+.market-config { margin-bottom: 15px; padding: 13px 18px; }
+.market-config-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.market-config-head .market-meta, .market-config-head .market-error { margin: 0; }
+.market-config-actions { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.market-config-body { margin-top: 13px; padding-top: 13px; border-top: 1px solid var(--xb-border); }
+.glass { background: var(--xb-panel); border: 1px solid var(--xb-border); border-radius: 8px; backdrop-filter: blur(15px); }
+.market-row { gap: 12px; }
+.market-row label { min-width: 72px; color: var(--xb-text); font-size: 12px; font-weight: 650; }
+.market-row :deep(.el-input) { flex: 1; }
+.market-row :deep(.el-input__wrapper) { min-height: 40px; background: rgba(var(--xb-fill-rgb), .045); box-shadow: 0 0 0 1px var(--xb-border) inset; }
+.market-actions { justify-content: flex-start; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+.market-actions .hint { color: var(--xb-muted); font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.market-actions code, .environment-note code { color: var(--xb-primary); overflow-wrap: anywhere; }
+.market-error { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0 0; padding: 9px 12px; color: var(--xb-warn); border-left: 3px solid var(--xb-warn); border-radius: 6px; background: rgba(var(--xb-warn-rgb), .08); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.market-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 12px 0 0; color: var(--xb-muted); font-size: 11.5px; }
+.market-meta b { color: var(--xb-text); }
+.market-source { max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .75; }
+.mirror-note { margin: 10px 0 0; color: var(--xb-muted); font-size: 11px; line-height: 1.6; }
+.list-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 15px; flex-wrap: wrap; }
+.list-toolbar .search { flex: 1; min-width: 220px; }
+.list-toolbar .size-select { width: 128px; flex-shrink: 0; }
+.plugin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 15px; }
+.plugin-card { position: relative; min-height: 188px; padding: 19px; display: flex; flex-direction: column; gap: 15px; overflow: hidden; transition: border-color .2s ease, transform .2s ease, box-shadow .2s ease; }
+.plugin-card::before { content: ''; position: absolute; inset: 0 0 auto; height: 2px; background: linear-gradient(90deg, var(--xb-primary), transparent); opacity: .55; }
+.plugin-card:hover { border-color: rgba(var(--xb-primary-rgb), .45); transform: translateY(-2px); box-shadow: 0 12px 30px rgba(0, 0, 0, .22); }
+.plugin-card h3 { font-size: 16px; margin-bottom: 4px; }
+.plugin-identity { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.plugin-avatar { width: 38px; height: 38px; display: grid; place-items: center; flex-shrink: 0; color: var(--xb-primary); border: 1px solid rgba(var(--xb-primary-rgb), .3); border-radius: 10px; background: rgba(var(--xb-primary-rgb), .1); font-size: 18px; }
+.plugin-avatar.python, .plugin-avatar.hybrid { color: var(--xb-warn); border-color: rgba(var(--xb-warn-rgb), .3); background: rgba(var(--xb-warn-rgb), .1); }
+.plugin-identity > div:last-child { min-width: 0; }
+.plugin-identity span { display: block; color: var(--xb-muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag { flex-shrink: 0; padding: 2px 8px; border: 1px solid var(--xb-border); border-radius: 999px; color: var(--xb-muted); font-size: 10px; }
 .market-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -4px; }
-.environment-note { margin: 14px 0 0; color: var(--xb-muted); font-size: 11px; line-height: 1.7; }.environment-note code { color: var(--xb-primary); overflow-wrap: anywhere; }
-.runtime-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: -5px; }.runtime-tag, .environment-tag { padding: 3px 7px; border: 1px solid var(--xb-border); border-radius: 5px; color: var(--xb-muted); background: rgba(var(--xb-fill-rgb), .045); font-size: 10px; }.environment-tag.ready { color: var(--xb-success); border-color: rgba(var(--xb-success-rgb), .3); background: rgba(var(--xb-success-rgb), .07); }.runtime-tag.python, .runtime-tag.hybrid { color: var(--xb-warn); border-color: rgba(var(--xb-warn-rgb), .32); background: rgba(var(--xb-warn-rgb), .08); }.plugin-avatar.python, .plugin-avatar.hybrid { color: var(--xb-warn); border-color: rgba(var(--xb-warn-rgb), .3); background: rgba(var(--xb-warn-rgb), .1); }.permission-text { color: var(--xb-muted); font-size: 10px; }
-.plugin-error { display: flex; align-items: flex-start; gap: 7px; margin-top: -4px; padding: 8px 10px; color: var(--xb-warn); border-left: 3px solid var(--xb-warn); background: rgba(var(--xb-warn-rgb), .08); font-size: 11px; line-height: 1.45; }.plugin-error .el-icon { margin-top: 2px; flex-shrink: 0; }.plugin-error span { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-@media (max-width: 720px) { .page { padding: 24px 15px 52px; }.page-head, .market-row { align-items: stretch; flex-direction: column; }.master-control { justify-content: space-between; }.status-banner { align-items: flex-start; }.status-count { display: none; }.local-row { align-items: flex-start; flex-direction: column; }.dev-path { width: 100%; align-items: flex-start; flex-direction: column; gap: 4px; }.dev-path code { max-width: 100%; }.section-note { display: none; } }
+/* 卡片内联下载进度 */
+.install-progress { display: grid; gap: 5px; margin-top: -6px; }
+.install-progress-msg { color: var(--xb-muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.install-progress-msg.failed { color: var(--xb-warn); }
+.install-progress-msg.done { color: var(--xb-success); }
+.plugin-card footer { margin-top: auto; font-size: 11px; color: var(--xb-muted); }
+.card-actions { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.runtime-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: -5px; }
+.runtime-tag, .environment-tag { padding: 3px 7px; border: 1px solid var(--xb-border); border-radius: 5px; color: var(--xb-muted); background: rgba(var(--xb-fill-rgb), .045); font-size: 10px; }
+.environment-tag.ready { color: var(--xb-success); border-color: rgba(var(--xb-success-rgb), .3); background: rgba(var(--xb-success-rgb), .07); }
+.runtime-tag.python, .runtime-tag.hybrid { color: var(--xb-warn); border-color: rgba(var(--xb-warn-rgb), .32); background: rgba(var(--xb-warn-rgb), .08); }
+.permission-text { color: var(--xb-muted); font-size: 10px; }
+.plugin-error { display: flex; align-items: flex-start; gap: 7px; margin-top: -4px; padding: 8px 10px; border-left: 3px solid var(--xb-warn); background: rgba(var(--xb-warn-rgb), .08); font-size: 11px; line-height: 1.45; }
+.plugin-error .el-icon { margin-top: 2px; flex-shrink: 0; }
+.plugin-error span { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 15px; margin-top: 18px; padding: 10px 14px; border: 1px solid var(--xb-border); border-radius: 8px; background: rgba(var(--xb-fill-rgb), .03); flex-wrap: wrap; }
+.pager-total { color: var(--xb-muted); font-size: 12px; }
+.empty { padding: 34px 22px; text-align: center; }
+.empty-icon { font-size: 30px; color: var(--xb-muted); opacity: .7; }
+.empty-title { margin: 10px 0 4px; color: var(--xb-text); font-size: 14px; }
+.empty-sub { color: var(--xb-muted); font-size: 12px; margin: 0; }
+.dropzone { display: grid; place-items: center; gap: 6px; padding: 30px 22px; text-align: center; border-style: dashed; border-width: 1px; transition: border-color .2s ease, background .2s ease; }
+.dropzone.is-dragover { border-color: var(--xb-primary); background: rgba(var(--xb-primary-rgb), .08); }
+.dz-icon { font-size: 26px; color: var(--xb-primary); }
+.dz-main { margin: 0; color: var(--xb-text); font-size: 13px; }
+.dz-sub { margin: 0; color: var(--xb-muted); font-size: 11.5px; }
+.link-btn { padding: 0; border: 0; background: none; color: var(--xb-primary); font-size: 13px; text-decoration: underline; cursor: pointer; }
+.link-btn:disabled { color: var(--xb-muted); cursor: default; }
+.plugin-file-input { display: none; }
+.environment-note { margin: 14px 0 0; color: var(--xb-muted); font-size: 11px; line-height: 1.7; }
+.spin { animation: xb-spin 1.1s linear infinite; }
+@keyframes xb-spin { to { transform: rotate(360deg); } }
+@media (max-width: 720px) {
+  .page { padding: 24px 15px 52px; }
+  .page-head, .market-row, .market-actions { align-items: stretch; flex-direction: column; }
+  .master-control { justify-content: space-between; }
+  .status-banner { align-items: flex-start; }
+  .status-count, .section-note { display: none; }
+  .market-actions .hint { white-space: normal; }
+  .list-toolbar .size-select { width: 100%; }
+}
 </style>

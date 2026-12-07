@@ -771,6 +771,12 @@ export interface ModelFramework {
 export interface PluginStatus {
   enabled: boolean
   market_url: string
+  /** 内置默认商城地址（设置留空时使用）。 */
+  market_default?: string
+  /** 当前商城地址是否由用户自定义。 */
+  market_custom?: boolean
+  /** 自定义代理前缀 / 内置镜像（仅展示用）。 */
+  mirrors?: string[]
   development_dir: string
   environment_dir: string
   security: string
@@ -855,6 +861,14 @@ export interface PluginMarketItem {
 export interface PluginMarketResult {
   ok: boolean
   items: PluginMarketItem[]
+  /** 归一化后的条目总数（= items.length，分页在界面完成）。 */
+  total?: number
+  /** 实际拉取成功的那条地址（直连或镜像）。 */
+  source_url?: string
+  /** 是否走了镜像（直连被污染时自动回退）。 */
+  mirrored?: boolean
+  /** 每个候选地址的失败原因（排查 DNS 污染用）。 */
+  attempts?: { url: string; error: string }[]
   error?: string
 }
 
@@ -862,6 +876,13 @@ export interface PluginInstallResult {
   ok: boolean
   plugin?: PluginInfo
   message?: string
+  error?: string
+}
+
+/** 启动商城插件后台下载：立即返回任务 key（进度走传输中心 / 任务列表）。 */
+export interface PluginInstallStartResult {
+  ok: boolean
+  key?: string
   error?: string
 }
 
@@ -1057,11 +1078,15 @@ export interface HubJob {
     workflow?: CoverWorkflow
     warnings?: string[]
     pymss_failed?: { name: string; error: string }[]
+    /** 插件商城下载完成后回填的插件 ID。 */
+    plugin_id?: string
   } | null
   created_at?: string
   pct: number
   msg: string
   phase: string
+  /** 插件包下载任务携带的原始地址（用于把任务对回商城条目）。 */
+  url?: string
 }
 
 // ---- 工作流商城（ModelScope 魔搭社区）----

@@ -110,7 +110,7 @@
           <button
             class="icon-btn"
             :class="{ active: openMenu === 'transfers' }"
-            title="传输任务（模型 / 工作流 / 音乐）"
+            title="传输任务（模型 / 工作流 / 音乐 / 插件）"
             @click="toggleMenu('transfers')"
           >
             <el-icon :class="{ spin: transfersActive > 0 }">

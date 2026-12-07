@@ -95,6 +95,7 @@ import type {
   PluginInfo,
   PluginMarketResult,
   PluginInstallResult,
+  PluginInstallStartResult,
   PluginActionResult,
   PluginFrontendDocumentResult,
   PluginFrontendAssetResult,
@@ -213,6 +214,10 @@ export const api = {
 
   installPluginFromMarket: (url: string) =>
     invoke<PluginInstallResult>('install_plugin_from_market', [url], () => mock.installPluginFromMarket(url)),
+
+  startPluginMarketInstall: (url: string, title = '') =>
+    invoke<PluginInstallStartResult>('start_plugin_market_install', [url, title], () =>
+      mock.startPluginMarketInstall(url, title)),
 
   uninstallPlugin: (id: string) =>
     invoke<boolean>('uninstall_plugin', [id], () => mock.uninstallPlugin(id)),

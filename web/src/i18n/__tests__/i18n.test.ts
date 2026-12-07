@@ -394,6 +394,21 @@ describe('application localization', () => {
     expect(translateUiText('已保存工作流')).toBe('保存済みワークフロー')
     expect(translateUiText('打开设置')).toBe('設定を開く')
   })
+
+  it('localizes the plugin center search and paging labels', () => {
+    setLocale('en-US')
+    expect(translateUiText('第 2 / 5 页 · 共 58 个')).toBe('Page 2 / 5 · 58 total')
+    expect(translateUiText('58 个商城插件')).toBe('58 marketplace plugins')
+    expect(translateUiText('3 个已安装')).toBe('3 installed')
+    expect(translateUiText('12 / 页')).toBe('12 / page')
+    expect(translateUiText('恢复默认商城')).toBe('Restore default marketplace')
+    expect(translateUiText('选择文件')).toBe('Choose file')
+
+    setLocale('ja-JP')
+    expect(translateUiText('第 2 / 5 页 · 共 58 个')).toBe('2 / 5 ページ · 全 58 件')
+    expect(translateUiText('58 个商城插件')).toBe('マーケットのプラグイン 58 件')
+    expect(translateUiText('插件包安装')).toBe('パッケージからインストール')
+  })
 })
 
 

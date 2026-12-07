@@ -107,8 +107,10 @@ import type {
   ThemeMediaPickResult,
   PluginStatus,
   PluginInfo,
+  PluginMarketItem,
   PluginMarketResult,
   PluginInstallResult,
+  PluginInstallStartResult,
   PluginActionResult,
   CoverWorkflow,
   WorkflowGraph,
@@ -188,14 +190,50 @@ let mockHttpApi: HttpApiStatus = {
   redoc_url: 'http://127.0.0.1:8760/redoc',
 }
 
+const MOCK_MARKET_DEFAULT =
+  'https://raw.githubusercontent.com/SDIJF1521/xb-svcb-mall-index/master/market.json'
 let mockPluginStatus: PluginStatus = {
   enabled: false,
-  market_url: '',
+  market_url: MOCK_MARKET_DEFAULT,
+  market_default: MOCK_MARKET_DEFAULT,
+  market_custom: false,
+  mirrors: ['https://ghproxy.net/', 'https://gh-proxy.com/', 'https://ghfast.top/'],
   development_dir: 'C:/Users/example/.xb_svcb/plugins',
   environment_dir: 'C:/Users/example/.xb_svcb/plugin-environments',
   security: '纯前端插件使用受限声明式能力；Python/混合插件会以当前用户权限执行代码，仅应启用可信来源。',
 }
 const mockPlugins: PluginInfo[] = []
+/** 浏览器调试用的假商城：够演示搜索与分页（12 条/页）。 */
+const mockMarketItems: PluginMarketItem[] = [
+  {
+    id: 'com.xbsvcb.xb_dm',
+    name: 'xb_dm',
+    version: '1.0.0',
+    description: '使用妖狐影视 API 搜索动漫、读取剧集并播放。',
+    author: 'SDIJF1521',
+    bundle_url: 'https://github.com/SDIJF1521/xb_dm/releases/download/v1.0.0/xb_dm.xbplugin',
+    homepage: 'https://github.com/SDIJF1521/xb_dm',
+    tags: [{ label: '示例' }],
+  },
+  {
+    id: 'com.xbsvcb.lyrics-extract',
+    name: '歌词提取',
+    version: '1.6.0',
+    description: '从歌曲/人声里识别歌词，输出带时间轴的 LRC、TXT、SRT。',
+    author: '3Xkeji',
+    bundle_url:
+      'https://github.com/3Xkeji/xb-svcb-lyrics-extract/releases/download/v1.6.0/xb-svcb-lyrics-extract.xbplugin',
+    homepage: 'https://github.com/3Xkeji/xb-svcb-lyrics-extract',
+  },
+  ...Array.from({ length: 22 }, (_, index) => ({
+    id: `com.xbsvcb.demo-${index + 1}`,
+    name: `示例插件 ${index + 1}`,
+    version: '1.0.0',
+    description: '浏览器调试模式下的占位商城条目，用于验证搜索与分页。',
+    author: 'Demo Author',
+    bundle_url: `https://github.com/example/demo/releases/download/v1.0.0/demo-${index + 1}.xbplugin`,
+  })),
+]
 
 function updateMockHttpApi(scope: HttpApiScope, port: number, domain = mockHttpApi.domain): HttpApiStatus {
   const local = `http://127.0.0.1:${port}`
@@ -1068,7 +1106,18 @@ export const mock = {
   toggleWindowFullscreen: () => ({ ok: true }),
   getPluginStatus: (): PluginStatus => ({ ...mockPluginStatus }),
   configurePlugins: (payload: { enabled?: boolean; market_url?: string }): PluginStatus => {
-    mockPluginStatus = { ...mockPluginStatus, ...payload, ok: true }
+    const nextUrl = typeof payload.market_url === 'string' ? payload.market_url.trim() : undefined
+    mockPluginStatus = {
+      ...mockPluginStatus,
+      ...payload,
+      ...(nextUrl === undefined
+        ? {}
+        : {
+            market_url: nextUrl || MOCK_MARKET_DEFAULT,
+            market_custom: Boolean(nextUrl && nextUrl !== MOCK_MARKET_DEFAULT),
+          }),
+      ok: true,
+    }
     return { ...mockPluginStatus }
   },
   listPlugins: (): PluginInfo[] => mockPlugins.map((item) => ({ ...item })),
@@ -1082,13 +1131,39 @@ export const mock = {
   installPluginBundle: (_path: string): PluginInstallResult => ({ ok: false, error: '浏览器预览不支持安装本地插件包。' }),
   installPluginBundleData: (_name: string, _data: string): PluginInstallResult => ({ ok: false, error: '浏览器预览不支持安装本地插件包。' }),
   installPluginFromMarket: (_url: string): PluginInstallResult => ({ ok: false, error: '浏览器预览不支持下载插件包。' }),
+  startPluginMarketInstall: (url: string, title = ''): PluginInstallStartResult => {
+    if (!url) return { ok: false, error: '该商城条目没有提供可安装的插件包' }
+    const key = `plugin:${rid('demo_')}`
+    const name = (title || url.split('/').pop() || '插件包').replace(/\.(xbplugin|zip)$/i, '')
+    mockJobs[key] = {
+      key,
+      kind: 'download',
+      title: `插件 · ${name}`,
+      status: 'running',
+      error: '',
+      result: null,
+      created_at: new Date().toISOString(),
+      pct: 0,
+      msg: '准备下载…',
+      phase: 'plugin-download',
+    }
+    mockProgress[key] = 0
+    return { ok: true, key }
+  },
   uninstallPlugin: (id: string) => {
     const index = mockPlugins.findIndex((item) => item.id === id)
     if (index < 0) return false
     mockPlugins.splice(index, 1)
     return true
   },
-  fetchPluginMarket: (): PluginMarketResult => ({ ok: true, items: [] }),
+  fetchPluginMarket: (): PluginMarketResult => ({
+    ok: true,
+    items: mockMarketItems.map((item) => ({ ...item })),
+    total: mockMarketItems.length,
+    source_url: mockPluginStatus.market_url,
+    mirrored: false,
+    attempts: [],
+  }),
   runPluginAction: (_pluginId: string, _actionId: string, _values: Record<string, unknown>): PluginActionResult => ({ ok: true, type: 'message', message: '插件动作已完成。' }),
   getPluginFrontendDocument: (_pluginId: string) => ({
     ok: true,
@@ -2169,9 +2244,19 @@ export const mock = {
     for (const key of Object.keys(mockJobs)) {
       const job = mockJobs[key]!
       if (job.status !== 'running') continue
-      const cur = Math.min(100, (mockProgress[key] ?? 0) + 20)
+      // 插件包下载：真实后端按字节回报进度，这里按固定步长模拟。
+      const step = job.phase === 'plugin-download' ? 25 : 20
+      const cur = Math.min(100, (mockProgress[key] ?? 0) + step)
       mockProgress[key] = cur
       job.pct = cur
+      if (job.phase === 'plugin-download') {
+        job.msg = cur >= 100 ? '插件已安装' : `下载中 ${cur}%`
+        if (cur >= 100) {
+          job.status = 'done'
+          job.result = { plugin_id: job.title }
+        }
+        continue
+      }
       job.msg = cur >= 100 ? '完成' : `处理中 ${cur}%`
       job.phase = cur >= 100 ? 'done' : job.kind
       if (cur >= 100) {

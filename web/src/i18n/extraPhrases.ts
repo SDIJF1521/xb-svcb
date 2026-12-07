@@ -2304,6 +2304,12 @@ const aiJaDynamicRules: DynamicRule[] = [
 ]
 
 const enDynamicRules: readonly DynamicRule[] = [
+  // 插件中心：搜索 + 分页的组合文案
+  [/^第 (\d+) \/ (\d+) 页 · 共 (\d+) 个$/u, 'Page $1 / $2 · $3 total'],
+  [/^(\d+) 个商城插件$/u, '$1 marketplace plugins'],
+  [/^(\d+) 个已安装$/u, '$1 installed'],
+  [/^更新于 (.+)$/u, 'Updated $1'],
+  [/^(\d+) \/ 页$/u, '$1 / page'],
   [/^已选择 (\d+) 个工程$/u, 'Selected $1 projects'],
   [/^确定删除选中的 (\d+) 个工程吗？删除后无法从工程列表恢复。原始歌曲和翻唱作品不会删除。$/u,
     'Delete $1 selected projects? They cannot be restored from the project list. Original songs and generated works are kept.'],
@@ -2578,6 +2584,12 @@ const enDynamicRules: readonly DynamicRule[] = [
 ]
 
 const jaDynamicRules: readonly DynamicRule[] = [
+  // プラグインセンター：検索＋ページ送りの組み合わせ文言
+  [/^第 (\d+) \/ (\d+) 页 · 共 (\d+) 个$/u, '$1 / $2 ページ · 全 $3 件'],
+  [/^(\d+) 个商城插件$/u, 'マーケットのプラグイン $1 件'],
+  [/^(\d+) 个已安装$/u, '$1 件インストール済み'],
+  [/^更新于 (.+)$/u, '更新 $1'],
+  [/^(\d+) \/ 页$/u, '$1 / ページ'],
   [/^已选择 (\d+) 个工程$/u, '$1 件のプロジェクトを選択'],
   [/^确定删除选中的 (\d+) 个工程吗？删除后无法从工程列表恢复。原始歌曲和翻唱作品不会删除。$/u,
     '選択した $1 件のプロジェクトを削除しますか？プロジェクト一覧から復元できません。元の曲と生成作品は削除されません。'],
