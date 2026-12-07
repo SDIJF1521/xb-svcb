@@ -47,28 +47,28 @@ node_modules, .git, .venv, __pycache__, .pytest_cache, *.xbplugin
 
 `xb-svcb-plugin.json` 是宿主识别插件的唯一入口。推荐使用 `src/plugin.ts` 或 `build.mjs` 生成，不要长期手写构建产物。
 
-| 字段            | 类型                                 | 必需 | 宿主处理                                             |
-| --------------- | ------------------------------------ | ---- | ---------------------------------------------------- |
-| `id`          | `string`                           | 是   | 稳定安装 ID，必须匹配`^[a-z0-9][a-z0-9._-]{2,63}$` |
-| `name`        | `string`                           | 是   | 展示名，宿主截到 80 字符                             |
-| `version`     | `string`                           | 是   | 版本，宿主截到 32 字符                               |
-| `description` | `string`                           | 否   | 简介，宿主截到 400 字符                              |
-| `author`      | `string`                           | 否   | 作者，宿主截到 80 字符                               |
-| `runtime`     | `frontend`、`python`、`hybrid` | 是   | 决定是否加载前端和 Python                            |
+| 字段            | 类型                                                 | 必需 | 宿主处理                                             |
+| --------------- | ---------------------------------------------------- | ---- | ---------------------------------------------------- |
+| `id`          | `string`                                           | 是   | 稳定安装 ID，必须匹配`^[a-z0-9][a-z0-9._-]{2,63}$` |
+| `name`        | `string`                                           | 是   | 展示名，宿主截到 80 字符                             |
+| `version`     | `string`                                           | 是   | 版本，宿主截到 32 字符                               |
+| `description` | `string`                                           | 否   | 简介，宿主截到 400 字符                              |
+| `author`      | `string`                                           | 否   | 作者，宿主截到 80 字符                               |
+| `runtime`     | `frontend`、`python`、`hybrid`                 | 是   | 决定是否加载前端和 Python                            |
 | `python`      | `{ entry?, requirements?, environment?, vendor? }` | 是   | Python 入口与独立环境配置                            |
-| `frontend`    | `{ entry?: string }`               | 是   | 自定义页面入口配置                                   |
-| `permissions` | `PluginPermission[]`               | 是   | 权限声明和审计展示                                   |
-| `pages`       | `Page[]`                           | 是   | 声明式页面元数据                                     |
-| `actions`     | `Action[]`                         | 是   | 页面可请求的动作                                     |
-| `workflow`    | `{ before_create?: { params } }`   | 是   | 静态翻唱流程补丁                                     |
+| `frontend`    | `{ entry?: string }`                               | 是   | 自定义页面入口配置                                   |
+| `permissions` | `PluginPermission[]`                               | 是   | 权限声明和审计展示                                   |
+| `pages`       | `Page[]`                                           | 是   | 声明式页面元数据                                     |
+| `actions`     | `Action[]`                                         | 是   | 页面可请求的动作                                     |
+| `workflow`    | `{ before_create?: { params } }`                   | 是   | 静态翻唱流程补丁                                     |
 
 路径规则：
 
-| 字段               | 允许                                                                        | 禁止                         |
-| ------------------ | --------------------------------------------------------------------------- | ---------------------------- |
-| `python.entry`   | 插件目录内相对`.py` 文件，例如 `plugin.py`、`backend/__init__.py`     | 绝对路径、`..`、非 `.py` |
-| `python.requirements` | 插件目录内相对 `.txt` 文件，最大 128 KB             | 绝对路径、`..`、其他扩展名 |
-| `frontend.entry` | 插件目录内相对`.html` 或 `.htm` 文件，例如 `dist/frontend/index.html` | 绝对路径、`..`、非 HTML    |
+| 字段                    | 允许                                                                        | 禁止                         |
+| ----------------------- | --------------------------------------------------------------------------- | ---------------------------- |
+| `python.entry`        | 插件目录内相对`.py` 文件，例如 `plugin.py`、`backend/__init__.py`     | 绝对路径、`..`、非 `.py` |
+| `python.requirements` | 插件目录内相对 `.txt` 文件，最大 128 KB                                   | 绝对路径、`..`、其他扩展名 |
+| `frontend.entry`      | 插件目录内相对`.html` 或 `.htm` 文件，例如 `dist/frontend/index.html` | 绝对路径、`..`、非 HTML    |
 
 Python/混合插件默认使用 `python.environment: "isolated"`。安装时宿主在 `<数据目录>/plugin-environments/<plugin-id>/venv` 创建独立 venv，安装 requirements 并执行 `pip check`；这可能需要联网。显式 `"bundled"` 则使用包内 `vendor/`，旧清单有显式 `vendor` 或默认 `vendor/` 时也会按此模式处理，但新版宿主仍创建独立 venv。纯前端插件不创建 venv。
 
@@ -569,8 +569,8 @@ result.to_dict()
 | `data_dir`                                              | 插件数据目录`Path`，创建上下文时确保存在 |
 | `config`                                                | 从`data_dir/config.json` 读取的字典      |
 | `save_config()`                                         | 原子写回`config.json`                    |
-| `environment_dir`                                      | 本插件 venv 的绝对路径 `Path`            |
-| `python_executable`                                    | 本插件 venv 的 Python 解释器 `Path`       |
+| `environment_dir`                                       | 本插件 venv 的绝对路径 `Path`            |
+| `python_executable`                                     | 本插件 venv 的 Python 解释器 `Path`      |
 | `PluginContext.create(plugin_id, plugin_dir, data_dir)` | 本地单元测试时手工创建上下文               |
 
 `plugin_dir` 适合读取包内只读资源；持久状态写入 `data_dir`。需要启动带本插件依赖的 Python 子进程时使用 `python_executable`，不要假定系统的 `python` 命令使用同一环境。代码和 venv 都可能在升级时替换，不要在其中存放持久数据。模块全局变量不会跨 Worker 调用可靠保留。
@@ -603,12 +603,12 @@ Worker 不读取宿主、用户 site-packages 或其他插件的第三方包。�
 
 ## 15. 生命周期和数据保留
 
-| 操作          | 代码目录 | 数据目录             | 独立 Python 环境 | 状态                     |
-| ------------- | -------- | -------------------- | ---------------- | ------------------------ |
-| 首次安装      | 创建     | 首次上下文使用时创建 | Python/混合插件创建并安装依赖 | 插件默认关闭             |
+| 操作          | 代码目录 | 数据目录             | 独立 Python 环境               | 状态                     |
+| ------------- | -------- | -------------------- | ------------------------------ | ------------------------ |
+| 首次安装      | 创建     | 首次上下文使用时创建 | Python/混合插件创建并安装依赖  | 插件默认关闭             |
 | 重新安装同 ID | 替换     | 保留                 | 按新清单重建；改为纯前端则删除 | 插件重置为关闭           |
-| 禁用插件      | 保留     | 保留                 | 保留             | 调用`on_disable`       |
-| 卸载插件      | 删除     | 删除                 | 只删除当前插件的环境 | 不保证调用`on_disable` |
+| 禁用插件      | 保留     | 保留                 | 保留                           | 调用`on_disable`       |
+| 卸载插件      | 删除     | 删除                 | 只删除当前插件的环境           | 不保证调用`on_disable` |
 
 环境创建或依赖安装失败时，替换安装会恢复旧代码和旧环境。卸载删除失败会返回错误，但不保证代码、数据和环境三个目录之间的原子恢复；应查看错误并重试，不要手动把其他插件的环境复制过来。
 
