@@ -2,15 +2,17 @@
 
 [简体中文](README.md) | [English](README.en.md) | **日本語**
 
-<img src="assets/icon/xb-svcb.png" width="180" alt="XB-SVCB Logo" />
+<img src="assets/icon/xb-svcb.png" width="132" alt="XB-SVCB Logo" />
 
-# XB-SVCB · AIカバー制作ツール
+# XB-SVCB · AIカバー制作ワークステーション
 
-#### すぐに使えるデスクトップ向けAIカバー制作環境
+**セグメント単位で作り直せ、全工程の自動実行もできる**
 
-**楽曲読込 · ボーカル分離 · 残響除去 · 歌声変換 · ボーカル強化 · ミックス · 書き出し**
+タイムラインでセグメントごとにモデルを割り当て直し、エディターでクリップを部分再推論、音符単位で音程を編集、エフェクトチェーンで仕上げ。楽曲全体を一度に仕上げたい場合は、ボーカル分離から最終ミックスまで自動で実行できます。
 
-AIカバー制作の全工程を一つのワークフローで実行できます。**So-VITS-SVC / RVC推論**、**複数歌手によるカバー**、**システム音声のリアルタイム変換**、**AIボーカル強化プロジェクト**、**オンライン楽曲ライブラリ**、**モデルハブ**、**ワークフローストア**、**オーディオエディター**に対応しています。
+<sub>So-VITS-SVC / RVC / SeedVC / DDSP-SVC · 複数歌手カバー · リアルタイム変換 · VST3とプラグイン · 楽曲ライブラリ · モデルハブ · ワークフローストア</sub>
+
+<br/>
 
 [![License](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/SDIJF1521/xb-svcb?include_prereleases&label=release&color=ff6b9d)](https://github.com/SDIJF1521/xb-svcb/releases/latest)
@@ -21,22 +23,27 @@ AIカバー制作の全工程を一つのワークフローで実行できます
 [![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](#)
 [![Vue](https://img.shields.io/badge/Vue%203-Element%20Plus-42b883?logo=vuedotjs&logoColor=white)](#)
 [![Engines](https://img.shields.io/badge/engines-So--VITS--SVC%20·%20RVC%20·%20SeedVC%20·%20DDSP--SVC-8a2be2)](#architecture)
+[![Docs](https://img.shields.io/badge/docs-ja-4a90e2?logo=readthedocs&logoColor=white)](docs/ja/README.md)
 [![main](https://github.com/SDIJF1521/xb-svcb/actions/workflows/main.yml/badge.svg?branch=dev)](https://github.com/SDIJF1521/xb-svcb/actions/workflows/main.yml)
 
-### [ModelScope版オンラインインストーラー: CPU / AMD / NVIDIA を自動選択](https://github.com/SDIJF1521/xb-svcb/releases/latest)
+<br/>
 
-<sub>Windows向けワンクリックインストール。フロントエンドと基本モデルを同梱し、Python / Node.jsの手動設定は不要です。</sub>
+### [⬇️ ModelScope版オンラインインストーラーをダウンロード](https://github.com/SDIJF1521/xb-svcb/releases/latest)
+
+<sub>CPU / AMD / NVIDIA を自動選択 · Windows向けワンクリックインストール · フロントエンドと基本モデルを同梱 · Python / Node.jsの手動設定は不要</sub>
 
 <sub>GitHub Releasesでは`XB-SVCB-Online-Setup-ModelScope.exe`を配布します。予備版`XB-SVCB-Online-Setup.exe`はGitHubで公開しないため、必要な場合は開発者へお問い合わせください。</sub>
 
-<sub>交流・サポート（QQグループ）: **1038366109**</sub>
-
-<sub>公式サイト: **[https://xb-svcb.cn](https://xb-svcb.cn)** · ドキュメント: **[日本語](docs/ja/README.md)**</sub>
+<sub>💬 交流・サポート **1038366109** · 🌐 [公式サイト](https://xb-svcb.cn) · 📖 [ドキュメント](docs/ja/README.md)</sub>
 </div>
 
 ---
 
-## アプリケーション画面
+| 🎛️ タイムライン | 🎚️ エディター | 🤖 AIアシスタント |
+| :---: | :---: | :---: |
+| 歌詞または無音検出で分割し、セグメントごとにモデルを割り当て | マルチトラック、音符、エフェクト、VST3 | 対話で編集、ツール呼び出しは元に戻せる |
+
+## 🖥️ アプリケーション画面
 
 <div align="center">
   <img src="docs/images/xb-svcb-app-ja.png" width="100%" alt="XB-SVCB AIカバー制作画面の日本語表示" />
@@ -44,13 +51,22 @@ AIカバー制作の全工程を一つのワークフローで実行できます
   <sub>XB-SVCB 1.0 · 日本語で表示した実際のAIカバー制作画面</sub>
 </div>
 
-## 概要
+## ✨ 概要
 
-XB-SVCBは、Windowsでローカル動作するAIカバー・音声制作アプリケーションです。UIにはVue 3、アプリケーションコアにはPythonを使用し、各AIフレームワークは独立した環境とWorkerプロセスで動作します。
+XB-SVCBは、Windowsでローカル動作するAIカバー・音声制作ワークステーションです。UIにはVue 3、アプリケーションコアにはPythonを使用し、各AIフレームワークは独立した環境とWorkerプロセスで動作します。
 
-So-VITS-SVC、RVC、SeedVC、DDSP-SVCをサポートしています。また、UVR / PyMSSによるボーカル分離、AIボーカル強化、高音保護、オンライン楽曲ライブラリ、モデルハブ、ワークフローストア、システム音声のリアルタイム変換、Audio Editor Liteも利用できます。
+複数バージョンの開発を経て、「一括自動処理」だけを売りにしていませんが、全自動の流れは残っており、既定の入口でもあります。一度の投入でボーカル分離、残響除去、F0解析、歌声変換、強化、ミックスまで実行できます。違いは、それがブラックボックスではないことです。完了後もタイムラインでセグメントごとにモデルを割り当て直し、エディターでクリップの部分再推論、音符単位の音程編集、エフェクトチェーンの調整ができ、変更は元に戻せます。
 
-## モバイル版
+So-VITS-SVC、RVC、SeedVC、DDSP-SVCの4フレームワークに加え、UVR / PyMSSボーカル分離、AIボーカル強化、高音保護、Audio Editor Lite、AI編集アシスタント、システム音声のリアルタイム変換、オンライン楽曲ライブラリ、モデルハブ、ワークフローストア、プラグインに対応しています。
+
+## 🧭 設計方針
+
+- **自動と手動は同じ経路**: ワンクリックの流れで分離からミックスまで実行し、その結果はタイムラインとエディターへそのまま渡されます。別々の機能ではありません。
+- **全体ではなく部分を直す**: クリップ単位の再推論、MIDIの音程編集、エフェクトチェーン、VST3は選択範囲やノードだけに作用し、他は変更しません。
+- **非破壊編集**: 変更するのはプロジェクトJSONのみ。クリップやトラックの削除は参照を外すだけ、VST3は調整可能なノードとして残り、AIの1回の変更はまとめて元に戻せます。
+- **再利用と拡張**: プロジェクトは保存して再度開けます。デスクトップUIとFastAPIは同じアプリケーションコアを共有し、プラグインとVST3で機能を拡張できます。
+
+## 📱 モバイル版
 
 独立したAndroid向けの**[XB-SVCB Mobile](https://github.com/SDIJF1521/XB-SVCB-Mobile)**（独立Gitリポジトリ、GPL-3.0-only）を用意しています。
 
@@ -60,26 +76,39 @@ So-VITS-SVC、RVC、SeedVC、DDSP-SVCをサポートしています。また、U
 - API契約：[docs/API.md](https://github.com/SDIJF1521/XB-SVCB-Mobile/blob/main/docs/API.md)
 - ビルド：モバイルプロジェクトで `pwsh -File build-apk.ps1` を実行し、`dist/XB-SVCB-Mobile-0.1.2.apk` を生成
 
-## 主な機能
+## 🚀 主な機能
 
-- ボーカル分離、残響除去、F0解析、歌声変換、強化、ミックスを一つのワークフローで実行。
-- So-VITS-SVC、RVC、SeedVC、DDSP-SVCモデルを統合管理し、フレームワーク別の推論パラメーターを設定。
-- モデルの音域を外れた箇所を自動検出し、部分的なピッチ調整と再推論によって高音を保護。原音程へ戻した後、確定した高音区間の超高域はSnake-HiFiGAN / NSF-HiFiGAN高音ボコーダーで再合成し、PSOLA由来の息混じり感と倍音欠落を補います。
-- 歌詞または無音検出で楽曲を分割し、タイムライン上でモデルを割り当てて複数歌手や合唱のカバーを制作。
-- Audio Editor Liteでマルチトラック編集、カット、フェード、チャンネル設定、エフェクト処理、WAV / MP3 / FLAC書き出し。内蔵のMIDIサブエディター（ピアノロール）でクリップの音程を音符単位で編集でき、試聴は常にMIDI音源ではなくクリップ音声を再生します。音符を削除すると、その歌唱区間は試聴と適用後にミュートされ、ピッチカーブは一筆ごとに分割されるため、一部分だけの描き直しや端点からの続け描きができます。
-- エディターにはAI編集アシスタントを内蔵：DeepSeek / Kimi / SiliconFlow / OpenRouter / OpenAI / Claude / Geminiなどのモデルに対応し、ユーザーが入力したAPI KeyをWindows DPAPIで暗号化保存。接続保存時に各プロバイダーのAPIから利用可能なモデル一覧を自動取得（モデル名の手入力は不要）。残高またはローカルtoken使用量を表示し、ツール呼び出しでクリップ・トラック・ロール・エフェクトチェーン・VST3を直接編集します。VST3は調整可能なプラグインノードとして残り、1回のAI編集は元に戻せて、その後も手動編集を続けられます。
-- 音声編集の完成品をワンクリックで「マイ作品」へ保存でき、AIカバー作品と同じプレーヤー、ダウンロード、再編集の流れで扱えます。
-- TXT / LRC歌詞の読み込み、役割管理、ソロ・デュエット・ハーモニー用テンプレート。
-- WASAPIループバックまたはVB-CABLEを利用し、伴奏を保ったままプレイヤー音声をリアルタイム変換。
-- ModelScopeでのモデル検索、アップロード、ダウンロード、バックグラウンド転送、再開、マニフェスト検証。
-- ワークフローストアでAIカバーワークフローをアップロード、検索、ページ分割表示、プレビュー、ダウンロード。ダウンロード時はマニフェストに記載されたPyMSSモデルを同期し、AIカバーワークベンチで直接読み込めます。
-- NetEase Cloud Music、QQ Music、Kuwo Musicの楽曲・歌詞を検索、試聴、ダウンロード。
-- カバー作品のキュー試聴に対応：曲をクリックした場合はその1曲だけを試聴し、キュー再生／連続試聴を選んだ場合のみキューを作成します。順番再生、リストループ、1曲リピート、シャッフル、ロスレス直通、イコライザーに対応し、試聴ページでは歌詞とMVも表示できます。
-- NVIDIA CUDA、Windows AMD ROCm 10、DirectML、CPUを選択可能。
-- 外部プログラム向けに、タスク作成、進捗確認、モデル管理、成果物ダウンロードを行うFastAPIサービスを提供。
-- カスタムページ、Python Plugin Worker、C++ JUCE VST3 Hostによる拡張。
+### 自動で完走でき、部分ごとに作り直せるカバー制作
 
-## クイックスタート
+- **タイムライン分割**: 歌詞または無音検出で楽曲を分割し、タイムライン上で境界を調整して各セグメントに一つ以上のモデルを割り当て。複数歌手や合唱のカバーを制作できます。
+- **一括処理**: 一度の投入でボーカル分離、残響除去、F0解析、歌声変換、強化、ミックスまで実行できます。完了後もAudio Editor Liteでボーカル分離、AI強化、部分再推論を単独で開始でき、問題のあるクリップだけを作り直せます。
+- **高音保護**: モデルの音域を外れた箇所を自動検出し、部分的なピッチ調整と再推論によって高音を保護。原音程へ戻した後、確定した高音区間の超高域はSnake-HiFiGAN / NSF-HiFiGAN高音ボコーダーで再合成し、PSOLA由来の息混じり感と倍音欠落を補います。
+- **歌詞とロール**: TXT / LRC歌詞の読み込み、役割管理、ソロ・デュエット・ハーモニー用テンプレート。
+
+### レンダーボタンではなくエディター
+
+エディターが扱うのは音声です。クリップ、音符、エフェクトチェーン、VST3ノードを編集し、歌詞テキストの書き換えは行いません。
+
+- **マルチトラック編集**: Audio Editor Liteでマルチトラック編集、カット、フェード、チャンネル設定、エフェクト処理、WAV / MP3 / FLAC書き出し。内蔵のMIDIサブエディター（ピアノロール）でクリップの音程を音符単位で編集でき、試聴は常にMIDI音源ではなくクリップ音声を再生します。音符を削除すると、その歌唱区間は試聴と適用後にミュートされ、ピッチカーブは一筆ごとに分割されるため、一部分だけの描き直しや端点からの続け描きができます。
+- **AI編集アシスタント**: DeepSeek / Kimi / SiliconFlow / OpenRouter / OpenAI / Claude / Geminiなどのモデルに対応し、ユーザーが入力したAPI KeyをWindows DPAPIで暗号化保存。接続保存時に各プロバイダーのAPIから利用可能なモデル一覧を自動取得（モデル名の手入力は不要）。残高またはローカルtoken使用量を表示し、ツール呼び出しでクリップ・トラック・ロール・エフェクトチェーン・VST3を直接編集します。VST3は調整可能なプラグインノードとして残り、1回のAI編集は元に戻せて、その後も手動編集を続けられます。
+- **保存と再利用**: 音声編集の完成品を「マイ作品」へ直接保存でき、AIカバー作品と同じプレーヤー、ダウンロード、再編集の流れで扱えます。
+
+### 音源・モデル・試聴
+
+- **4フレームワーク**: So-VITS-SVC、RVC、SeedVC、DDSP-SVCモデルを統合管理し、フレームワーク別の推論パラメーターを設定。
+- **リアルタイム変換**: WASAPIループバックまたはVB-CABLEを利用し、伴奏を保ったままプレイヤー音声をリアルタイム変換。
+- **モデルハブ**: ModelScopeでのモデル検索、アップロード、ダウンロード、バックグラウンド転送、再開、マニフェスト検証。
+- **ワークフローストア**: AIカバーワークフローをアップロード、検索、ページ分割表示、プレビュー、ダウンロード。ダウンロード時はマニフェストに記載されたPyMSSモデルを同期し、AIカバーワークベンチで直接読み込めます。
+- **楽曲ライブラリ**: NetEase Cloud Music、QQ Music、Kuwo Musicの楽曲・歌詞を検索、試聴、ダウンロード。
+- **キュー試聴**: 曲をクリックした場合はその1曲だけを試聴し、キュー再生／連続試聴を選んだ場合のみキューを作成します。順番再生、リストループ、1曲リピート、シャッフル、ロスレス直通、イコライザーに対応し、試聴ページでは歌詞とMVも表示できます。
+- **ハードウェア**: NVIDIA CUDA、Windows AMD ROCm 10、DirectML、CPUを選択可能。
+
+### 開放と拡張
+
+- **FastAPI**: 外部プログラム向けに、タスク作成、進捗確認、モデル管理、成果物ダウンロードを行うサービスを提供。
+- **プラグイン**: カスタムページ、Python Plugin Worker、C++ JUCE VST3 Hostによる拡張。
+
+## ⚡ クイックスタート
 
 ### システム要件
 
@@ -147,18 +176,20 @@ app\.venv\Scripts\python.exe app\main.py --dev
 
 開発モードは既定で`http://localhost:5173`に接続します。別のURLを使う場合は`XB_DEV_URL`を設定してください。
 
-## 基本ワークフロー
+## 🎼 基本ワークフロー
 
 1. 「モデル管理」で音声モデルをインポートまたはダウンロードします。
 2. 作成画面で楽曲、ボーカル分離方法、対象モデル、デバイスを選択します。
 3. 単一モデルならそのままタスクを開始します。複数モデルの場合は歌詞を読み込むか無音検出でタイムラインを作成します。
 4. セグメント境界を調整し、各セグメントに一つ以上のモデルを割り当てます。
-5. 推論、強化、ミックスの完了後、ライブラリで試聴または書き出します。
-6. 必要に応じてAudio Editor Liteへ送り、範囲指定の再推論、エフェクト、マルチトラック編集を行います。
+5. 推論、強化、ミックスの完了後、ライブラリで試聴します。セグメントだけ気になる場合はタイムラインに戻るか、Audio Editor Liteへ送って部分再推論、音程編集、エフェクト処理を行います。
+6. 完成品を書き出します。さらに調整する場合は編集プロジェクトを保存し、次回開いて続きから編集できます。
 
 システム音声のリアルタイムモードでは、RVCまたはSeedVCモデルを一つ使用できます。プレイヤーのミックス音声を取り込み、UVRでボーカルを抽出・変換し、元の伴奏と再ミックスします。
 
-## アーキテクチャ
+<a id="architecture" name="architecture"></a>
+
+## 🏗️ アーキテクチャ
 
 デスクトップUIとFastAPIは、同じPythonアプリケーションコアを共有します。負荷の高いモデルと音声ツールは、独立したWorkerプロセス、子プロセス、またはネイティブプロセスで実行されます。
 
@@ -188,7 +219,7 @@ app\.venv\Scripts\python.exe app\main.py --dev
 
 メインプロセスはデスクトップシェル、API、処理の調整のみを担当し、すべてのモデルを一つのPythonプロセスには読み込みません。`runtime.json`が各コンポーネントと実際のインタープリターを対応付けます。
 
-## FastAPI連携
+## 🔌 FastAPI連携
 
 FastAPIは既定で無効です。アプリの「資料庫 → API接入」を開き、バインドアドレス、ポート、API Keyを設定して手動で起動します。
 
@@ -196,13 +227,13 @@ APIサービス稼働中はアプリがトレイモードになります。メ�
 
 モデル管理、単一・複数モデル推論、バッチ処理、ストリーミングアップロード、進捗・履歴・プリセット、成果物ダウンロード、Audio Editor Liteのプロジェクト操作に対応しています。デスクトップUIとHTTPクライアントは、同じアプリケーションサービスとタスクキューを利用します。[日本語APIガイド](docs/ja/api.md)を参照してください。
 
-## プラグインシステム
+## 🧩 プラグインシステム
 
 プラグインは`PluginService`が管理します。プラグイン画面は制限付きiframeで実行され、Client SDKとBridgeを介してホスト機能を使用します。Pythonおよびハイブリッドプラグインのアクションは独立したWorkerで実行されます。Vue / HTML / JavaScript画面、Python Worker、TypeScript / Python SDKコード、マニフェスト、権限、設定、リソースを含められます。
 
 [日本語プラグインドキュメント](docs/ja/plugins/README.md)から始めてください。別パッケージの[Plugin SDK README](plugin-sdk/README.md)は現在中国語の正式資料です。
 
-## リポジトリ構成
+## 📁 リポジトリ構成
 
 ```text
 xb-svcb/
@@ -219,7 +250,7 @@ xb-svcb/
 └─ setup_env.bat      実行環境の構築エントリ
 ```
 
-## データと設定
+## 💾 データと設定
 
 既定のユーザーデータディレクトリは`.xb_svcb`です。インポートしたモデル、作品、編集プロジェクト、アップロード、キャッシュ、ログ、設定、プラグイン、プラグインデータ、テーマ素材を保存します。アプリ内で移動するか、`XB_DATA_DIR`で変更できます。通常、インストーラーによる更新では上書きされません。
 
@@ -232,7 +263,7 @@ xb-svcb/
 | `XB_PYPI_MIRROR` | Pythonパッケージのミラーを指定。 |
 | `XB_GH_MIRROR` | GitHubリソースのミラーを指定。 |
 
-## 開発とテスト
+## 🧪 開発とテスト
 
 リポジトリのルートでバックエンドテストを実行します。
 
@@ -250,7 +281,7 @@ npm run build
 
 設計、起動処理、テスト、パッケージ作成、コントリビューター向け資料は[日本語ドキュメント目次](docs/ja/README.md)を参照してください。
 
-## トラブルシューティング
+## ❓ トラブルシューティング
 
 ### 最終ステップで失敗：UVR プローブがクラッシュする
 
@@ -354,7 +385,7 @@ inference:
 
 CPU 分離は遅く、40 秒の音声で約 2 分、4 分の曲では通常 10 分以上かかります。
 
-## ロードマップ
+## 🗺️ ロードマップ
 
 現在のバージョン: **v1.0**
 
@@ -362,7 +393,7 @@ CPU 分離は遅く、40 秒の音声で約 2 分、4 分の曲では通常 10 �
 
 全バージョンの履歴は[リリースノート](docs/release-notes/)を参照してください。現行版は[v1.0リリースノート](docs/release-notes/release_notes_v1_0.ja.md)で確認できます。
 
-## コントリビューター
+## 🤝 コントリビューター
 
 XB-SVCB の開発と保守に参加してくださったすべての皆様に感謝します。
 
@@ -370,18 +401,18 @@ XB-SVCB の開発と保守に参加してくださったすべての皆様に感
 
 コントリビューター：**SDIJF1521（YGXB） · emptyelse · GFMAA · SugarCatCat（糖猫猫）**。アバターから GitHub プロフィールを、[コントリビューター履歴](https://github.com/SDIJF1521/xb-svcb/graphs/contributors)からすべての記録を確認できます。プロジェクトへの参加方法は[コントリビューションガイド](CONTRIBUTING.md)を参照してください。
 
-## 謝辞
+## 🙏 謝辞
 
 - 同梱・デモ用音声モデルの大部分は**白菜工厂1145号员工**氏から提供されました。モデルの著作権は各作者に帰属します。各モデルのライセンスまたは許諾範囲内で使用してください。
 - XB-SVCBは、[so-vits-svc](https://github.com/svc-develop-team/so-vits-svc)、[RVC / Retrieval-based-Voice-Conversion-WebUI](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI)、[Seed-VC](https://github.com/Plachtaa/seed-vc)、[DDSP-SVC](https://github.com/yxlllc/DDSP-SVC)、[Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui)、[DeepFilterNet](https://github.com/Rikorose/DeepFilterNet)、[Pedalboard](https://github.com/spotify/pedalboard)、[ModelScope](https://www.modelscope.cn/)などのプロジェクトを利用しています。
 
-## ライセンス
+## 📄 ライセンス
 
 本プロジェクトが独自に作成したソースコードは、**[GNU General Public License v3.0 only](LICENSE)**で提供されます。Copyright © 2026 SDIJF1521。
 
 同梱するサードパーティ製コンポーネント、モデル、リソースには、それぞれ元のライセンスが適用されます。特にso-vits-svc 4.1はAGPL-3.0、DDSP-SVC 6.3はMIT License、同梱のRVC推論スタックもMIT Licenseです。基本モデルとUVRモデルにも各上流プロジェクトの条件が適用され、GPL-3.0-onlyがそれらを置き換えることはありません。
 
-## Star History
+## ⭐ Star History
 
 <a href="https://www.star-history.com/?repos=sdijf1521%2Fxb-svcb&type=date&legend=bottom-right">
  <picture>

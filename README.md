@@ -2,15 +2,15 @@
 
 **简体中文** | [English](README.en.md) | [日本語](README.ja.md)
 
-<img src="assets/icon/xb-svcb.png" width="180" alt="XB-SVCB Logo" />
+<img src="assets/icon/xb-svcb.png" width="132" alt="XB-SVCB Logo" />
 
-# 🎤 XB-SVCB · AI 翻唱工具
+# 🎤 XB-SVCB · AI 翻唱工作站
 
-#### 开箱即用的桌面级 AI 翻唱工作站
+**逐段能返工，全流程也能自动跑完**
 
-**🎵 导入歌曲 ｜ 🎚️ 人声分离 ｜ 🌫️ 去混响 ｜ 🗣️ AI 歌声转换 ｜ 🎧 AI 歌声增强 ｜ 🎼 合并伴奏 ｜ 🎤 成品翻唱**
+时间轴按片段分配模型，编辑器按片段、音符和效果链继续改；需要整首一次跑完时，从人声分离到成品混音也可以自动完成。
 
-一条龙完成整首歌的 AI 翻唱 · 支持 **So-VITS-SVC / RVC 多框架推理** · **多人混合翻唱** · **实时系统音频变声** · **AI 歌声增强工程** · **在线曲库** · **模型站** · **工作流商城** · **音频编辑器**
+<sub>So-VITS-SVC / RVC / SeedVC / DDSP-SVC · 多人混唱 · 实时变声 · VST3 与插件 · 在线曲库 · 模型站 · 工作流商城</sub>
 
 <br/>
 
@@ -23,25 +23,27 @@
 [![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](#)
 [![Vue](https://img.shields.io/badge/Vue%203-Element%20Plus-42b883?logo=vuedotjs&logoColor=white)](#)
 [![Engines](https://img.shields.io/badge/engines-So--VITS--SVC%20·%20RVC%20·%20SeedVC%20·%20DDSP--SVC-8a2be2)](#architecture)
+[![Docs](https://img.shields.io/badge/docs-zh-4a90e2?logo=readthedocs&logoColor=white)](docs/README.md)
 [![main](https://github.com/SDIJF1521/xb-svcb/actions/workflows/main.yml/badge.svg?branch=dev)](https://github.com/SDIJF1521/xb-svcb/actions/workflows/main.yml)
 
 <br/>
 
-### ⬇️ [**下载魔搭社区在线安装器 · 自动选择 CPU / AMD / NVIDIA 版本**](https://github.com/SDIJF1521/xb-svcb/releases/latest)
+### [⬇️ 下载 ModelScope 在线安装器](https://github.com/SDIJF1521/xb-svcb/releases/latest)
 
-<sub>Windows 一键安装 · 内置前端与底模 · 无需手动配置 Python / Node</sub>
+<sub>自动选择 CPU / AMD / NVIDIA · Windows 一键安装 · 内置前端与底模 · 无需手动配置 Python / Node</sub>
 
 <sub>GitHub Releases 提供 `XB-SVCB-Online-Setup-ModelScope.exe`；备用版 `XB-SVCB-Online-Setup.exe` 不在 GitHub 公开发布，如有需要请联系开发者获取。</sub>
 
-<sub>用户交流 / 反馈 QQ 群：**1038366109**</sub>
-
-<sub>项目官网：**[https://xb-svcb.cn](https://xb-svcb.cn)**</sub>
-<sub>项目文档：**[https://sdijf1521.github.io/xb-svcb/](https://sdijf1521.github.io/xb-svcb/)**</sub>
+<sub>💬 交流群 **1038366109** · 🌐 [项目官网](https://xb-svcb.cn) · 📖 [项目文档](https://sdijf1521.github.io/xb-svcb/)</sub>
 </div>
 
 ---
 
-## 软件界面
+| 🎛️ 时间轴 | 🎚️ 编辑器 | 🤖 AI 助手 |
+| :---: | :---: | :---: |
+| 按歌词或静音切分，逐段分配模型 | 多轨、音符、效果链与 VST3 | 对话式修改，工具调用可撤销 |
+
+## 🖥️ 软件界面
 
 <div align="center">
   <img src="docs/images/xb-svcb-app.png" width="100%" alt="XB-SVCB AI 翻唱工作台真实运行界面" />
@@ -49,13 +51,22 @@
   <sub>XB-SVCB 1.0 · AI 翻唱工作台实际运行界面</sub>
 </div>
 
-## 项目简介
+## ✨ 项目简介
 
-XB-SVCB 是一个 Windows 本地优先的 AI 翻唱与音频创作工具。它以 Vue 3 作为界面，以 Python 作为业务核心，并将不同 AI 框架放在独立环境和 Worker 进程中运行。
+XB-SVCB 是一个 Windows 本地优先的 AI 翻唱与音频创作工作站。它以 Vue 3 作为界面，以 Python 作为业务核心，并将不同 AI 框架放在独立环境和 Worker 进程中运行。
 
-项目目前支持 So-VITS-SVC、RVC、SeedVC 和 DDSP-SVC 四种歌声转换框架，同时提供 UVR / PyMSS 人声分离、AI 歌声增强、高音保护、在线曲库、模型站、工作流商城、实时系统音频变声和 Audio Editor Lite 音频编辑器。
+经过多个版本迭代，项目不再把「一条龙」当作唯一卖点，但完整的自动流程仍然保留，并且是默认入口：一次提交就能跑完人声分离、去混响、F0 分析、歌声转换、增强和混音。真正的差异在于流程不是黑盒——跑完之后，时间轴可以按片段重新分配模型，编辑器可以按片段局部重推理、按音符改音高、按效果链调后期，改动可以撤销。
 
-## 移动端伴生应用
+项目目前支持 So-VITS-SVC、RVC、SeedVC 和 DDSP-SVC 四种歌声转换框架，同时提供 UVR / PyMSS 人声分离、AI 歌声增强、高音保护、Audio Editor Lite、AI 编辑助手、实时系统音频变声、在线曲库、模型站、工作流商城和插件系统。
+
+## 🧭 设计原则
+
+- **自动与手动是同一条路径**：一键流程把人声分离到混音一次跑完，产出的结果可以直接进入时间轴和编辑器，不是两套互不相干的功能。
+- **局部返工，而不是整首重来**：片段级重推理、MIDI 音高编辑、效果链和 VST3 只作用在选中的范围或节点上，其他部分保持不变。
+- **非破坏性**：编辑只改工程 JSON；删除片段和音轨只移除引用，VST3 保留为可继续调整的节点，一轮 AI 修改可以整体撤销。
+- **工程可复用、可扩展**：工程能保存并再次打开；桌面 UI 与 FastAPI 共用同一套业务核心；插件和 VST3 让能力继续向外扩。
+
+## 📱 移动端伴生应用
 
 配套的独立 Android 手机端 **[XB-SVCB Mobile](https://github.com/SDIJF1521/XB-SVCB-Mobile)**（独立 Git 仓库，GPL-3.0-only）。
 
@@ -65,26 +76,39 @@ XB-SVCB 是一个 Windows 本地优先的 AI 翻唱与音频创作工具。它�
 - 接口契约：[docs/API.md](https://github.com/SDIJF1521/XB-SVCB-Mobile/blob/main/docs/API.md)
 - 构建产物：在移动端项目执行 `pwsh -File build-apk.ps1`，生成 `dist/XB-SVCB-Mobile-0.1.2.apk`
 
-## 主要功能
+## 🚀 主要功能
 
-- 一键完成「人声分离 → 去混响 → F0 分析 → 歌声转换 → 增强 → 混音」。
-- 统一管理 So-VITS-SVC、RVC、SeedVC、DDSP-SVC 模型，并按模型框架选择推理参数。
-- 按模型音域自动进行高音保护，对掉音或错误音高区域局部降调重试并恢复原调；升回原调后再由 Snake-HiFiGAN / NSF-HiFiGAN 高音声码器重建已确认高音区的超高频带，弥补 PSOLA 在高音上的气声与谐波缺失。
-- 通过歌词或静音检测切分歌曲，在可视化时间轴中分配模型，支持多人混唱和一句多模型合唱。
-- 使用 Audio Editor Lite 进行多轨编辑、剪切、淡化、声道分配、效果处理和 WAV / MP3 / FLAC 导出；内置 MIDI 子编辑器（钢琴卷帘）可对片段做音符级音高编辑，播放与试听始终使用片段音频而非 MIDI 音源；删掉的音符会让对应演唱区间在试听和应用后静音，音高曲线按笔分段、可只改一小段或从端点续画。
-- 音频编辑器内置 AI 编辑助手：支持 DeepSeek / Kimi / 硅基流动 / OpenRouter / OpenAI / Claude / Gemini 等多家模型，用户自填 API Key（Windows DPAPI 加密保存），保存连接后自动获取厂商可用模型列表（无需手填模型名），可查看余额或本地 token 用量；AI 通过工具调用直接编辑片段、音轨、角色、效果链与 VST3，VST3 保留为可继续调整的插件节点，一轮 AI 修改可撤销并可在其后继续手动编辑。
-- 编辑器成品可一键保存到「我的作品」，与 AI 翻唱作品共用播放器、下载和二次编辑。
-- 支持 TXT / LRC 歌词导入、角色管理和独唱、对唱、和声等时间轴模板。
-- 通过 WASAPI 回环或 VB-CABLE 对播放器音频进行实时人声转换，伴奏保持原样。
-- 通过 ModelScope 搜索、上传和下载模型，支持后台传输、断点续传和模型清单校验。
-- 通过工作流商城上传、搜索、分页预览和下载 AI 翻唱工作流；下载时自动同步清单中的 PyMSS 模型，并可在 AI 翻唱工作台直接载入。
-- 支持网易云、QQ 音乐、酷我音乐的搜索、试听、下载和歌词获取。
-- 翻唱作品支持队列试听：单击默认只试听单曲，显式「队列播放 / 连续试听」才建立队列；支持顺序 / 列表循环 / 单曲循环 / 随机播放、无损直通与均衡器，作品试听页可查看歌词和 MV。
-- 支持 GPU / CPU 切换：NVIDIA 使用 CUDA，Windows AMD 优先使用 ROCm 10，也可选择独立 DirectML 包；无兼容 GPU 时使用 CPU。
-- 提供可选 FastAPI 服务，供外部程序创建任务、查询进度、管理模型和下载成品。
-- 支持插件中心、自定义插件页面、Python 插件 Worker 和 C++ JUCE VST3 Host。
+### 翻唱流程：自动跑完，也能逐段返工
 
-## 快速开始
+- **时间轴分句**：按歌词或静音检测切分歌曲，在可视化时间轴中调整片段边界，为片段分配一个或多个模型，支持多人混唱和同一片段多模型合唱。
+- **一键全流程**：一次提交可以跑完人声分离、去混响、F0 分析、歌声转换、增强和混音；跑完后仍可在编辑器里单独发起人声分离、AI 增强和局部重推理，只重做有问题的片段，不必整首重来。
+- **高音保护**：按模型音域自动进行高音保护，对掉音或错误音高区域局部降调重试并恢复原调；升回原调后再由 Snake-HiFiGAN / NSF-HiFiGAN 高音声码器重建已确认高音区的超高频带，弥补 PSOLA 在高音上的气声与谐波缺失。
+- **歌词与角色**：支持 TXT / LRC 歌词导入、角色管理和独唱、对唱、和声等时间轴模板。
+
+### 编辑器：把翻唱当工程做
+
+编辑器处理的是音频：片段、音符、效果链和 VST3 节点；不涉及歌词文字的改写。
+
+- **多轨编辑**：使用 Audio Editor Lite 进行多轨编辑、剪切、淡化、声道分配、效果处理和 WAV / MP3 / FLAC 导出；内置 MIDI 子编辑器（钢琴卷帘）可对片段做音符级音高编辑，播放与试听始终使用片段音频而非 MIDI 音源；删掉的音符会让对应演唱区间在试听和应用后静音，音高曲线按笔分段、可只改一小段或从端点续画。
+- **AI 编辑助手**：支持 DeepSeek / Kimi / 硅基流动 / OpenRouter / OpenAI / Claude / Gemini 等多家模型，用户自填 API Key（Windows DPAPI 加密保存），保存连接后自动获取厂商可用模型列表（无需手填模型名），可查看余额或本地 token 用量；AI 通过工具调用直接编辑片段、音轨、角色、效果链与 VST3，VST3 保留为可继续调整的插件节点，一轮 AI 修改可撤销并可在其后继续手动编辑。
+- **保存与复用**：编辑器成品可直接保存到「我的作品」，与 AI 翻唱作品共用播放器、下载和二次编辑。
+
+### 音源、模型与听感
+
+- **四种框架**：统一管理 So-VITS-SVC、RVC、SeedVC、DDSP-SVC 模型，并按模型框架选择推理参数。
+- **实时变声**：通过 WASAPI 回环或 VB-CABLE 对播放器音频进行实时人声转换，伴奏保持原样。
+- **模型站**：通过 ModelScope 搜索、上传和下载模型，支持后台传输、断点续传和模型清单校验。
+- **工作流商城**：上传、搜索、分页预览和下载 AI 翻唱工作流；下载时自动同步清单中的 PyMSS 模型，并可在 AI 翻唱工作台直接载入。
+- **在线曲库**：支持网易云、QQ 音乐、酷我音乐的搜索、试听、下载和歌词获取。
+- **队列试听**：单击默认只试听单曲，显式「队列播放 / 连续试听」才建立队列；支持顺序 / 列表循环 / 单曲循环 / 随机播放、无损直通与均衡器，作品试听页可查看歌词和 MV。
+- **硬件后端**：NVIDIA 使用 CUDA，Windows AMD 优先使用 ROCm 10，也可选择独立 DirectML 包；无兼容 GPU 时使用 CPU。
+
+### 开放与扩展
+
+- **FastAPI**：提供可选服务，供外部程序创建任务、查询进度、管理模型和下载成品。
+- **插件系统**：支持插件中心、自定义插件页面、Python 插件 Worker 和 C++ JUCE VST3 Host。
+
+## ⚡ 快速开始
 
 ### 系统要求
 
@@ -162,14 +186,14 @@ app\.venv\Scripts\python.exe app\main.py --dev
 
 开发模式默认连接 <code>http://localhost:5173</code>，也可以通过 <code>XB_DEV_URL</code> 指定前端地址。完整环境说明见[源码安装与启动](docs/getting-started.md)。
 
-## 基本使用流程
+## 🎼 基本使用流程
 
 1. 在「模型管理」中导入或下载声音模型。
 2. 在创建页选择歌曲、人声分离方式、目标模型和设备。
 3. 单模型翻唱直接提交任务；多人翻唱先导入歌词或使用静音检测生成时间轴。
 4. 在时间轴上调整片段边界，为片段分配一个或多个模型。
-5. 等待推理、增强和混音完成，在作品库试听或导出成品。
-6. 需要进一步处理时，将作品送入 Audio Editor Lite，进行局部重推理、效果处理或多轨编辑。
+5. 推理、增强和混音完成后，在作品库试听。哪一段不满意就回到时间轴调整，或把作品送进 Audio Editor Lite 做局部重推理、音高编辑和效果处理。
+6. 导出成品；还要继续打磨时保存编辑工程，下次打开接着改。
 
 系统音频实时模式只支持一个 RVC 或 SeedVC 模型，并提供两种直播配置：
 
@@ -180,7 +204,9 @@ app\.venv\Scripts\python.exe app\main.py --dev
 
 输出设备支持直接选择 VB-CABLE 的 **CABLE Output**：应用会自动写入同一条虚拟线的 **CABLE Input**，OBS、游戏或语音软件仍选择 **CABLE Output** 作为麦克风接收变声结果。
 
-## 系统架构
+<a id="architecture" name="architecture"></a>
+
+## 🏗️ 系统架构
 
 XB-SVCB 的核心原则是：桌面 UI 和 FastAPI 共用同一套 Python 业务核心，重型模型与音频工具通过隔离 Worker、子进程或原生进程执行。
 
@@ -196,7 +222,7 @@ XB-SVCB 的核心原则是：桌面 UI 和 FastAPI 共用同一套 Python 业务
 - [系统架构图（含连接解释）](docs/archify/xb-svcb-system.architecture.html)
 - [启动与推理时序图](docs/archify/xb-svcb-startup-inference.sequence.html)
 
-## FastAPI 外部接入
+## 🔌 FastAPI 外部接入
 
 FastAPI 默认关闭，不会在应用启动时自动监听端口。打开软件中的「资料库 → API 接入」，配置监听地址、端口和 API Key 后手动启动服务。
 
@@ -213,7 +239,7 @@ API 服务运行期间软件进入托盘模式：关闭主窗口只会隐藏到�
 
 API 文档、鉴权方式和 Python / PowerShell 示例见 [FastAPI 接入文档](docs/api.md)。桌面 UI 和 HTTP 创建的任务共享同一个业务核心和任务队列。
 
-## 插件系统
+## 🧩 插件系统
 
 插件由 PluginService 负责安装、启停、配置和生命周期管理。插件前端运行在受限 iframe 中，通过 Client SDK 和宿主 Bridge 使用能力；Python 或混合插件的动作在独立 Worker 中执行。
 
@@ -230,7 +256,7 @@ API 文档、鉴权方式和 Python / PowerShell 示例见 [FastAPI 接入文档
 - [插件开发完整指南](docs/plugin-development.md)
 - [插件清单规范](docs/plugins/manifest.md)
 
-## 目录结构
+## 📁 目录结构
 
 ```text
 xb-svcb/
@@ -251,7 +277,7 @@ xb-svcb/
 └─ setup_env.bat                运行环境搭建入口
 ```
 
-## 数据目录与配置
+## 💾 数据目录与配置
 
 默认用户数据目录是 <code>.xb_svcb</code>，与程序文件分离，主要包含：
 
@@ -274,7 +300,7 @@ xb-svcb/
 | <code>XB_PYPI_MIRROR</code>                          | 指定 Python 包镜像。                   |
 | <code>XB_GH_MIRROR</code>                            | 指定 GitHub 资源镜像。                 |
 
-## 测试与开发
+## 🧪 测试与开发
 
 后端测试（项目根目录）：
 
@@ -295,7 +321,7 @@ npm run build
 
 修改 Python 后端时，建议从 <code>app/api/bridge.py</code>、<code>app/application/</code> 开始，再阅读 <code>app/infrastructure/</code> 中的引擎和 Worker。发布校验与安装包构建命令见[开发与发布](docs/development.md)和[安装器说明](installer/README.md)。
 
-## 常见问题
+## ❓ 常见问题
 
 ### 生产模式提示找不到前端
 
@@ -438,9 +464,18 @@ CPU 分离本身较慢（40 秒音频约 2 分钟），整首 4 分钟歌曲通�
 
 在作品库中打开失败任务的日志，先查看 <code>run.log</code> 和对应 Worker 的输出。启动链路、环境路径和常见错误见[源码安装与启动](docs/getting-started.md)。
 
-## Roadmap
+## 🗺️ Roadmap
 
 当前版本：**v1.0**
+
+多框架推理、时间轴多人翻唱、Audio Editor Lite、AI 编辑助手、ModelScope 模型站、工作流商城、FastAPI、插件运行时，以及 CUDA / ROCm 10 / DirectML / CPU 多条推理路径均已可用。接下来的重点：
+
+- 歌词自动识别与自动时间轴；
+- 模型元数据标准化；
+- 工程导入导出与自动保存；
+- 更多歌声转换框架；
+- 视频与歌词视频导出；
+- Intel GPU、CPU 与多 GPU 调度优化。
 
 完整版本历史见 [docs/release-notes/](docs/release-notes/)，当前版本说明见 [v1.0 更新说明](docs/release-notes/release_notes_v1_0.md)。
 
@@ -451,7 +486,7 @@ CPU 分离本身较慢（40 秒音频约 2 分钟），整首 4 分钟歌曲通�
 
 贡献者：**SDIJF1521（YGXB） · emptyelse · GFMAA · SugarCatCat（糖猫猫）**。点击头像可查看个人主页；完整记录见[贡献者页面](https://github.com/SDIJF1521/xb-svcb/graphs/contributors)。欢迎阅读 [贡献指南](CONTRIBUTING.md) 并参与项目。
 
-## 进一步阅读
+## 📚 进一步阅读
 
 - [文档总目录](docs/README.md)
 - [源码安装与启动](docs/getting-started.md)
@@ -463,7 +498,7 @@ CPU 分离本身较慢（40 秒音频约 2 分钟），整首 4 分钟歌曲通�
 
 ---
 
-<a id="thanks"></a>
+<a id="thanks" name="thanks"></a>
 
 ## 🙏 致谢
 
@@ -488,7 +523,7 @@ CPU 分离本身较慢（40 秒音频约 2 分钟），整首 4 分钟歌曲通�
 >
 > GPL-3.0-only 仅覆盖本仓库自有代码，不改变上述第三方组件、模型和资源的原始授权条款。
 
-## Star History
+## ⭐ Star History
 
 <a href="https://www.star-history.com/?repos=sdijf1521%2Fxb-svcb&type=date&legend=bottom-right">
  <picture>
