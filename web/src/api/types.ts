@@ -282,6 +282,8 @@ export interface InferenceParams {
   filter_radius?: number
   /** RVC：模型版本 v1 / v2 / v3（v3 沿用 v2 网络结构）。 */
   rvc_version?: string
+  /** RVC：性别因子/声线粗细（-2~2 半音，只改变音色不改变音高，与 RVC 实时变声器一致）。 */
+  rvc_formant?: number
   /** SeedVC：本次推理的目标音色参考音频。 */
   reference_audio?: string
   /** DDSP-SVC：Rectified Flow 采样步数。 */

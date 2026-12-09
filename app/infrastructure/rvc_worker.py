@@ -62,6 +62,7 @@ try:
         patch_directml_rmvpe_cpu,
         resolve_torch_device,
     )
+    from formant_shift import shift_formants
 except ImportError:  # package import used by tests/application tooling
     from infrastructure.inference_naturalizer import (
         format_naturalizer_stats,
@@ -75,6 +76,7 @@ except ImportError:  # package import used by tests/application tooling
         patch_directml_rmvpe_cpu,
         resolve_torch_device,
     )
+    from infrastructure.formant_shift import shift_formants
 
 
 # RVC 官方推理代码（vendored，见 engines/rvc）与底模目录。
@@ -624,6 +626,26 @@ def _configure_faiss_runtime(faiss_module) -> int:  # noqa: ANN001
     return threads
 
 
+def _apply_formant_shift(rvc, audio):  # noqa: ANN001
+    """Apply RVC's 性别因子/声线粗细 formant offset to a rendered block.
+
+    The shift only moves the spectral envelope, so the sung pitch and the block
+    length stay identical; this keeps every realtime block sample aligned with
+    its instrumental.  Failures keep the unshifted render instead of muting it.
+    """
+    shift = float(getattr(rvc, "formant", 0.0) or 0.0)
+    if abs(shift) < 1e-4:
+        return audio
+    sample_rate = int(getattr(getattr(rvc, "vc", None), "tgt_sr", 0) or 0)
+    if sample_rate <= 0:
+        return audio
+    try:
+        return shift_formants(audio, sample_rate, shift)
+    except Exception as exc:  # noqa: BLE001 - keep the converted block usable
+        print(f"XB: RVC 性别因子/声线粗细处理失败（保留原始输出）: {exc}", flush=True)
+        return audio
+
+
 def _infer_file_checked(rvc, input_path: str, output_path: str) -> str:  # noqa: ANN001
     """Run RVC inference and surface vc_single failures before wav writing."""
     if not rvc.current_model:
@@ -650,6 +672,8 @@ def _infer_file_checked(rvc, input_path: str, output_path: str) -> str:  # noqa:
         raise RuntimeError(message.strip() or "RVC vc_single failed")
     if not hasattr(wav_opt, "dtype"):
         raise RuntimeError(f"RVC returned non-audio output: {type(wav_opt).__name__}")
+
+    wav_opt = _apply_formant_shift(rvc, wav_opt)
 
     from scipy.io import wavfile  # noqa: WPS433
 
@@ -690,6 +714,12 @@ def main() -> int:
     parser.add_argument("--device", default="auto")
     parser.add_argument("--method", default="rmvpe")
     parser.add_argument("--pitch", type=int, default=0)
+    parser.add_argument(
+        "--formant",
+        type=float,
+        default=0.0,
+        help="性别因子/声线粗细：共振峰偏移半音，范围 -2~2，0 为关闭",
+    )
     parser.add_argument("--index-rate", dest="index_rate", type=float, default=0.75)
     parser.add_argument("--rms-mix", dest="rms_mix", type=float, default=0.25)
     parser.add_argument("--protect", type=float, default=0.33)
@@ -914,6 +944,7 @@ def main() -> int:
         print(_rvc_device_report(rvc, resolved_device, torch), flush=True)
         rvc.set_params(
             f0up_key=int(args.pitch),
+            formant=max(-2.0, min(2.0, float(args.formant))),
             f0method=method,
             index_rate=float(args.index_rate),
             rms_mix_rate=float(args.rms_mix),

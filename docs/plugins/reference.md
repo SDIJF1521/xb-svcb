@@ -183,7 +183,7 @@ fields.select(id, label, options, config?)
 
 ```text
 pitch, f0_method, index_rate, rms_mix, uvr_model, diffusion_ratio,
-device, protect, filter_radius, rvc_version, ddsp_infer_steps,
+device, protect, filter_radius, rvc_version, rvc_formant, ddsp_infer_steps,
 ddsp_formant_shift, speaker
 ```
 
@@ -384,6 +384,7 @@ interface BeforeCreateParams {
   protect?: number
   filter_radius?: number
   rvc_version?: string
+  rvc_formant?: number
   ddsp_infer_steps?: number
   ddsp_formant_shift?: number
   speaker?: string | number

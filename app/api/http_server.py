@@ -598,6 +598,7 @@ JOB_CREATE_API_DOC = _api_operation_description(
         ("params.protect", "number", "否", "0.33", "仅 RVC；清辅音保护，范围 0~0.5"),
         ("params.filter_radius", "integer", "否", "3", "仅 RVC；F0 中值滤波半径，范围 0~7"),
         ("params.rvc_version", "string", "否", "v2", "仅 RVC；v1/v2/v3，必须与模型训练版本一致；v3 与 v2 网络结构一致，按 v2 兼容路径推理"),
+        ("params.rvc_formant", "number", "否", "0", "仅 RVC；性别因子/声线粗细（与 RVC 实时变声器一致），范围 -2~2，只改变音色不改变音高"),
         ("params.reference_audio", "string", "否", '""', "仅 SeedVC；本机参考音频绝对路径"),
         ("params.ddsp_infer_steps", "integer", "否", "50", "仅 DDSP；采样步数，最小 1，推荐 50~100"),
         ("params.ddsp_formant_shift", "number", "否", "0", "仅 DDSP；共振峰半音偏移，范围 -2~2"),
@@ -665,7 +666,8 @@ JOB_CREATE_API_DOC = _api_operation_description(
     "rms_mix": 0.25,
     "protect": 0.33,
     "filter_radius": 3,
-    "rvc_version": "v2"
+    "rvc_version": "v2",
+    "rvc_formant": 0
   }
 }
 """,
@@ -852,6 +854,16 @@ class InferenceParamsRequest(BaseModel):
             "RVC 网络版本，必须与导入的模型训练版本一致。当前大多数新模型使用 v2；"
             "v3 微调模型沿用 v2 网络结构，按 v2 兼容路径推理。版本选错可能导致维度"
             "不匹配或音质异常。"
+        ),
+    )
+    rvc_formant: float = Field(
+        default=0.0,
+        ge=-2.0,
+        le=2.0,
+        description=(
+            "RVC 性别因子/声线粗细，与 RVC 实时变声器的 formant 滑块一致。单位为半音，"
+            "范围 -2~2：负值更低沉浑厚，正值更明亮纤细；只移动共振峰（音色），不改变音高，"
+            "也不会改变音频时长。0 表示关闭。"
         ),
     )
     reference_audio: str = Field(

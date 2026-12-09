@@ -1358,7 +1358,7 @@ app.beforeCreate({
 
 ```text
 pitch, f0_method, index_rate, rms_mix, uvr_model, diffusion_ratio,
-device, protect, filter_radius, rvc_version, ddsp_infer_steps,
+device, protect, filter_radius, rvc_version, rvc_formant, ddsp_infer_steps,
 ddsp_formant_shift, speaker
 ```
 

@@ -92,7 +92,7 @@ actionには`id`、`label`、`type`があります。IDはplugin ID規則、hand
 .beforeCreate({ f0_method: 'rmvpe', pitch: 0, device: 'auto' })
 ```
 
-user値を上書きせず、不足`params`だけを補います。許可keyは`pitch`、`f0_method`、`index_rate`、`rms_mix`、`uvr_model`、`diffusion_ratio`、`device`、`protect`、`filter_radius`、`rvc_version`、`ddsp_infer_steps`、`ddsp_formant_shift`、`speaker`です。条件処理、request全体、batchにはPython `before_create`を使います。
+user値を上書きせず、不足`params`だけを補います。許可keyは`pitch`、`f0_method`、`index_rate`、`rms_mix`、`uvr_model`、`diffusion_ratio`、`device`、`protect`、`filter_radius`、`rvc_version`、`rvc_formant`、`ddsp_infer_steps`、`ddsp_formant_shift`、`speaker`です。条件処理、request全体、batchにはPython `before_create`を使います。
 
 ## PermissionとBuilder API
 

@@ -773,6 +773,8 @@ Object.assign(enExtraPhrases, {
   // Realtime voice changer (system audio / PyMSS / VB-CABLE).
   '混合音频 · 保留伴奏': 'Mixed Audio · Keep Instrumental',
   '纯人声 · 直播低延迟': 'Dry Vocal · Live Low Latency',
+  '性别因子/声线粗细': 'Gender Factor / Voice Thickness',
+  '性别因子/声线粗细与 RVC 变声器一致：负值更低沉浑厚，正值更明亮纤细；只改变音色，不改变音高。': 'Gender factor / voice thickness matches the RVC voice changer: negative values sound deeper and fuller, positive values brighter and thinner. Only the timbre changes, not the pitch.',
   '跳过 UVR 人声分离，直接把麦克风或已分离的人声送入 RVC/SeedVC，延迟最低。直播时把输出设备选为虚拟音频线，避免扬声器回授。': 'Skips UVR separation and sends the microphone or an already-separated vocal straight to RVC/SeedVC for the lowest latency. When streaming, route the output to a virtual cable to avoid speaker feedback.',
   'QQ 音乐保持原始歌曲，把播放设备切换到虚拟音频线；应用从回环读取混合信号，自动分离人声后只替换人声，伴奏由原始信号恢复。': 'Keep the original song in QQ Music and route playback to the virtual cable. The app reads the mix from the loopback, separates the vocal automatically, replaces only the vocal, and rebuilds the instrumental from the original signal.',
   '人声输入设备': 'Vocal Input Device',
@@ -1428,6 +1430,8 @@ Object.assign(jaExtraPhrases, {
   // リアルタイムボイスチェンジャー（システム音声 / PyMSS / VB-CABLE）。
   '混合音频 · 保留伴奏': 'ミックス音声 · 伴奏を保持',
   '纯人声 · 直播低延迟': 'ドライボーカル · 低遅延ライブ',
+  '性别因子/声线粗细': '性別因子/声線の太さ',
+  '性别因子/声线粗细与 RVC 变声器一致：负值更低沉浑厚，正值更明亮纤细；只改变音色，不改变音高。': '性別因子/声線の太さは RVC ボイスチェンジャーと同じです：負の値はより低く太く、正の値はより明るく細くなります。音色のみが変わり、ピッチは変わりません。',
   '跳过 UVR 人声分离，直接把麦克风或已分离的人声送入 RVC/SeedVC，延迟最低。直播时把输出设备选为虚拟音频线，避免扬声器回授。': 'UVR分離を省略し、マイクまたは分離済みのボーカルを直接RVC/SeedVCへ送るため、遅延を最小化できます。配信時は出力先を仮想オーディオケーブルにしてハウリングを防いでください。',
   'QQ 音乐保持原始歌曲，把播放设备切换到虚拟音频线；应用从回环读取混合信号，自动分离人声后只替换人声，伴奏由原始信号恢复。': 'QQ Musicは原曲のまま再生し、出力先を仮想オーディオケーブルにします。アプリはループバックからミックス音声を読み取り、ボーカルを自動分離してボーカルのみを置き換え、伴奏は元の信号から復元します。',
   '人声输入设备': 'ボーカル入力デバイス',

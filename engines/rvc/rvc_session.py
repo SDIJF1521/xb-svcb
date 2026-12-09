@@ -206,6 +206,8 @@ class RvcSession:
         # set_params still get the same numbers.
         self.f0method = "harvest"
         self.f0up_key = 0
+        # 性别因子/声线粗细（共振峰半音偏移），由 worker 在写盘前应用。
+        self.formant = 0.0
         self.index_rate = 0.5
         self.filter_radius = 3
         self.resample_sr = 0
@@ -329,6 +331,7 @@ class RvcSession:
             "protect",
             "f0up_key",
             "f0method",
+            "formant",
         }
         for key, value in kwargs.items():
             if key in valid:

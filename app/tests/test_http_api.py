@@ -421,6 +421,7 @@ class HttpApiContractTests(unittest.TestCase):
             "protect",
             "filter_radius",
             "rvc_version",
+            "rvc_formant",
             "reference_audio",
             "ddsp_infer_steps",
             "ddsp_formant_shift",

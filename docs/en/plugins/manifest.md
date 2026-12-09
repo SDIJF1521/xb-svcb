@@ -95,7 +95,7 @@ Only explicit `{{fieldId}}` placeholders are supported. A whole-string placehold
 .beforeCreate({ f0_method: 'rmvpe', pitch: 0, device: 'auto' })
 ```
 
-It fills missing `params` without overwriting user choices. Allowed keys are `pitch`, `f0_method`, `index_rate`, `rms_mix`, `uvr_model`, `diffusion_ratio`, `device`, `protect`, `filter_radius`, `rvc_version`, `ddsp_infer_steps`, `ddsp_formant_shift`, and `speaker`. Use a Python `before_create` hook for conditions, full-request changes, or batches.
+It fills missing `params` without overwriting user choices. Allowed keys are `pitch`, `f0_method`, `index_rate`, `rms_mix`, `uvr_model`, `diffusion_ratio`, `device`, `protect`, `filter_radius`, `rvc_version`, `rvc_formant`, `ddsp_infer_steps`, `ddsp_formant_shift`, and `speaker`. Use a Python `before_create` hook for conditions, full-request changes, or batches.
 
 ## Permissions and Builder API
 

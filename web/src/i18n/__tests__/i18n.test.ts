@@ -288,6 +288,7 @@ describe('application localization', () => {
     setLocale('en-US')
     expect(translateUiText('混合音频 · 保留伴奏')).toBe('Mixed Audio · Keep Instrumental')
     expect(translateUiText('纯人声 · 直播低延迟')).toBe('Dry Vocal · Live Low Latency')
+    expect(translateUiText('性别因子/声线粗细')).toBe('Gender Factor / Voice Thickness')
     expect(translateUiText('人声分离引擎')).toBe('Vocal Separation Engine')
     expect(translateUiText('端到端延迟')).toBe('End-to-end Latency')
     expect(translateUiText('1.50 秒')).toBe('1.50 s')
@@ -302,6 +303,7 @@ describe('application localization', () => {
 
     setLocale('ja-JP')
     expect(translateUiText('纯人声 · 直播低延迟')).toBe('ドライボーカル · 低遅延ライブ')
+    expect(translateUiText('性别因子/声线粗细')).toBe('性別因子/声線の太さ')
     expect(translateUiText('处理负载')).toBe('処理負荷')
     expect(translateUiText('1.50 秒')).toBe('1.50秒')
     expect(translateUiText('1 块 · 0.50 秒')).toBe('ブロック 1 · 0.50秒')
