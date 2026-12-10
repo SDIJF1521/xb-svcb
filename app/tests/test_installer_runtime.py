@@ -367,6 +367,10 @@ def test_pyinstaller_packages_python_plugin_worker_and_sdk() -> None:
     assert 'for sdk_file in ("__init__.py", "api.py"):' in spec
     assert '"plugin_sdk_python/xb_svcb_plugin"' in spec
     assert '"plugin_worker.py"' in spec
+    # RVC 实时 worker 在启动时导入 formant_shift.py；漏打包会让整个实时推理失败。
+    assert '"formant_shift.py"' in spec
+    assert "infrastructure\\formant_shift.py" in installer
+    assert "RVC formant helper source" in build
     workers = build.split("$workerFiles = @(", 1)[1].split(")", 1)[0]
     assert '"plugin_worker.py"' in workers
     assert "(Join-Path $Root 'plugin-sdk\\python\\xb_svcb_plugin')" in build

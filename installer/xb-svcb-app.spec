@@ -94,7 +94,7 @@ for sdk_file in ("__init__.py", "api.py"):
     )]
 
 # worker 脚本：必须是磁盘上的真实 .py，供外部环境的 Python 读取执行
-for w in ("inference_device.py", "inference_naturalizer.py", "svc_worker.py", "f0_worker.py", "vocal_tuning_worker.py", "formant_pitch_worker.py", "high_note_vocoder_worker.py", "midi_pitch_worker.py", "uvr_worker.py", "pymss_worker.py", "pymss_catalog_meta.py", "hub_worker.py", "rvc_worker.py", "seedvc_worker.py", "ddsp_worker.py", "vocal_enhancement_worker.py", "plugin_worker.py"):
+for w in ("inference_device.py", "inference_naturalizer.py", "formant_shift.py", "svc_worker.py", "f0_worker.py", "vocal_tuning_worker.py", "formant_pitch_worker.py", "high_note_vocoder_worker.py", "midi_pitch_worker.py", "uvr_worker.py", "pymss_worker.py", "pymss_catalog_meta.py", "hub_worker.py", "rvc_worker.py", "seedvc_worker.py", "ddsp_worker.py", "vocal_enhancement_worker.py", "plugin_worker.py"):
     datas += [(str(APP / "infrastructure" / w), "infrastructure")]
 
 

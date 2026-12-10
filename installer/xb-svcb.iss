@@ -2187,6 +2187,8 @@ begin
     Missing := AddMissingRuntimeFile(Missing, 'SVC worker', PathJoin(InternalDir, 'infrastructure\svc_worker.py'));
   if not FileExists(PathJoin(InternalDir, 'infrastructure\rvc_worker.py')) then
     Missing := AddMissingRuntimeFile(Missing, 'RVC worker', PathJoin(InternalDir, 'infrastructure\rvc_worker.py'));
+  if not FileExists(PathJoin(InternalDir, 'infrastructure\formant_shift.py')) then
+    Missing := AddMissingRuntimeFile(Missing, 'RVC formant helper', PathJoin(InternalDir, 'infrastructure\formant_shift.py'));
   if not FileExists(PathJoin(InternalDir, 'infrastructure\seedvc_worker.py')) then
     Missing := AddMissingRuntimeFile(Missing, 'SeedVC worker', PathJoin(InternalDir, 'infrastructure\seedvc_worker.py'));
   if not FileExists(PathJoin(InternalDir, 'infrastructure\ddsp_worker.py')) then

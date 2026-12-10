@@ -127,6 +127,23 @@ def test_worker_keeps_render_when_formant_dsp_fails(monkeypatch: pytest.MonkeyPa
     assert rvc_worker._apply_formant_shift(Rvc(), audio) is audio
 
 
+def test_worker_skips_formant_when_helper_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    from infrastructure import rvc_worker
+
+    class Vc:
+        tgt_sr = SAMPLE_RATE
+
+    class Rvc:
+        vc = Vc()
+        formant = 1.0
+
+    monkeypatch.setattr(rvc_worker, "shift_formants", None)
+    monkeypatch.setattr(rvc_worker, "_formant_missing_warned", False)
+    audio = np.zeros(256, dtype=np.int16)
+    # 旧安装包缺少 formant_shift.py 时只关闭共振峰处理，不能抛出异常。
+    assert rvc_worker._apply_formant_shift(Rvc(), audio) is audio
+
+
 def test_worker_applies_formant_at_model_sample_rate(monkeypatch: pytest.MonkeyPatch) -> None:
     from infrastructure import rvc_worker
 

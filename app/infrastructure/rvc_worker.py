@@ -62,7 +62,6 @@ try:
         patch_directml_rmvpe_cpu,
         resolve_torch_device,
     )
-    from formant_shift import shift_formants
 except ImportError:  # package import used by tests/application tooling
     from infrastructure.inference_naturalizer import (
         format_naturalizer_stats,
@@ -76,7 +75,18 @@ except ImportError:  # package import used by tests/application tooling
         patch_directml_rmvpe_cpu,
         resolve_torch_device,
     )
-    from infrastructure.formant_shift import shift_formants
+
+# 性别因子/声线粗细的 DSP 辅助模块必须由安装包放进 _internal/infrastructure。
+# 旧安装包缺少这个文件时只跳过共振峰处理，不能让整个实时推理 worker 起不来。
+try:
+    from formant_shift import shift_formants
+except ImportError:
+    try:
+        from infrastructure.formant_shift import shift_formants
+    except ImportError:
+        shift_formants = None  # type: ignore[assignment]
+
+_formant_missing_warned = False
 
 
 # RVC 官方推理代码（vendored，见 engines/rvc）与底模目录。
@@ -633,8 +643,18 @@ def _apply_formant_shift(rvc, audio):  # noqa: ANN001
     length stay identical; this keeps every realtime block sample aligned with
     its instrumental.  Failures keep the unshifted render instead of muting it.
     """
+    global _formant_missing_warned
     shift = float(getattr(rvc, "formant", 0.0) or 0.0)
     if abs(shift) < 1e-4:
+        return audio
+    if shift_formants is None:
+        if not _formant_missing_warned:
+            _formant_missing_warned = True
+            print(
+                "XB: 缺少 formant_shift.py，性别因子/声线粗细已跳过；"
+                "请更新或重新安装程序文件",
+                flush=True,
+            )
         return audio
     sample_rate = int(getattr(getattr(rvc, "vc", None), "tgt_sr", 0) or 0)
     if sample_rate <= 0:

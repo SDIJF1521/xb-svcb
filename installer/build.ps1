@@ -834,6 +834,9 @@ $workerFiles = @(
 foreach ($worker in $workerFiles) {
   Require-File (Join-Path $Root "app\infrastructure\$worker") "Worker source $worker"
 }
+# 与 worker 一起以真实 .py 形式进入 _internal/infrastructure；RVC 实时 worker 在
+# 启动时导入它，漏打包会让“性别因子/声线粗细”参数导致整段推理失败。
+Require-File (Join-Path $Root "app\infrastructure\formant_shift.py") "RVC formant helper source"
 $pluginSdkRoot = Join-Path $Root 'plugin-sdk\python\xb_svcb_plugin'
 $pluginSdkFiles = @('__init__.py', 'api.py')
 foreach ($sdkFile in $pluginSdkFiles) {
