@@ -209,9 +209,12 @@ ja.OpenGitDownload=Git のダウンロードを開く
 zhcn.AutoInstall=自动安装
 en.AutoInstall=Automatic
 ja.AutoInstall=自動インストール
-zhcn.OpenCppDownload=打开 C++ 下载
-en.OpenCppDownload=Open C++ download
-ja.OpenCppDownload=C++ のダウンロードを開く
+zhcn.OpenCppDownload=下载 C++ 生成工具
+en.OpenCppDownload=Download C++ Build Tools
+ja.OpenCppDownload=C++ ビルドツールをダウンロード
+zhcn.CppDownloadInfo=将打开浏览器下载微软官方 Visual Studio 生成工具安装程序（vs_buildtools.exe）。%n运行后勾选“使用 C++ 的桌面开发”工作负载；安装完成后回到本页点击“重新检测”。%n如果浏览器没有开始下载，请打开 https://visualstudio.microsoft.com/downloads/ 并选择最新版“生成工具”。
+en.CppDownloadInfo=The official Microsoft Visual Studio Build Tools installer (vs_buildtools.exe) will be downloaded in your browser.%nRun it and select the “Desktop development with C++” workload, then return here and choose “Check again”.%nIf the download does not start, open https://visualstudio.microsoft.com/downloads/ and pick the latest Build Tools.
+ja.CppDownloadInfo=Microsoft 公式の Visual Studio ビルドツール インストーラー（vs_buildtools.exe）をブラウザーでダウンロードします。%n実行して「C++ によるデスクトップ開発」ワークロードを選択し、完了したらこの画面に戻って「再確認」を押してください。%nダウンロードが始まらない場合は https://visualstudio.microsoft.com/downloads/ を開き、最新の「ビルドツール」を選択してください。
 zhcn.OpenCudaDownload=打开 CUDA 下载
 en.OpenCudaDownload=Open CUDA download
 ja.OpenCudaDownload=CUDA のダウンロードを開く
@@ -946,6 +949,23 @@ begin
     Result := S;
 end;
 
+function DetectCppBuildToolsDir(): String;
+var
+  Vswhere: String;
+begin
+  { VS 2022/2026 默认安装到 Program Files（64 位），旧版默认值指向
+    Program Files (x86)\...\2022\BuildTools 已经过时。这里用 vswhere 读取实际
+    安装路径；读不到时由调用方回退到旧默认值，批处理脚本仍会用 vswhere 兜底。 }
+  Result := '';
+  Vswhere := ExpandConstant('{pf32}\Microsoft Visual Studio\Installer\vswhere.exe');
+  if not FileExists(Vswhere) then
+    Exit;
+  Result := Trim(CommandOutput(
+    CmdPath(Vswhere) +
+    ' -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64' +
+    ' -latest -property installationPath'));
+end;
+
 function FreeSpaceGigabytes(const Dir: String): Int64;
 var
   Free, Total: Int64;
@@ -1299,7 +1319,11 @@ end;
 
 procedure CppDownloadClick(Sender: TObject);
 begin
-  OpenDownloadUrl('https://visualstudio.microsoft.com/visual-cpp-build-tools/');
+  { The old visual-cpp-build-tools landing page now returns 404. The stable
+    aka.ms bootstrapper is the link Microsoft uses on its own download page, so
+    it keeps working when the marketing pages move again. }
+  MsgBox(M('CppDownloadInfo'), mbInformation, MB_OK);
+  OpenDownloadUrl('https://aka.ms/vs/stable/vs_buildtools.exe');
 end;
 
 procedure CudaDownloadClick(Sender: TObject);
@@ -1853,6 +1877,8 @@ begin
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
+var
+  CppDirectory: String;
 begin
   if CurPageID = DataDirPage.ID then
   begin
@@ -1864,7 +1890,12 @@ begin
     if PrereqPathPage.Values[0] = '' then
       PrereqPathPage.Values[0] := ExpandConstant('{app}\tools\ffmpeg');
     if PrereqPathPage.Values[1] = '' then
-      PrereqPathPage.Values[1] := ExpandConstant('{pf32}\Microsoft Visual Studio\2022\BuildTools');
+    begin
+      CppDirectory := DetectCppBuildToolsDir();
+      if CppDirectory = '' then
+        CppDirectory := ExpandConstant('{pf32}\Microsoft Visual Studio\2022\BuildTools');
+      PrereqPathPage.Values[1] := CppDirectory;
+    end;
   end;
   if CurPageID = PythonPathPage.ID then
     PythonPathPage.Values[0] := ExpandConstant('{app}\tools\python312\python.exe');

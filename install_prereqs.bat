@@ -353,7 +353,7 @@ if exist "!VSWHERE_EXE!" (
   set "XB_VSINSTALLDIR="
 )
 echo [miss] Microsoft C++ Build Tools not found.
-call :MANUAL_GUIDANCE "Microsoft C++ Build Tools" "https://visualstudio.microsoft.com/visual-cpp-build-tools/"
+call :MANUAL_GUIDANCE "Microsoft C++ Build Tools" "https://aka.ms/vs/stable/vs_buildtools.exe"
 exit /b 0
 
 :CHECK_CUDA
