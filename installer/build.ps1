@@ -1093,6 +1093,10 @@ Require-File (Join-Path $Root "web\dist\index.html") "Frontend entry (build with
 Require-File (Join-Path $Root "web\dist\splash.html") "Startup splash page (web/public/splash.html is copied by the frontend build)"
 Require-File (Join-Path $Root "web\dist\log.png") "Startup splash logo"
 Require-File (Join-Path $Root "web\dist\favicon.ico") "Tray icon"
+$webAssets = Join-Path $Root "web\dist\assets"
+if (-not (Test-Path -LiteralPath $webAssets -PathType Container)) {
+  throw "Frontend assets directory is missing: $webAssets. Rebuild the frontend before packaging."
+}
 
 # 2) Build app exe with PyInstaller
 if (-not $SkipAppBuild) {
@@ -1139,6 +1143,10 @@ Require-File (Join-Path $stagedInternal "web\dist\index.html") "Staged frontend 
 Require-File (Join-Path $stagedInternal "web\dist\splash.html") "Staged startup splash page"
 Require-File (Join-Path $stagedInternal "web\dist\log.png") "Staged startup splash logo"
 Require-File (Join-Path $stagedInternal "web\dist\favicon.ico") "Staged tray icon"
+$stagedWebAssets = Join-Path $stagedInternal "web\dist\assets"
+if (-not (Test-Path -LiteralPath $stagedWebAssets -PathType Container)) {
+  throw "Staged frontend assets directory is missing: $stagedWebAssets. Rebuild the application without -SkipAppBuild."
+}
 foreach ($worker in $workerFiles) {
   Require-File (Join-Path $stagedInternal "infrastructure\$worker") "Staged worker $worker"
   Require-MatchingFile `

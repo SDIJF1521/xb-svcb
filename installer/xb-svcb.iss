@@ -2173,8 +2173,22 @@ begin
     Missing := AddMissingRuntimeFile(Missing, 'Application executable', PathJoin(AppDir, '{#MyAppExe}'));
   if not FileExists(PathJoin(InternalDir, 'web\dist\index.html')) then
     Missing := AddMissingRuntimeFile(Missing, 'Web frontend entry', PathJoin(InternalDir, 'web\dist\index.html'));
+  if not DirExists(PathJoin(InternalDir, 'web\dist\assets')) then
+    Missing := AddMissingRuntimeFile(Missing, 'Web frontend assets directory', PathJoin(InternalDir, 'web\dist\assets'));
+  if not FileExists(PathJoin(InternalDir, 'web\dist\splash.html')) then
+    Missing := AddMissingRuntimeFile(Missing, 'Startup splash page', PathJoin(InternalDir, 'web\dist\splash.html'));
+  if not FileExists(PathJoin(InternalDir, 'web\dist\log.png')) then
+    Missing := AddMissingRuntimeFile(Missing, 'Startup splash logo', PathJoin(InternalDir, 'web\dist\log.png'));
+  if not FileExists(PathJoin(InternalDir, 'web\dist\favicon.ico')) then
+    Missing := AddMissingRuntimeFile(Missing, 'Tray/app icon', PathJoin(InternalDir, 'web\dist\favicon.ico'));
   if not FileExists(PathJoin(InternalDir, 'infrastructure\plugin_worker.py')) then
     Missing := AddMissingRuntimeFile(Missing, 'Python plugin worker', PathJoin(InternalDir, 'infrastructure\plugin_worker.py'));
+  if not FileExists(PathJoin(InternalDir, 'infrastructure\inference_device.py')) then
+    Missing := AddMissingRuntimeFile(Missing, 'Inference device helper', PathJoin(InternalDir, 'infrastructure\inference_device.py'));
+  if not FileExists(PathJoin(InternalDir, 'infrastructure\inference_naturalizer.py')) then
+    Missing := AddMissingRuntimeFile(Missing, 'Inference naturalizer helper', PathJoin(InternalDir, 'infrastructure\inference_naturalizer.py'));
+  if not FileExists(PathJoin(InternalDir, 'infrastructure\hub_worker.py')) then
+    Missing := AddMissingRuntimeFile(Missing, 'Model hub worker', PathJoin(InternalDir, 'infrastructure\hub_worker.py'));
   if not FileExists(PathJoin(InternalDir, 'plugin_sdk_python\xb_svcb_plugin\__init__.py')) then
     Missing := AddMissingRuntimeFile(Missing, 'Python plugin SDK entry', PathJoin(InternalDir, 'plugin_sdk_python\xb_svcb_plugin\__init__.py'));
   if not FileExists(PathJoin(InternalDir, 'plugin_sdk_python\xb_svcb_plugin\api.py')) then
@@ -2183,8 +2197,12 @@ begin
     Missing := AddMissingRuntimeFile(Missing, 'UVR worker', PathJoin(InternalDir, 'infrastructure\uvr_worker.py'));
   if not FileExists(PathJoin(InternalDir, 'infrastructure\pymss_worker.py')) then
     Missing := AddMissingRuntimeFile(Missing, 'PyMSS worker', PathJoin(InternalDir, 'infrastructure\pymss_worker.py'));
+  if not FileExists(PathJoin(InternalDir, 'infrastructure\pymss_catalog_meta.py')) then
+    Missing := AddMissingRuntimeFile(Missing, 'PyMSS catalog metadata helper', PathJoin(InternalDir, 'infrastructure\pymss_catalog_meta.py'));
   if not FileExists(PathJoin(InternalDir, 'infrastructure\svc_worker.py')) then
     Missing := AddMissingRuntimeFile(Missing, 'SVC worker', PathJoin(InternalDir, 'infrastructure\svc_worker.py'));
+  if not FileExists(PathJoin(InternalDir, 'infrastructure\f0_worker.py')) then
+    Missing := AddMissingRuntimeFile(Missing, 'F0 worker', PathJoin(InternalDir, 'infrastructure\f0_worker.py'));
   if not FileExists(PathJoin(InternalDir, 'infrastructure\rvc_worker.py')) then
     Missing := AddMissingRuntimeFile(Missing, 'RVC worker', PathJoin(InternalDir, 'infrastructure\rvc_worker.py'));
   if not FileExists(PathJoin(InternalDir, 'infrastructure\formant_shift.py')) then
