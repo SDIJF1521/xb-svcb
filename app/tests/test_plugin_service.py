@@ -5,6 +5,7 @@ import io
 import json
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import zipfile
@@ -16,7 +17,11 @@ import httpx
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import config
-from application.plugin_service import PluginService
+from application.plugin_service import (
+    _JOB_STALL_SECONDS,
+    _MAX_FINISHED_DOWNLOAD_JOBS,
+    PluginService,
+)
 from infrastructure.plugin_environment import PluginEnvironmentManager
 from infrastructure.storage import SettingsStore
 
@@ -107,7 +112,7 @@ class PluginServiceTests(unittest.TestCase):
         result = self.service.install_bundle(str(bundle))
         self.assertTrue(result["ok"])
 
-    def install_dependency_plugin(self, plugin_id: str, value: str):
+    def install_dependency_plugin(self, plugin_id: str, value: str, *, on_stage=None):
         manifest = {
             **HYBRID_MANIFEST,
             "id": plugin_id,
@@ -148,7 +153,7 @@ def hello(ctx, values):
                 "--no-index\n--find-links=wheels\nplugin-env-probe==1.0.0\n",
             )
             archive.writestr("wheels/plugin_env_probe-1.0.0-py3-none-any.whl", dependency_wheel(value))
-        result = self.service.install_bundle(str(bundle))
+        result = self.service.install_bundle(str(bundle), on_stage=on_stage)
         self.assertTrue(result["ok"], result)
         return result
 
@@ -326,10 +331,13 @@ def hello(ctx, values):
         """商城插件包下载走后台任务：先返回 key，进度写进任务，完成态可清理。"""
         bundle_url = "https://github.com/example/repo/releases/download/v1/demo.xbplugin"
 
-        def fake_install(url, *, on_progress=None):  # noqa: ANN001
+        def fake_install(url, *, on_progress=None, on_stage=None):  # noqa: ANN001
             self.assertEqual(url, bundle_url)
             if on_progress:
                 on_progress(512 * 1024, 1024 * 1024)
+            if on_stage:
+                on_stage("venv", "创建独立虚拟环境…")
+                on_stage("dependencies", "安装依赖：Successfully installed demo")
             return {"ok": True, "plugin": {"id": "example.one"}, "message": "插件已安装到：X"}
 
         with patch.object(self.service, "install_from_market", side_effect=fake_install):
@@ -349,6 +357,7 @@ def hello(ctx, values):
 
         self.assertEqual(job.get("status"), "done", job)
         self.assertEqual(job.get("pct"), 100)
+        self.assertEqual(job.get("stage"), "done")
         self.assertEqual(job.get("kind"), "download")
         self.assertEqual(job.get("phase"), "plugin-download")
         self.assertIn("Demo 插件", job.get("title", ""))
@@ -357,6 +366,102 @@ def hello(ctx, values):
         self.assertEqual(self.service.download_progress(key)["status"], "done")
         self.assertTrue(self.service.clear_download_job(key))
         self.assertFalse(self.service.clear_download_job(key))
+
+    def test_market_install_reports_environment_stage_while_running(self):
+        """下载完成后进度条继续进入「创建虚拟环境 / 安装依赖」，不再停在 100%。"""
+        bundle_url = "https://github.com/example/repo/releases/download/v1/stage.xbplugin"
+        entered = threading.Event()
+        release = threading.Event()
+
+        def fake_install(url, *, on_progress=None, on_stage=None):  # noqa: ANN001
+            on_progress(1024 * 1024, 1024 * 1024)
+            on_stage("venv", "创建独立虚拟环境…")
+            entered.set()
+            release.wait(5)
+            on_stage("dependencies", "安装依赖：Collecting demo")
+            return {"ok": True, "plugin": {"id": "example.stage"}, "message": "done"}
+
+        try:
+            with patch.object(self.service, "install_from_market", side_effect=fake_install):
+                key = self.service.start_market_install(bundle_url)["key"]
+                self.assertTrue(entered.wait(5))
+                job = self.service.download_progress(key)
+                self.assertEqual(job["status"], "running")
+                self.assertEqual(job["stage"], "venv")
+                # 下载最多推进到 70%，虚拟环境阶段从 78% 起。
+                self.assertGreaterEqual(job["pct"], 70)
+                self.assertLessEqual(job["pct"], 86)
+                self.assertIn("虚拟环境", job["msg"])
+        finally:
+            release.set()
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            job = self.service.download_progress(key)
+            if job.get("status") != "running":
+                break
+            time.sleep(0.02)
+        self.assertEqual(job["status"], "done", job)
+        self.assertEqual(job["stage"], "done")
+
+    def test_start_market_install_reuses_running_job_for_same_url(self):
+        bundle_url = "https://github.com/example/repo/releases/download/v1/dup.xbplugin"
+        release = threading.Event()
+
+        def slow_install(url, *, on_progress=None, on_stage=None):  # noqa: ANN001
+            release.wait(5)
+            return {"ok": False, "error": "stop"}
+
+        try:
+            with patch.object(self.service, "install_from_market", side_effect=slow_install):
+                first = self.service.start_market_install(bundle_url)
+                second = self.service.start_market_install(bundle_url)
+                self.assertTrue(first["ok"])
+                self.assertTrue(second["ok"])
+                self.assertEqual(first["key"], second["key"])
+                self.assertTrue(second.get("already"))
+        finally:
+            release.set()
+
+    def test_finished_download_jobs_are_pruned(self):
+        with self.service._jobs_lock:
+            for index in range(_MAX_FINISHED_DOWNLOAD_JOBS + 15):
+                key = f"plugin:{index:012d}"
+                self.service._download_jobs[key] = {
+                    "key": key,
+                    "url": f"https://github.com/example/repo/releases/download/v1/{index}.xbplugin",
+                    "title": f"插件 · {index}",
+                    "status": "done",
+                    "stage": "done",
+                    "pct": 100,
+                    "msg": "已完成",
+                    "error": "",
+                    "result": None,
+                    "created_at": f"2026-01-01T00:{index // 60:02d}:{index % 60:02d}",
+                    "updated_at": time.time(),
+                }
+        jobs = self.service.download_jobs()
+        self.assertEqual(len(jobs), _MAX_FINISHED_DOWNLOAD_JOBS)
+        self.assertNotIn("plugin:000000000000", {job["key"] for job in jobs})
+
+    def test_stalled_download_job_is_released(self):
+        key = "plugin:stalled00001"
+        with self.service._jobs_lock:
+            self.service._download_jobs[key] = {
+                "key": key,
+                "url": "https://github.com/example/repo/releases/download/v1/stalled.xbplugin",
+                "title": "插件 · stalled",
+                "status": "running",
+                "stage": "venv",
+                "pct": 80,
+                "msg": "创建独立虚拟环境…",
+                "error": "",
+                "result": None,
+                "created_at": "2026-01-01T00:00:00",
+                "updated_at": time.time() - _JOB_STALL_SECONDS - 5,
+            }
+        jobs = {job["key"]: job for job in self.service.download_jobs()}
+        self.assertEqual(jobs[key]["status"], "failed")
+        self.assertIn("无响应", jobs[key]["error"])
 
     def test_market_install_job_reports_failure(self):
         bundle_url = "https://github.com/example/repo/releases/download/v1/broken.xbplugin"
@@ -642,6 +747,54 @@ def add_defaults(ctx, payload):
         current = self.service.run_action(plugin_id, "hello", {})
         self.assertTrue(current["ok"], current)
         self.assertEqual(current["payload"]["value"], "stable")
+
+    def test_install_reports_environment_stages(self):
+        stages: list[tuple[str, str]] = []
+        self.install_dependency_plugin(
+            "example.stage-report", "stage", on_stage=lambda name, value: stages.append((name, value))
+        )
+        names = [name for name, _ in stages]
+        self.assertIn("venv", names)
+        self.assertIn("dependencies", names)
+        self.assertIn("verify", names)
+        self.assertIn("environment", names)
+        self.assertLess(names.index("venv"), names.index("dependencies"))
+        self.assertLess(names.index("dependencies"), names.index("verify"))
+        # pip 的实时输出被转成「安装依赖：…」进度，管理器不应只给一个静止的阶段名。
+        self.assertTrue(
+            any(name == "dependencies" and value.startswith("安装依赖：") for name, value in stages)
+        )
+
+    def test_list_is_not_blocked_by_environment_setup(self):
+        """长时间的环境配置（pip）不能再占着服务锁：列表 / 其它插件操作保持可用。"""
+        bundle = Path(self.temp.name) / "slow-install.xbplugin"
+        with zipfile.ZipFile(bundle, "w") as archive:
+            archive.writestr("xb-svcb-plugin.json", json.dumps(MANIFEST))
+        entered = threading.Event()
+        release = threading.Event()
+        original_prepare = self.service._environments.prepare
+
+        def slow_prepare(*args, **kwargs):  # noqa: ANN002, ANN003
+            entered.set()
+            release.wait(5)
+            return original_prepare(*args, **kwargs)
+
+        results: list[dict] = []
+        with patch.object(self.service._environments, "prepare", side_effect=slow_prepare):
+            worker = threading.Thread(
+                target=lambda: results.append(self.service.install_bundle(str(bundle))),
+                daemon=True,
+            )
+            worker.start()
+            self.assertTrue(entered.wait(5))
+            started = time.monotonic()
+            plugins = self.service.list()
+            elapsed = time.monotonic() - started
+            release.set()
+            worker.join(10)
+        self.assertLess(elapsed, 2.0)
+        self.assertEqual(plugins, [])
+        self.assertTrue(results and results[0]["ok"], results)
 
     def test_uninstall_environment_failure_keeps_plugin_and_reports_error(self):
         self.install_manifest()

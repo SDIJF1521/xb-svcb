@@ -886,6 +886,8 @@ export interface PluginInstallStartResult {
   ok: boolean
   key?: string
   error?: string
+  /** 同一插件包已经在安装中（连点 / 重复触发时复用原任务）。 */
+  already?: boolean
 }
 
 export interface PluginActionResult {
@@ -1089,6 +1091,13 @@ export interface HubJob {
   phase: string
   /** 插件包下载任务携带的原始地址（用于把任务对回商城条目）。 */
   url?: string
+  /**
+   * 插件安装阶段：download / prepare / venv / dependencies / verify /
+   * environment / done / failed。其它传输任务可能为空。
+   */
+  stage?: string
+  /** 最近一次进度更新时间（epoch 秒），用于识别长时间无响应的任务。 */
+  updated_at?: number
 }
 
 // ---- 工作流商城（ModelScope 魔搭社区）----

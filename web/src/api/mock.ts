@@ -1146,6 +1146,8 @@ export const mock = {
       pct: 0,
       msg: '准备下载…',
       phase: 'plugin-download',
+      stage: 'download',
+      updated_at: Date.now() / 1000,
     }
     mockProgress[key] = 0
     return { ok: true, key }
@@ -2250,8 +2252,19 @@ export const mock = {
       mockProgress[key] = cur
       job.pct = cur
       if (job.phase === 'plugin-download') {
-        job.msg = cur >= 100 ? '插件已安装' : `下载中 ${cur}%`
-        if (cur >= 100) {
+        job.updated_at = Date.now() / 1000
+        if (cur < 70) {
+          job.stage = 'download'
+          job.msg = `下载中 ${cur}%`
+        } else if (cur < 86) {
+          job.stage = 'venv'
+          job.msg = '创建独立虚拟环境…'
+        } else if (cur < 100) {
+          job.stage = 'dependencies'
+          job.msg = '安装依赖：Collecting demo'
+        } else {
+          job.stage = 'done'
+          job.msg = '插件已安装'
           job.status = 'done'
           job.result = { plugin_id: job.title }
         }

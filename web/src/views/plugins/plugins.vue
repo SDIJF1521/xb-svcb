@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, markRaw, onMounted, ref, watch } from 'vue'
+import { computed, markRaw, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import 'element-plus/es/components/notification/style/css'
 import 'element-plus/es/components/message-box/style/css'
 import { ElMessageBox, ElNotification } from 'element-plus'
@@ -19,6 +19,12 @@ import { useRouter } from 'vue-router'
 import { api, type HubJob, type PluginInfo, type PluginInstallResult, type PluginMarketItem, type PluginStatus } from '@/api'
 import { translateUiText } from '@/i18n'
 import { useTransfersStore } from '@/stores/transfers'
+import {
+  formatElapsed,
+  pickPluginJob,
+  pluginJobElapsed,
+  pluginStageLabel,
+} from '@/utils/pluginJobs'
 import {
   filterInstalledPlugins,
   filterMarketItems,
@@ -314,22 +320,82 @@ function marketSubtitle(item: PluginMarketItem) {
 
 // 商城插件下载走后台任务：卡片上显示进度条，传输中心（顶栏）也能看到同一条任务。
 const installKeys = ref<Record<string, string>>({})
+// 点击「安装」到后端返回任务 key 之间的短暂时段：立刻进入 loading，
+// 避免用户以为按钮没反应而反复点击（后端会因此重复下载同一个插件包）。
+const startingIds = ref<Set<string>>(new Set())
 const handledPluginJobs = new Set<string>()
+// 运行中的任务每秒刷新一次「已等待时长」，让「配置虚拟环境」阶段看起来仍在工作。
+const nowTick = ref(Date.now())
+let elapsedClock: ReturnType<typeof setInterval> | null = null
+
+// 一次性把「商城条目 → 任务」算好。模板里不再对每张卡片反复遍历整个
+// 任务列表：任务积累多时，那正是插件页卡顿 / 点击无响应的主要来源。
+const pluginJobs = computed(() => {
+  const map = new Map<string, HubJob>()
+  for (const item of market.value) {
+    const job = pickPluginJob(transfers.jobs, installKeys.value[item.id], item.bundle_url)
+    if (job) map.set(item.id, job)
+  }
+  return map
+})
 
 function pluginJob(item: PluginMarketItem): HubJob | undefined {
-  const key = installKeys.value[item.id]
-  const byKey = key ? transfers.jobByKey(key) : undefined
-  if (byKey) return byKey
-  // 刷新页面后 key 映射丢失：用下载地址把正在跑的任务找回来。
-  const url = item.bundle_url || ''
-  if (!url) return undefined
-  return transfers.jobs.find(
-    (job) => job.phase === 'plugin-download' && job.url === url,
-  )
+  return pluginJobs.value.get(item.id)
 }
 
 function pluginJobRunning(item: PluginMarketItem): boolean {
   return pluginJob(item)?.status === 'running'
+}
+
+function pluginBusy(item: PluginMarketItem): boolean {
+  return pluginJobRunning(item) || startingIds.value.has(item.id)
+}
+
+// 只有在有安装任务运行时才每秒刷新等待时长，空闲时不产生额外重渲染。
+const hasRunningInstall = computed(() =>
+  [...pluginJobs.value.values()].some((job) => job.status === 'running'),
+)
+function startElapsedClock() {
+  if (elapsedClock) return
+  elapsedClock = setInterval(() => {
+    nowTick.value = Date.now()
+  }, 1000)
+}
+function stopElapsedClock() {
+  if (elapsedClock) clearInterval(elapsedClock)
+  elapsedClock = null
+}
+watch(
+  hasRunningInstall,
+  (running) => {
+    if (running) startElapsedClock()
+    else stopElapsedClock()
+  },
+  { immediate: true },
+)
+
+function progressStatus(job: HubJob | undefined): '' | 'success' | 'exception' {
+  if (!job) return ''
+  if (job.status === 'failed') return 'exception'
+  if (job.status === 'done') return 'success'
+  return ''
+}
+
+function cardStageLabel(job: HubJob | undefined): string {
+  if (!job) return ''
+  const label = pluginStageLabel(job.stage) || (job.status === 'running' ? '安装中' : '')
+  return label ? translateUiText(label) : ''
+}
+
+function cardElapsed(job: HubJob | undefined): string {
+  return job ? formatElapsed(pluginJobElapsed(job, nowTick.value)) : ''
+}
+
+function cardJobMessage(job: HubJob | undefined): string {
+  if (!job) return ''
+  if (job.status === 'failed') return translateUiText(job.error || '下载失败')
+  if (job.msg) return translateUiText(job.msg)
+  return translateUiText(job.status === 'done' ? '插件已安装' : '')
 }
 
 async function installMarket(item: PluginMarketItem) {
@@ -338,7 +404,8 @@ async function installMarket(item: PluginMarketItem) {
     notifyInfo('该商城条目没有提供可安装的插件包')
     return
   }
-  if (pluginJobRunning(item)) return
+  if (pluginBusy(item)) return
+  startingIds.value = new Set(startingIds.value).add(item.id)
   try {
     const result = await api.startPluginMarketInstall(url, item.name)
     if (!result.ok || !result.key) {
@@ -352,13 +419,22 @@ async function installMarket(item: PluginMarketItem) {
     await transfers.refresh()
   } catch (error) {
     notifyError(errorMessage(error, '安装商城插件失败'))
+  } finally {
+    const next = new Set(startingIds.value)
+    next.delete(item.id)
+    startingIds.value = next
   }
 }
 
-// 任务结束（完成 / 失败）时提示一次并刷新已安装列表，随后释放卡片上的进度条。
+// 任务结束（完成 / 失败）时提示一次并刷新已安装列表。保留 installKeys，
+// 让卡片继续显示「已完成」，直到任务被清理或用户重新安装。
 watch(
-  () => transfers.jobs.map((job) => `${job.key}:${job.status}`).join('|'),
+  () => transfers.jobs.filter((job) => job.phase === 'plugin-download').map((job) => `${job.key}:${job.status}`).join('|'),
   () => {
+    const alive = new Set(transfers.jobs.map((job) => job.key))
+    for (const key of handledPluginJobs) {
+      if (!alive.has(key)) handledPluginJobs.delete(key)
+    }
     for (const job of transfers.jobs) {
       if (job.phase !== 'plugin-download') continue
       if (job.status === 'running' || handledPluginJobs.has(job.key)) continue
@@ -369,11 +445,6 @@ watch(
       } else {
         notifyError(job.error || '插件下载失败')
       }
-      const next: Record<string, string> = {}
-      for (const [id, key] of Object.entries(installKeys.value)) {
-        if (key !== job.key) next[id] = key
-      }
-      installKeys.value = next
     }
   },
 )
@@ -453,6 +524,10 @@ onMounted(async () => {
   await load()
   // 默认商城开箱可用：进页面就拉一次索引（失败会在市场区显示原因）。
   await reloadMarket(true)
+})
+
+onBeforeUnmount(() => {
+  stopElapsedClock()
 })
 </script>
 
@@ -574,18 +649,23 @@ onMounted(async () => {
           <div v-if="item.tags?.length" class="market-tags">
             <el-tag v-for="tag in item.tags" :key="tag.label" size="small" effect="plain">{{ tag.label }}</el-tag>
           </div>
-          <!-- 下载进度：与传输中心是同一条任务，这里内联展示 -->
+          <!-- 安装进度：与传输中心是同一条任务，下载完成后继续显示虚拟环境 / 依赖阶段 -->
           <div v-if="pluginJob(item)" class="install-progress">
+            <div class="install-progress-head">
+              <span class="install-stage" :class="pluginJob(item)?.status">{{ cardStageLabel(pluginJob(item)) }}</span>
+              <span v-if="pluginJobRunning(item)" class="install-elapsed">{{ cardElapsed(pluginJob(item)) }}</span>
+            </div>
             <el-progress
               :percentage="Math.round(pluginJob(item)?.pct || 0)"
               :stroke-width="5"
               :show-text="false"
-              :status="pluginJob(item)?.status === 'failed' ? 'exception' : pluginJob(item)?.status === 'done' ? 'success' : ''"
+              :status="progressStatus(pluginJob(item))"
+              :indeterminate="pluginJobRunning(item) && !(pluginJob(item)?.pct || 0)"
               striped
               :striped-flow="pluginJobRunning(item)"
             />
             <span class="install-progress-msg" :class="pluginJob(item)?.status">
-              {{ pluginJob(item)?.status === 'failed' ? (pluginJob(item)?.error || translateUiText('下载失败')) : pluginJob(item)?.msg }}
+              {{ cardJobMessage(pluginJob(item)) }}
             </span>
           </div>
           <footer>
@@ -594,8 +674,8 @@ onMounted(async () => {
               <el-tag v-if="installedIds.has(item.id)" size="small" type="success" effect="plain">{{ translateUiText('已安装') }}</el-tag>
               <el-button
                 size="small"
-                :disabled="!item.bundle_url || pluginJobRunning(item)"
-                :loading="pluginJobRunning(item)"
+                :disabled="!item.bundle_url || pluginBusy(item)"
+                :loading="pluginBusy(item)"
                 @click="installMarket(item)"
               >
                 {{ translateUiText(!item.bundle_url ? '仅索引' : installedIds.has(item.id) ? '重新安装' : '安装') }}
@@ -816,8 +896,13 @@ onMounted(async () => {
 .plugin-identity span { display: block; color: var(--xb-muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag { flex-shrink: 0; padding: 2px 8px; border: 1px solid var(--xb-border); border-radius: 999px; color: var(--xb-muted); font-size: 10px; }
 .market-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -4px; }
-/* 卡片内联下载进度 */
+/* 卡片内联安装进度（下载 → 校验 → 虚拟环境 → 依赖） */
 .install-progress { display: grid; gap: 5px; margin-top: -6px; }
+.install-progress-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.install-stage { min-width: 0; padding: 1px 7px; border: 1px solid rgba(var(--xb-primary-rgb), .3); border-radius: 999px; color: var(--xb-primary); background: rgba(var(--xb-primary-rgb), .08); font-size: 10px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.install-stage.done { color: var(--xb-success); border-color: rgba(var(--xb-success-rgb), .32); background: rgba(var(--xb-success-rgb), .08); }
+.install-stage.failed { color: var(--xb-warn); border-color: rgba(var(--xb-warn-rgb), .32); background: rgba(var(--xb-warn-rgb), .08); }
+.install-elapsed { flex-shrink: 0; color: var(--xb-muted); font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
 .install-progress-msg { color: var(--xb-muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .install-progress-msg.failed { color: var(--xb-warn); }
 .install-progress-msg.done { color: var(--xb-success); }

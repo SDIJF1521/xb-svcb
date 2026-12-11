@@ -94,7 +94,12 @@ class PluginEnvironmentPort(Protocol):
     def python(self, plugin_id: str) -> Path | None: ...
 
     def prepare(
-        self, plugin_id: str, plugin_dir: Path, manifest: dict[str, Any]
+        self,
+        plugin_id: str,
+        plugin_dir: Path,
+        manifest: dict[str, Any],
+        *,
+        on_stage: Any = None,
     ) -> dict[str, Any]: ...
 
     def commit(self, plugin_id: str, token: str) -> dict[str, Any]: ...

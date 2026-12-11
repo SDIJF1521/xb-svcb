@@ -148,7 +148,7 @@
                     striped
                     :striped-flow="j.status === 'running'"
                   />
-                  <span class="xfer-msg" :class="j.status">{{ j.status === 'failed' ? (j.error || '失败') : j.msg }}</span>
+                  <span class="xfer-msg" :class="j.status">{{ transferMessage(j) }}</span>
                 </div>
               </div>
               <div v-else class="pop-empty">
@@ -260,6 +260,8 @@ import { useModelsStore } from '@/stores/models'
 import { useProfileStore } from '@/stores/profile'
 import { useTransfersStore } from '@/stores/transfers'
 import { useNotificationsStore, type GlobalNotification } from '@/stores/notifications'
+import type { HubJob } from '@/api'
+import { pluginStageLabel } from '@/utils/pluginJobs'
 
 defineOptions({ name: 'AppHeader' })
 
@@ -301,6 +303,17 @@ const envTitle = computed(() =>
 /* ----- 后台传输任务中心 ----- */
 const transfers = useTransfersStore()
 const transfersActive = computed(() => transfers.activeCount)
+
+/** 传输面板的一行说明：插件安装额外显示阶段（下载 / 虚拟环境 / 依赖）。 */
+function transferMessage(job: HubJob): string {
+  if (job.status === 'failed') return job.error || '失败'
+  const stage = translateUiText(pluginStageLabel(job.stage))
+  if (job.phase === 'plugin-download' && job.status === 'running' && stage) {
+    if (!job.msg || job.msg.includes(stage)) return job.msg || stage
+    return `${stage} · ${job.msg}`
+  }
+  return job.msg
+}
 
 /* ----- 弹出菜单（导航 / 传输 / 消息 / 资料）----- */
 type MenuName = 'none' | 'navMore' | 'transfers' | 'notif' | 'profile'
