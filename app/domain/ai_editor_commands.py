@@ -23,6 +23,7 @@ from .audio_effect_catalog import (
 )
 from .audio_editor_rules import (
     MAX_ENVELOPE_VOLUME,
+    MAX_ROLE_VOLUME,
     clean_volume_envelope,
     normalize_channel,
     project_duration,
@@ -804,6 +805,7 @@ def _cmd_add_role(project: dict[str, Any], command: dict[str, Any]) -> dict[str,
         "name": name,
         "color": color,
         "effects": [],
+        "volume": _number_in(command.get("volume"), 0.0, MAX_ROLE_VOLUME, 1.0, "角色音量"),
     }
     if _text(command.get("model_id"), 200):
         role["model_id"] = _text(command.get("model_id"), 200)
@@ -837,6 +839,11 @@ def _cmd_update_role(project: dict[str, Any], command: dict[str, Any]) -> dict[s
     if "pitch" in command:
         role["pitch"] = _number_in(command.get("pitch"), -12.0, 12.0, float(role.get("pitch") or 0.0), "角色音高")
         changes.append(f"音高 {role['pitch']:+.0f} 半音")
+    if "volume" in command:
+        role["volume"] = _number_in(
+            command.get("volume"), 0.0, MAX_ROLE_VOLUME, float(role.get("volume") or 1.0), "角色音量"
+        )
+        changes.append(f"音量 {role['volume']:.2f}")
     if "model_id" in command:
         model_id = _text(command.get("model_id"), 200)
         if model_id:
@@ -1059,6 +1066,7 @@ def project_outline(project: dict[str, Any], *, include_clips: bool = True) -> d
             "name": role.get("name"),
             "color": role.get("color"),
             "pitch": float(role.get("pitch") or 0.0),
+            "volume": round(float(role.get("volume", 1.0) or 1.0), 3),
             "model_id": role.get("model_id", ""),
             "notes": role.get("notes", ""),
             "effect_count": len(role.get("effects") or []),

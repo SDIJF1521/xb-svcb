@@ -1236,6 +1236,8 @@ export interface EditorRole {
   effects?: EditorClipEffect[]
   model_id?: string
   pitch?: number
+  /** 角色音量倍数（0~2，默认 1）；渲染时先于音轨音量叠加。 */
+  volume?: number
   notes?: string
 }
 
@@ -1625,6 +1627,14 @@ export interface WorkflowPluginWindowResult extends EditorPluginHostStatus {
   parameters?: Record<string, number>
 }
 
+export interface EditorRerunClipSummary {
+  track_id: string
+  clip_id: string
+  clip?: EditorClip
+  reason?: string
+  error?: string
+}
+
 export interface EditorRerunResult {
   ok: boolean
   error?: string
@@ -1635,6 +1645,14 @@ export interface EditorRerunResult {
   progress?: number
   message?: string
   log_path?: string
+  /** 片段在空白时间段 / 静音 / 锁定时被跳过（单片段任务也会返回）。 */
+  skipped?: boolean | EditorRerunClipSummary[]
+  reason?: string
+  /** 批量重推理（整轨 / 角色）的成功片段。 */
+  clips?: EditorRerunClipSummary[]
+  /** 批量重推理中失败的片段。 */
+  failed?: EditorRerunClipSummary[]
+  total?: number
 }
 
 export interface EditorSeparationOptions {

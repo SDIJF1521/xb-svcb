@@ -62,6 +62,9 @@ hiddenimports = [
     "soundcard.coreaudioconstants",
     "numpy",
     "yaml",
+    # AI 编辑器的频谱分析工具由 ai_editor_service 静态导入；显式声明，
+    # 避免以后改成惰性导入或重构时漏打包（否则 analyze_spectrum 工具会缺失）。
+    "application.audio_spectrum",
 ]
 
 # pywebview（Windows EdgeChromium 后端）+ 其 http server 依赖一并收集；

@@ -285,6 +285,23 @@
               </button>
             </div>
           </div>
+          <div v-if="selectedTrack" class="slider-row track-volume-row">
+            <span>音轨音量</span>
+            <div class="volume-control">
+              <el-slider
+                :model-value="selectedTrack.volume ?? 1"
+                :disabled="!!selectedTrack.locked"
+                :min="0"
+                :max="2"
+                :step="0.01"
+                @pointerdown="pushHistory"
+                @update:model-value="setTrackVolumeLive"
+                @input="queueLiveControlSave"
+                @change="flushLiveControlSave"
+              />
+              <b>{{ Number(selectedTrack.volume ?? 1).toFixed(2) }}x</b>
+            </div>
+          </div>
           <div class="inspector-tabs">
             <button
               type="button"
@@ -312,8 +329,8 @@
             <button
               type="button"
               :class="{ active: activeInspectorPanel === 'rerun' }"
-              :disabled="!selectedClip"
-              @click="activeInspectorPanel = 'rerun'"
+              :disabled="!selectedClip && !selectedTrack"
+              @click="openRerunPanel"
             >
               {{ translateUiText('重推理') }}
             </button>
@@ -829,6 +846,34 @@
 
           <div v-if="activeInspectorPanel === 'rerun'" class="rerun-box" data-guide="editor-rerun">
             <label>局部重推理</label>
+            <div class="rerun-target-row">
+              <span>目标</span>
+              <el-select v-model="rerunTarget" class="rerun-target-select" size="small">
+                <el-option :label="translateUiText('当前片段')" value="clip" :disabled="!selectedClip" />
+                <el-option
+                  :label="translateUiText(`整条音轨（${selectedTrack?.clips?.length || 0} 段）`)"
+                  value="track"
+                  :disabled="!selectedTrack"
+                />
+                <el-option :label="translateUiText('指定角色')" value="role" :disabled="!projectRoles.length" />
+              </el-select>
+              <el-select
+                v-if="rerunTarget === 'role'"
+                v-model="rerunRoleId"
+                class="rerun-role-select"
+                size="small"
+              >
+                <el-option
+                  v-for="role in projectRoles"
+                  :key="role.id"
+                  :label="translateUiText(role.name)"
+                  :value="role.id"
+                />
+              </el-select>
+            </div>
+            <p class="rerun-scope-note">
+              {{ translateUiText('整轨/角色会按片段逐个重推理；片段之间的空白不会送入模型，静音片段和首尾空白会自动跳过。') }}
+            </p>
             <select v-model="rerunModelId">
               <option value="">选择模型</option>
               <option v-for="m in models" :key="m.id" :value="m.id">
@@ -1043,13 +1088,22 @@
             </div>
             <span v-if="rerunGuardText" class="rerun-hint">{{ rerunGuardText }}</span>
             <el-button
-              :disabled="!rerunModelId || rerunning || !canRerunSelectedClip"
+              :disabled="!rerunModelId || rerunning || !canRerunTarget"
               :loading="rerunning"
               round
               class="cta-btn mini"
-              @click="rerunClip"
+              @click="startRerun"
             >
-              <el-icon class="el-icon--left"><Cpu /></el-icon>替换片段
+              <el-icon class="el-icon--left"><Cpu /></el-icon>
+              {{
+                translateUiText(
+                  rerunTarget === 'clip'
+                    ? '替换片段'
+                    : rerunTarget === 'track'
+                      ? `重推理整轨（${rerunScopeCount} 段）`
+                      : `重推理角色（${rerunScopeCount} 段）`,
+                )
+              }}
             </el-button>
             <div v-if="rerunJobId" class="rerun-progress" aria-live="polite">
               <div class="rerun-progress-head"><span>{{ translateUiText(rerunMessage || '正在处理') }}</span><b>{{ rerunProgress }}%</b></div>
@@ -1618,6 +1672,8 @@ const contextMenu = ref<ContextMenuState>({
 const activeInspectorPanel = ref<InspectorPanel>('clip')
 const effectScope = ref<EffectScope>('clip')
 const rerunModelId = ref('')
+const rerunTarget = ref<'clip' | 'track' | 'role'>('clip')
+const rerunRoleId = ref('')
 const renamingTrackId = ref('')
 const renamingTrackName = ref('')
 const renderedPath = ref('')
@@ -2126,14 +2182,62 @@ const signedRerunFormantShift = computed(() => {
 const canSplitBySilence = computed(() => {
   return selectedClipEditable.value && selectedClipDuration.value >= silenceMinClipSeconds.value * 2
 })
+const rerunRole = computed(() => roleById(rerunRoleId.value) || selectedEffectRole.value)
+const rerunTargetId = computed(() => {
+  if (rerunTarget.value === 'track') return selectedTrack.value?.id || ''
+  if (rerunTarget.value === 'role') return rerunRole.value?.id || ''
+  return selectedClip.value?.id || ''
+})
+const rerunScopeCount = computed(() => {
+  if (rerunTarget.value === 'track') return selectedTrack.value?.clips?.length || 0
+  if (rerunTarget.value === 'role') {
+    const roleId = rerunRole.value?.id
+    if (!roleId) return 0
+    let count = 0
+    for (const track of project.value?.tracks || []) {
+      const trackRole = roleIdFromMetadata(track.metadata)
+      for (const clip of track.clips || []) {
+        if ((roleIdFromMetadata(clip.metadata) || trackRole) === roleId) count += 1
+      }
+    }
+    return count
+  }
+  return selectedClip.value ? 1 : 0
+})
+const canRerunTarget = computed(() => {
+  if (!rerunModelId.value || rerunScopeCount.value <= 0) return false
+  if (isSeedVcRerunModel.value && !rerunReferenceAudio.value) return false
+  if (rerunTarget.value === 'clip') return canRerunSelectedClip.value
+  if (selectedTrack.value?.locked) return false
+  return true
+})
 const rerunGuardText = computed(() => {
-  if (!selectedClip.value) return ''
-  if (selectedTrack.value?.locked || selectedClip.value.locked) return '片段已锁定，不能重推理'
-  if (selectedClipDuration.value < MIN_RERUN_CLIP_SECONDS) {
-    return `片段 ${selectedClipDuration.value.toFixed(2)}s，至少 ${MIN_RERUN_CLIP_SECONDS.toFixed(2)}s 才能重推理`
+  if (rerunTarget.value === 'track' && !selectedTrack.value) return '请先选择一条音轨'
+  if (rerunTarget.value === 'role' && !rerunRole.value) return '请先选择角色'
+  if (rerunScopeCount.value <= 0) return '目标下没有可重推理的片段'
+  if (rerunTarget.value === 'clip') {
+    if (!selectedClip.value) return ''
+    if (selectedTrack.value?.locked || selectedClip.value.locked) return '片段已锁定，不能重推理'
+    if (selectedClipDuration.value < MIN_RERUN_CLIP_SECONDS) {
+      return `片段 ${selectedClipDuration.value.toFixed(2)}s，至少 ${MIN_RERUN_CLIP_SECONDS.toFixed(2)}s 才能重推理`
+    }
   }
   if (isSeedVcRerunModel.value && !rerunReferenceAudio.value) return '请先选择 SeedVC 参考音频'
   return ''
+})
+watch(rerunTarget, (target) => {
+  if (target === 'role') {
+    rerunRoleId.value = rerunRoleId.value || selectedClipRoleId.value || projectRoles.value[0]?.id || ''
+    const role = roleById(rerunRoleId.value)
+    if (role?.model_id && !rerunModelId.value) rerunModelId.value = role.model_id
+  } else if (target === 'track') {
+    const role = roleById(selectedTrackRoleId.value)
+    if (role?.model_id && !rerunModelId.value) rerunModelId.value = role.model_id
+  }
+})
+watch(rerunRoleId, (id) => {
+  const role = roleById(id)
+  if (role?.model_id) rerunModelId.value = role.model_id
 })
 const timelineWidth = computed(() => Math.max(980, (project.value?.duration || 60) * zoom.value + 240))
 const tickStep = computed(() => (zoom.value < 34 ? 10 : zoom.value < 72 ? 5 : zoom.value < 130 ? 2 : 1))
@@ -2514,6 +2618,7 @@ function createRole(name = '新角色', color = DEFAULT_ROLE_COLOR): EditorRole 
     effects: [],
     model_id: models.value[0]?.id,
     pitch: 0,
+    volume: 1,
     notes: '',
   }
 }
@@ -2565,6 +2670,7 @@ async function updateRole(id: string, patch: Partial<EditorRole>) {
   next.name = (next.name || '角色').trim().slice(0, 18)
   next.color = isHexColor(next.color) ? next.color : rolePaletteColor(index)
   next.pitch = typeof next.pitch === 'number' && Number.isFinite(next.pitch) ? clamp(Math.round(next.pitch), -24, 24) : 0
+  next.volume = typeof next.volume === 'number' && Number.isFinite(next.volume) ? clamp(next.volume, 0, 2) : 1
   next.notes = typeof next.notes === 'string' ? next.notes.slice(0, 40) : ''
   project.value.roles = roles.map((role) => role.id === id ? next : role)
   await saveProject()
@@ -3533,6 +3639,15 @@ function toggleTrackMute(track: EditorTrack) {
   pushHistory()
   track.mute = !track.mute
   saveProject()
+}
+
+function setTrackVolumeLive(value: number | number[]) {
+  const track = selectedTrack.value
+  if (!track) return
+  const raw = Array.isArray(value) ? value[0] : value
+  const next = Number(raw)
+  track.volume = Number.isFinite(next) ? clamp(next, 0, 2) : 1
+  renderedPath.value = ''
 }
 function toggleTrackLock(track: EditorTrack) {
   track.locked = !track.locked
@@ -5374,10 +5489,15 @@ async function discardProject() {
   await router.push('/editor/projects')
 }
 
-async function rerunClip() {
-  if (!project.value || !selected.value || !rerunModelId.value) return
-  if (!canRerunSelectedClip.value) {
-    ElMessage.warning(rerunGuardText.value || '当前片段不能重推理')
+function openRerunPanel() {
+  activeInspectorPanel.value = 'rerun'
+  if (!selectedClip.value && selectedTrack.value) rerunTarget.value = 'track'
+}
+
+async function startRerun() {
+  if (!project.value || !rerunModelId.value) return
+  if (!canRerunTarget.value) {
+    ElMessage.warning(rerunGuardText.value || '当前目标不能重推理')
     return
   }
   rerunning.value = true
@@ -5385,28 +5505,39 @@ async function rerunClip() {
   rerunProgress.value = 0
   rerunMessage.value = '正在提交重推理任务'
   rerunLog.value = ''
-  const res = await api.rerunEditorClip(
-    project.value.id,
-    selected.value.trackId,
-    selected.value.clipId,
-    rerunModelId.value,
-    currentRerunParams(),
-    rerunEnhanceEnabled.value
-      ? {
-          enabled: true,
-          level: rerunEnhanceLevel.value,
-          device: rerunDevice.value,
-          pitch_correction: Number(rerunPitchCorrection.value.toFixed(2)),
-          timing_alignment: Number(rerunTimingAlignment.value.toFixed(2)),
-          timbre_focus: Number(rerunTimbreFocus.value.toFixed(2)),
-          ai_eq: Number(rerunAiEq.value.toFixed(2)),
-          ai_compressor: Number(rerunAiCompressor.value.toFixed(2)),
-          ai_exciter: Number(rerunAiExciter.value.toFixed(2)),
-          stereo_width: Number(rerunStereoWidth.value.toFixed(2)),
-          loudness_envelope: Number(rerunLoudnessEnvelope.value.toFixed(2)),
-        }
-      : { enabled: false },
-  )
+  const params = currentRerunParams()
+  const enhancePayload = rerunEnhanceEnabled.value
+    ? {
+        enabled: true,
+        level: rerunEnhanceLevel.value,
+        device: rerunDevice.value,
+        pitch_correction: Number(rerunPitchCorrection.value.toFixed(2)),
+        timing_alignment: Number(rerunTimingAlignment.value.toFixed(2)),
+        timbre_focus: Number(rerunTimbreFocus.value.toFixed(2)),
+        ai_eq: Number(rerunAiEq.value.toFixed(2)),
+        ai_compressor: Number(rerunAiCompressor.value.toFixed(2)),
+        ai_exciter: Number(rerunAiExciter.value.toFixed(2)),
+        stereo_width: Number(rerunStereoWidth.value.toFixed(2)),
+        loudness_envelope: Number(rerunLoudnessEnvelope.value.toFixed(2)),
+      }
+    : { enabled: false }
+  const res = rerunTarget.value === 'clip' && selected.value
+    ? await api.rerunEditorClip(
+        project.value.id,
+        selected.value.trackId,
+        selected.value.clipId,
+        rerunModelId.value,
+        params,
+        enhancePayload,
+      )
+    : await api.rerunEditorScope(
+        project.value.id,
+        rerunTarget.value === 'role' ? 'role' : 'track',
+        rerunTargetId.value,
+        rerunModelId.value,
+        params,
+        enhancePayload,
+      )
   if (!res.ok || !res.job_id) {
     rerunning.value = false
     ElMessage.error(translateUiText(res.error || '局部重推理失败'))
@@ -5432,11 +5563,28 @@ async function pollRerun(jobId: string) {
       if (rerunPollTimer) clearInterval(rerunPollTimer)
       rerunPollTimer = null
       rerunning.value = false
-      if (status.status === 'failed' || !status.project) {
+      if (status.status === 'failed') {
         ElMessage.error(translateUiText(status.error || '局部重推理失败'))
         return true
       }
+      const skippedList = Array.isArray(status.skipped) ? status.skipped : []
+      const skippedCount = typeof status.skipped === 'boolean'
+        ? (status.skipped ? 1 : 0)
+        : skippedList.length
+      if (!status.project) {
+        ElMessage.warning(translateUiText(status.reason || status.message || '片段位于空白时间段，已跳过'))
+        return true
+      }
       applyProject(status.project)
+      const successClips = Array.isArray(status.clips) ? status.clips : []
+      if (successClips.length > 0) {
+        const failedCount = Array.isArray(status.failed) ? status.failed.length : 0
+        let msg = `已完成 ${successClips.length} 段重推理`
+        if (skippedCount > 0) msg += `，跳过 ${skippedCount} 段（空白/静音/锁定）`
+        if (failedCount > 0) msg += `，${failedCount} 段失败`
+        ElMessage.success(translateUiText(msg))
+        return true
+      }
       const removed = status.clip?.metadata?.rerun_removed_plugin_effects
       const enhanceErr = status.clip?.metadata?.rerun_enhance_error
       const enhanced = status.clip?.metadata?.rerun_enhanced
@@ -6613,6 +6761,48 @@ onUnmounted(() => {
 .rerun-box select:focus {
   border-color: var(--xb-primary);
 }
+.rerun-box select {
+  color-scheme: dark;
+}
+.rerun-box select option {
+  background-color: var(--xb-bg-2);
+  color: var(--xb-text);
+}
+.rerun-target-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.rerun-target-row > span {
+  flex: 0 0 40px;
+  color: var(--xb-muted);
+  font-size: 12px;
+}
+.rerun-target-row :deep(.el-select) {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.rerun-target-row :deep(.el-select__wrapper) {
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: rgba(var(--xb-fill-rgb), 0.06);
+  box-shadow: 0 0 0 1px var(--xb-border) inset;
+  font-size: 12px;
+}
+.rerun-target-row :deep(.el-select__wrapper.is-focused) {
+  box-shadow: 0 0 0 1px var(--xb-primary) inset;
+}
+.rerun-target-row :deep(.el-select__placeholder) {
+  color: var(--xb-text);
+}
+.rerun-scope-note {
+  margin: 0 0 10px;
+  color: var(--xb-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
 .project-meta {
   display: flex;
   gap: 8px;
@@ -6646,16 +6836,22 @@ onUnmounted(() => {
   color: var(--xb-muted);
   font-size: 13px;
 }
-.stretch-control {
+.stretch-control,
+.volume-control {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 44px;
   align-items: center;
   gap: 8px;
 }
-.stretch-control b {
+.stretch-control b,
+.volume-control b {
   color: var(--xb-primary);
   font-size: 11px;
   text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.track-volume-row {
+  margin: 2px 0 10px;
 }
 .channel-row,
 .role-row {

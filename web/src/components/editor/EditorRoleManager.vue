@@ -74,6 +74,20 @@
           />
         </div>
 
+        <div class="role-volume">
+          <span>音量</span>
+          <input
+            type="range"
+            min="0"
+            max="2"
+            step="0.01"
+            :value="role.volume ?? 1"
+            :title="`${Number(role.volume ?? 1).toFixed(2)}x`"
+            @change="updateRole(role.id, { volume: volumeValue($event) })"
+          />
+          <b>{{ Number(role.volume ?? 1).toFixed(2) }}x</b>
+        </div>
+
         <input
           class="role-note"
           :value="translateUiText(role.notes || '')"
@@ -148,6 +162,11 @@ function inputValue(e: Event) {
 function numberValue(e: Event) {
   const value = Number((e.target as HTMLInputElement).value)
   return Number.isFinite(value) ? Math.max(-24, Math.min(24, Math.round(value))) : 0
+}
+
+function volumeValue(e: Event) {
+  const value = Number((e.target as HTMLInputElement).value)
+  return Number.isFinite(value) ? Math.max(0, Math.min(2, value)) : 1
 }
 
 function roleEffectsTitle(roleName: string) {
@@ -266,6 +285,26 @@ function updateRole(id: string, patch: Partial<EditorRole>) {
   color: var(--xb-muted);
   font-size: 12px;
   font-weight: 700;
+}
+.role-volume {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 42px;
+  align-items: center;
+  gap: 8px;
+  color: var(--xb-muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+.role-volume input[type='range'] {
+  width: 100%;
+  min-width: 0;
+  accent-color: var(--role-color);
+}
+.role-volume b {
+  color: var(--role-color);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 .assign-btn {
   height: 32px;

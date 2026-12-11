@@ -1297,6 +1297,69 @@ def test_analyze_returns_candidates_and_survives_stage_failure() -> None:
     assert empty["hint"]
 
 
+# ---- analyze_spectrum ----
+
+def write_spectrum_wav(path: Path) -> Path:
+    import math
+    import struct
+    import wave
+
+    rate = 44100
+    samples = [
+        int(0.4 * 32767 * math.sin(2.0 * math.pi * 440.0 * index / rate))
+        for index in range(rate)
+    ]
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(rate)
+        handle.writeframes(b"".join(struct.pack("<h", value) for value in samples))
+    return path
+
+
+def test_tool_specs_include_spectrum() -> None:
+    service = make_analyze_service(FakeEditor(make_project()))
+    names = {tool["name"] for tool in service._tool_specs()}
+    assert "analyze_spectrum" in names
+
+
+def test_analyze_spectrum_returns_compact_bands_and_caches(tmp_path: Path, monkeypatch) -> None:
+    import application.ai_editor_service as service_module
+
+    wav = write_spectrum_wav(tmp_path / "tone.wav")
+    service = make_analyze_service(RenderedEditor(make_project(), rendered=wav))
+    ctx = make_ctx()
+    calls = {"count": 0}
+    original = service_module.analyze_wav_spectrum
+
+    def counting(*args, **kwargs):
+        calls["count"] += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(service_module, "analyze_wav_spectrum", counting)
+    args = {"scope": "clip", "id": "主歌", "bands": 16, "include_timeline": False}
+    first = service._execute_tool("analyze_spectrum", args, ctx)
+    assert first["ok"] is True, first
+    assert first["clip"]["id"] == "clp_1"
+    spectrum = first["spectrum"]
+    assert spectrum["ok"] is True
+    assert len(spectrum["bands"]) == 16
+    assert spectrum["window"]["duration"] > 0
+    assert len(json.dumps(first, ensure_ascii=False)) < 12000
+
+    second = service._execute_tool("analyze_spectrum", args, ctx)
+    assert second["spectrum"]["bands"] == spectrum["bands"]
+    # 同一渲染文件 + 同一参数命中缓存，不再重复读 WAV / FFT。
+    assert calls["count"] == 1
+
+
+def test_analyze_spectrum_missing_target_returns_hint() -> None:
+    service = make_analyze_service(FakeEditor(make_project()))
+    missing = service._execute_tool("analyze_spectrum", {"scope": "clip"}, make_ctx())
+    assert missing["ok"] is False
+    assert missing["hint"]
+
+
 def test_stop_returns_immediately_while_model_request_is_running() -> None:
     class SlowGateway(FakeGateway):
         def __init__(self) -> None:

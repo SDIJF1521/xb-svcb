@@ -3248,6 +3248,93 @@ class AudioEditorService:
         framework = config.modelhub_normalize_framework(model.get("framework"))
         return {"rvc": 760.0, "seed-vc": 980.0, "ddsp-svc": 1040.0, "so-vits-svc": 1120.0}.get(framework, 1000.0)
 
+    def _audible_bounds(self, source: Path) -> tuple[float, float] | None:
+        """返回片段内有效音频的 [start, end] 秒；整个片段是静音时返回 None。
+
+        解析 20ms 帧的 RMS，低于 -50 dBFS 视为空白；首尾各留 60ms 保护带，
+        避免把气口/尾音削掉。用于整轨/角色重推理时跳过空白时间段。
+        """
+        try:
+            with wave.open(str(source), "rb") as handle:
+                frames = handle.getnframes()
+                channels = max(1, handle.getnchannels())
+                width = handle.getsampwidth()
+                rate = max(1, handle.getframerate())
+                raw = handle.readframes(frames)
+        except (OSError, EOFError, wave.Error):
+            return None
+        if frames <= 0 or not raw or width not in (1, 2, 4):
+            return None
+        try:
+            import numpy as np
+        except ImportError:  # pragma: no cover - 应用环境必带 numpy
+            return None
+        if width == 1:
+            data = (np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
+        elif width == 2:
+            data = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+        else:
+            data = np.frombuffer(raw, dtype=np.int32).astype(np.float32) / 2147483648.0
+        usable = (data.size // channels) * channels
+        if usable <= 0:
+            return None
+        data = data[:usable].reshape(-1, channels)
+        mono = data.mean(axis=1) if channels > 1 else data[:, 0]
+        frame_size = max(1, int(rate * 0.02))
+        usable = (mono.size // frame_size) * frame_size
+        if usable <= 0:
+            return None
+        rms = np.sqrt(np.mean(mono[:usable].reshape(-1, frame_size) ** 2, axis=1))
+        audible = np.nonzero(rms >= 10 ** (-50.0 / 20.0))[0]
+        if audible.size == 0:
+            return None
+        start = max(0.0, float(audible[0] * frame_size) / rate - 0.06)
+        end = min(float(frames) / rate, float((audible[-1] + 1) * frame_size) / rate + 0.06)
+        if end - start < 0.02:
+            return None
+        return start, end
+
+    def _pad_to_timeline(
+        self,
+        source: Path,
+        destination: Path,
+        duration: float,
+        start: float,
+        sample_rate: int,
+    ) -> bool:
+        """把去空白后的推理结果放回原片段时长/时间位置（前后用静音补齐）。
+
+        直接做「前导静音 + concat + 补/裁到原时长」，不经过整条时间线渲染，
+        避免 limiter / 总线处理改变模型输出。
+        """
+        if duration <= 0 or not source.is_file():
+            return False
+        start = max(0.0, min(max(0.0, duration - 0.01), float(start)))
+        lead = destination.with_name(f"{destination.stem}_lead.wav")
+        combined = destination.with_name(f"{destination.stem}_combined.wav")
+        try:
+            parts: list[Path] = []
+            if start > 0.001:
+                if not self._audio.silence(lead, start, sample_rate=sample_rate):
+                    return False
+                parts.append(lead)
+            parts.append(source)
+            if len(parts) > 1:
+                if not self._ffmpeg.concat(parts, combined, sample_rate=sample_rate):
+                    return False
+            merged = combined if len(parts) > 1 else source
+            if not self._ffmpeg.pad_or_trim(merged, destination, duration, sample_rate=sample_rate):
+                return False
+            return destination.is_file()
+        except Exception:  # noqa: BLE001 - 回填失败时回退到未补静音的结果
+            return False
+        finally:
+            for temporary in (lead, combined):
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
     def _execute_rerun_clip(
         self,
         project_id: str,
@@ -3258,6 +3345,9 @@ class AudioEditorService:
         enhance: dict[str, Any] | None = None,
         progress: Any = None,
         log: Any = None,
+        *,
+        project: dict[str, Any] | None = None,
+        save: bool = True,
     ) -> dict[str, Any]:
         def report(value: int, message: str) -> None:
             if progress:
@@ -3266,15 +3356,31 @@ class AudioEditorService:
                 log(message)
 
         report(5, "开始校验片段与模型")
-        project = self._repo.get(project_id)
-        model = self._models.get(model_id) if model_id else None
-        if not project or not model:
-            return {"ok": False, "error": "工程或模型不存在"}
+        project = project if project is not None else self._repo.get(project_id)
+        if not project:
+            return {"ok": False, "error": "工程不存在"}
         track, idx, clip = self._find_clip_ref(project, track_id, clip_id)
         if not track or idx < 0 or not clip:
             return {"ok": False, "error": "片段不存在"}
         if track.get("locked") or clip.get("locked"):
             return {"ok": False, "error": "片段已锁定"}
+        # 未显式指定模型时，优先沿用片段上次重推理的模型 / 角色关联模型。
+        if not model_id:
+            metadata = clip.get("metadata") if isinstance(clip.get("metadata"), dict) else {}
+            track_meta = track.get("metadata") if isinstance(track.get("metadata"), dict) else {}
+            role_id = str(metadata.get("role_id") or track_meta.get("role_id") or "")
+            role = next(
+                (
+                    item
+                    for item in (project.get("roles") or [])
+                    if isinstance(item, dict) and item.get("id") == role_id
+                ),
+                {},
+            )
+            model_id = str(metadata.get("rerun_model_id") or role.get("model_id") or "")
+        model = self._models.get(model_id) if model_id else None
+        if not model:
+            return {"ok": False, "error": "未选择可用的声音模型"}
         src = Path(str(clip.get("file") or ""))
         if not src.exists():
             return {"ok": False, "error": "片段音频不存在"}
@@ -3284,6 +3390,7 @@ class AudioEditorService:
                 "ok": False,
                 "error": f"片段过短：至少 {self._MIN_RERUN_DURATION:.2f} 秒才能重推理",
             }
+        sample_rate = int(project.get("sample_rate") or 44100)
         out_dir = self._project_dir(project_id) / "reruns"
         out_dir.mkdir(parents=True, exist_ok=True)
         report(12, "正在准备局部音频")
@@ -3304,10 +3411,43 @@ class AudioEditorService:
             float(clip.get("offset") or 0.0),
             float(clip.get("offset") or 0.0) + duration,
             dry,
-            sample_rate=int(project.get("sample_rate") or 44100),
+            sample_rate=sample_rate,
         ):
             return {"ok": False, "error": "片段裁剪失败"}
-        report(25, "片段裁剪完成，开始模型推理")
+        report(15, "检测空白时间段")
+        bounds = self._audible_bounds(dry)
+        if bounds is None:
+            return {
+                "ok": True,
+                "skipped": True,
+                "reason": "片段位于空白时间段（静音），已跳过",
+                "track_id": track_id,
+                "clip_id": clip_id,
+            }
+        infer_start, infer_end = bounds
+        if infer_end - infer_start < 0.2:
+            return {
+                "ok": True,
+                "skipped": True,
+                "reason": "片段有效音频不足 0.2 秒，已跳过",
+                "track_id": track_id,
+                "clip_id": clip_id,
+            }
+        infer_src = dry
+        infer_duration = duration
+        blank_trimmed = False
+        if infer_start > 0.05 or (duration - infer_end) > 0.05:
+            infer_src = out_dir / f"{clip_id}_{rerun_key}_audible.wav"
+            try:
+                infer_src.unlink(missing_ok=True)
+            except OSError:
+                pass
+            if not self._audio.trim(dry, infer_start, infer_end, infer_src, sample_rate=sample_rate):
+                return {"ok": False, "error": "剔除首尾空白时间段失败"}
+            infer_duration = max(0.1, infer_end - infer_start)
+            blank_trimmed = True
+            report(20, f"已剔除首尾空白，保留 {infer_duration:.2f} 秒有效音频")
+        report(25, "局部音频准备完成，开始模型推理")
         model_payload = self._model_payload(model)
         engine = self._engines.for_model(model_payload)
         try:
@@ -3315,10 +3455,10 @@ class AudioEditorService:
                 model=model_payload,
                 profile_model=model,
                 engine=engine,
-                source=dry,
+                source=infer_src,
                 output=out,
                 params=infer_params,
-                duration=duration,
+                duration=infer_duration,
             )
         except Exception as exc:  # noqa: BLE001 - 需要把推理错误回传给前端
             return {"ok": False, "error": str(exc)}
@@ -3374,7 +3514,7 @@ class AudioEditorService:
                     enhanced_out,
                     level=enhance_level,
                     device=str(enhance_cfg.get("device") or "auto"),
-                    reference=dry,
+                    reference=infer_src,
                     pitch_correction=pitch_correction,
                     timing_alignment=timing_alignment,
                     timbre_focus=timbre_focus,
@@ -3391,6 +3531,25 @@ class AudioEditorService:
             except Exception as exc:  # noqa: BLE001 - 美声失败不应阻塞重推理
                 enhance_error = str(exc)
             report(88, "AI 歌声增强处理完成")
+
+        # 首尾空白被裁掉后，把推理结果按原时间位置补回静音，片段时长/对齐保持不变。
+        if blank_trimmed:
+            aligned = out_dir / f"{clip_id}_{model_id}_{rerun_key}_timeline.wav"
+            try:
+                aligned.unlink(missing_ok=True)
+            except OSError:
+                pass
+            if self._pad_to_timeline(out, aligned, duration, infer_start, sample_rate):
+                out = aligned
+                report(92, "已将推理结果放回原时间位置")
+            else:
+                # 回填失败时宁可不替换，也不能把音频整体前移造成对拍错位。
+                return {
+                    "ok": False,
+                    "error": "空白回填失败，未替换片段（避免时间错位）",
+                    "track_id": track_id,
+                    "clip_id": clip_id,
+                }
 
         next_project = copy.deepcopy(project)
         next_track, next_idx, next_clip = self._find_clip_ref(next_project, track_id, clip_id)
@@ -3427,6 +3586,8 @@ class AudioEditorService:
                 "rerun_ai_exciter": ai_exciter if enhance_used else 0.0,
                 "rerun_stereo_width": stereo_width if enhance_used else 0.0,
                 "rerun_loudness_envelope": loudness_envelope if enhance_used else 0.0,
+                "rerun_blank_trimmed": blank_trimmed,
+                "rerun_audible_span": [round(infer_start, 3), round(infer_end, 3)],
             }
         )
         if enhance_error:
@@ -3435,10 +3596,23 @@ class AudioEditorService:
             meta["rerun_removed_plugin_effects"] = plugin_effects
         next_clip["metadata"] = meta
         next_track["clips"][next_idx] = next_clip
-        next_project["waveform_cache"] = {}
-        saved = self.save(next_project, push_history=True)
-        report(100, "片段替换完成，工程已保存")
-        return {"ok": True, "project": saved, "clip": next_clip}
+        # 只清掉这个片段自己的波形缓存：整轨/角色批量重推理时，其它片段的
+        # 波形仍然有效，没必要让前端全部重新解码。
+        cache = next_project.get("waveform_cache")
+        if isinstance(cache, dict):
+            next_project["waveform_cache"] = {
+                key: value
+                for key, value in cache.items()
+                if not (isinstance(value, dict) and value.get("clip_id") == clip_id)
+            }
+        else:
+            next_project["waveform_cache"] = {}
+        if save:
+            saved = self.save(next_project, push_history=True)
+            report(100, "片段替换完成，工程已保存")
+            return {"ok": True, "project": saved, "clip": next_clip, "track_id": track_id}
+        report(100, "片段处理完成")
+        return {"ok": True, "project": next_project, "clip": next_clip, "track_id": track_id}
 
     def rerun_clip(
         self,
@@ -3490,6 +3664,8 @@ class AudioEditorService:
                     state.update(result)
                     state["status"] = "done" if result.get("ok") else "failed"
                     state["error"] = result.get("error")
+                    if result.get("skipped"):
+                        state["message"] = str(result.get("reason") or "片段为空白，已跳过")
                 write_log("=== 重推理成功 ===" if result.get("ok") else f"=== 重推理失败：{result.get('error')} ===")
             except Exception as exc:  # noqa: BLE001
                 with self._rerun_jobs_lock:
@@ -3498,6 +3674,271 @@ class AudioEditorService:
 
         threading.Thread(target=worker, name=f"editor-rerun-{job_id}", daemon=True).start()
         return {"ok": True, "job_id": job_id, "status": "queued", "progress": 0, "message": "等待开始", "log_path": str(log_path)}
+
+    def _rerun_candidates(
+        self,
+        project: dict[str, Any],
+        scope: str,
+        target_id: str,
+    ) -> tuple[list[tuple[str, str]], list[dict[str, Any]], str]:
+        """列出音轨/角色下可重推理的片段，并给出被跳过片段的原因。
+
+        跳过静音片段、已锁定片段和过短片段；片段之间的空白不会被当作
+        音频处理，后续 ``_execute_rerun_clip`` 还会再检测首尾空白。
+        """
+        normalized = str(scope or "").strip().lower()
+        target = str(target_id or "").strip()
+        if normalized not in {"track", "role"}:
+            return [], [], "scope 必须是 track 或 role"
+        if not target:
+            return [], [], "缺少音轨或角色 ID"
+        tracks = [item for item in (project.get("tracks") or []) if isinstance(item, dict)]
+        if normalized == "track":
+            track = next((item for item in tracks if item.get("id") == target), None)
+            if not track:
+                return [], [], "音轨不存在"
+            if track.get("mute"):
+                return [], [], "音轨已静音，无需重推理"
+            pairs = [
+                (str(track.get("id") or ""), str(clip.get("id") or ""), float(clip.get("start") or 0.0))
+                for clip in (track.get("clips") or [])
+                if isinstance(clip, dict)
+            ]
+        else:
+            role = next(
+                (
+                    item
+                    for item in (project.get("roles") or [])
+                    if isinstance(item, dict) and item.get("id") == target
+                ),
+                None,
+            )
+            if not role:
+                return [], [], "角色不存在"
+            pairs = []
+            for track in tracks:
+                track_meta = track.get("metadata") if isinstance(track.get("metadata"), dict) else {}
+                track_role = str(track_meta.get("role_id") or "")
+                for clip in track.get("clips") or []:
+                    if not isinstance(clip, dict):
+                        continue
+                    metadata = clip.get("metadata") if isinstance(clip.get("metadata"), dict) else {}
+                    clip_role = str(metadata.get("role_id") or track_role)
+                    if clip_role != target:
+                        continue
+                    pairs.append(
+                        (
+                            str(track.get("id") or ""),
+                            str(clip.get("id") or ""),
+                            float(clip.get("start") or 0.0),
+                        )
+                    )
+        if not pairs:
+            label = "音轨" if normalized == "track" else "角色"
+            return [], [], f"{label}下没有片段"
+        targets: list[tuple[str, str]] = []
+        skipped: list[dict[str, Any]] = []
+        for track_id, clip_id, _start in sorted(pairs, key=lambda item: item[2]):
+            track = next((item for item in tracks if item.get("id") == track_id), None)
+            clip = next(
+                (
+                    item
+                    for item in ((track or {}).get("clips") or [])
+                    if isinstance(item, dict) and item.get("id") == clip_id
+                ),
+                None,
+            )
+            if not track or not clip:
+                skipped.append({"track_id": track_id, "clip_id": clip_id, "reason": "片段不存在"})
+                continue
+            if track.get("mute"):
+                skipped.append({"track_id": track_id, "clip_id": clip_id, "reason": "音轨已静音"})
+                continue
+            if track.get("locked") or clip.get("locked"):
+                skipped.append({"track_id": track_id, "clip_id": clip_id, "reason": "片段或音轨已锁定"})
+                continue
+            if clip.get("mute"):
+                skipped.append({"track_id": track_id, "clip_id": clip_id, "reason": "片段已静音"})
+                continue
+            try:
+                duration = float(clip.get("end") or 0.0) - float(clip.get("start") or 0.0)
+            except (TypeError, ValueError):
+                duration = 0.0
+            if duration < self._MIN_RERUN_DURATION:
+                skipped.append(
+                    {
+                        "track_id": track_id,
+                        "clip_id": clip_id,
+                        "reason": f"片段短于 {self._MIN_RERUN_DURATION:.2f} 秒",
+                    }
+                )
+                continue
+            targets.append((track_id, clip_id))
+        return targets, skipped, ""
+
+    def rerun_scope(
+        self,
+        project_id: str,
+        scope: str,
+        target_id: str,
+        model_id: str,
+        params: dict[str, Any] | None = None,
+        enhance: dict[str, Any] | None = None,
+        locale: str = "zh-CN",
+    ) -> dict[str, Any]:
+        """按音轨/角色批量重推理：逐片段处理、跳过空白、整批只保存一次。"""
+        project = self._repo.get(project_id)
+        if not project:
+            return {"ok": False, "error": "工程不存在"}
+        targets, skipped, error = self._rerun_candidates(project, scope, target_id)
+        if error:
+            return {"ok": False, "error": error}
+        if not targets:
+            return {
+                "ok": False,
+                "error": "没有可重推理的片段（可能全部为静音/锁定/过短）",
+                "skipped": skipped,
+            }
+        job_id = f"rerun_{datetime.now().strftime('%Y%m%d%H%M%S%f')}"
+        log_path = self._project_dir(project_id) / "reruns" / f"{job_id}.log"
+        state: dict[str, Any] = {
+            "id": job_id,
+            "project_id": project_id,
+            "scope": scope,
+            "target_id": target_id,
+            "status": "queued",
+            "progress": 0,
+            "message": "等待开始",
+            "log_path": str(log_path),
+            "project": None,
+            "clip": None,
+            "clips": [],
+            "skipped": list(skipped),
+            "failed": [],
+            "total": len(targets),
+            "error": None,
+        }
+        with self._rerun_jobs_lock:
+            self._rerun_jobs[job_id] = state
+
+        def write_log(message: str) -> None:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            text = log_text.translate_log_text(message, locale)
+            with log_path.open("a", encoding="utf-8") as handle:
+                handle.write(f"[{datetime.now().strftime('%H:%M:%S')}] {text}\n")
+
+        def update(value: int, message: str) -> None:
+            with self._rerun_jobs_lock:
+                state["progress"] = max(0, min(100, int(value)))
+                state["message"] = message
+
+        def worker() -> None:
+            total = len(targets)
+            update(1, f"开始批量重推理（{total} 个片段）")
+            write_log(f"=== 批量重推理开始：{total} 个片段（{scope}） ===")
+            working = project
+            succeeded: list[dict[str, Any]] = []
+            failed: list[dict[str, Any]] = []
+            skipped_all: list[dict[str, Any]] = list(state["skipped"])
+            try:
+                for index, (track_id, clip_id) in enumerate(targets):
+                    base = 4 + int(90.0 * index / total)
+
+                    def report(
+                        value: int,
+                        message: str,
+                        index: int = index,
+                        base: int = base,
+                    ) -> None:
+                        progress = max(0, min(100, int(value)))
+                        overall = min(95, base + int((progress / 100.0) * (90.0 / total)))
+                        update(overall, f"[{index + 1}/{total}] {message}")
+
+                    result = self._execute_rerun_clip(
+                        project_id,
+                        track_id,
+                        clip_id,
+                        model_id,
+                        params,
+                        enhance,
+                        progress=report,
+                        log=write_log,
+                        project=working,
+                        save=False,
+                    )
+                    if result.get("skipped"):
+                        skipped_all.append(
+                            {
+                                "track_id": track_id,
+                                "clip_id": clip_id,
+                                "reason": str(result.get("reason") or "空白时间段"),
+                            }
+                        )
+                        continue
+                    if result.get("ok") and result.get("project") is not None:
+                        working = result["project"]
+                        succeeded.append(
+                            {
+                                "track_id": track_id,
+                                "clip_id": clip_id,
+                                "clip": result.get("clip"),
+                            }
+                        )
+                    else:
+                        failed.append(
+                            {
+                                "track_id": track_id,
+                                "clip_id": clip_id,
+                                "error": str(result.get("error") or "重推理失败"),
+                            }
+                        )
+                if not succeeded:
+                    reason = "所有片段都在空白时间段或不可处理，未生成新音频"
+                    with self._rerun_jobs_lock:
+                        state.update(
+                            status="done",
+                            error=None,
+                            message=reason,
+                            clips=[],
+                            skipped=skipped_all,
+                            failed=failed,
+                            progress=100,
+                        )
+                    write_log(f"=== 批量重推理结束：{reason} ===")
+                    return
+                saved = self.save(working, push_history=True)
+                message = (
+                    f"完成：成功 {len(succeeded)} 段"
+                    f"，跳过 {len(skipped_all)} 段"
+                    f"，失败 {len(failed)} 段"
+                )
+                with self._rerun_jobs_lock:
+                    state.update(
+                        status="done",
+                        project=saved,
+                        clips=succeeded,
+                        skipped=skipped_all,
+                        failed=failed,
+                        message=message,
+                        progress=100,
+                    )
+                write_log(f"=== 批量重推理结束：{message} ===")
+            except Exception as exc:  # noqa: BLE001 - 后台任务要把异常写进任务里
+                with self._rerun_jobs_lock:
+                    state.update(status="failed", error=str(exc), message="批量重推理失败")
+                write_log(f"=== 批量重推理异常：{exc} ===")
+
+        threading.Thread(target=worker, name=f"editor-rerun-{job_id}", daemon=True).start()
+        return {
+            "ok": True,
+            "job_id": job_id,
+            "status": "queued",
+            "progress": 0,
+            "message": "等待开始",
+            "log_path": str(log_path),
+            "total": len(targets),
+            "skipped": skipped,
+        }
 
     def rerun_status(self, job_id: str) -> dict[str, Any] | None:
         with self._rerun_jobs_lock:

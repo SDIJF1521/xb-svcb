@@ -1427,6 +1427,27 @@ class Api:
             locale or _UI_LOCALE,
         )
 
+    def rerun_editor_scope(
+        self,
+        project_id: str,
+        scope: str,
+        target_id: str,
+        model_id: str,
+        params: dict[str, Any] | None = None,
+        enhance: dict[str, Any] | None = None,
+        locale: str = "",
+    ) -> dict[str, Any]:
+        """按音轨/角色批量重推理；片段间的空白与静音片段自动跳过。"""
+        return self._editor.rerun_scope(
+            project_id,
+            scope,
+            target_id,
+            model_id,
+            params or {},
+            enhance or {},
+            locale or _UI_LOCALE,
+        )
+
     def get_editor_rerun_status(self, job_id: str) -> dict[str, Any] | None:
         return self._editor.rerun_status(job_id)
 

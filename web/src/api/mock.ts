@@ -3477,6 +3477,84 @@ export const mock = {
     }
     return { ok: true, job_id: jobId, status: 'done', progress: 100, message: '片段替换完成，工程已保存' }
   },
+  rerunEditorScope(
+    projectId: string,
+    scope: 'track' | 'role',
+    targetId: string,
+    modelId: string,
+    params?: InferenceParams,
+    enhance?: {
+      enabled?: boolean
+      level?: 'basic' | 'advanced'
+      device?: string
+      pitch_correction?: number
+      timing_alignment?: number
+      timbre_focus?: number
+      ai_eq?: number
+      ai_compressor?: number
+      ai_exciter?: number
+      stereo_width?: number
+      loudness_envelope?: number
+    },
+  ): EditorRerunResult {
+    const project = mockEditorProjects.find((p) => p.id === projectId)
+    if (!project) return { ok: false, error: '工程不存在' }
+    const targets: Array<{ track: EditorTrack; clip: EditorClip }> = []
+    if (scope === 'track') {
+      const track = project.tracks.find((t) => t.id === targetId)
+      if (!track) return { ok: false, error: '音轨不存在' }
+      if (track.mute) return { ok: false, error: '音轨已静音，无需重推理' }
+      track.clips.forEach((clip) => targets.push({ track, clip }))
+    } else {
+      project.tracks.forEach((track) => {
+        const trackRole = String((track.metadata as Record<string, unknown> | undefined)?.role_id || '')
+        track.clips.forEach((clip) => {
+          const clipRole = String((clip.metadata as Record<string, unknown> | undefined)?.role_id || trackRole)
+          if (clipRole === targetId) targets.push({ track, clip })
+        })
+      })
+    }
+    const usable = targets.filter(
+      ({ track, clip }) =>
+        !track.mute
+        && !track.locked
+        && !clip.locked
+        && !clip.mute
+        && (clip.end || 0) - (clip.start || 0) >= mockMinRerunClipSeconds,
+    )
+    if (!usable.length) return { ok: false, error: '没有可重推理的片段（可能全部为静音/锁定/过短）' }
+    const clips = usable.map(({ track, clip }) => {
+      clip.name = `${clip.name} · ${modelId}`
+      clip.metadata = {
+        ...(clip.metadata || {}),
+        rerun_model_id: modelId,
+        rerun_params: { ...(params || {}) },
+        rerun_high_pitch_guard: params?.auto_high_pitch_guard !== false,
+        rerun_enhanced: Boolean(enhance?.enabled),
+        rerun_enhance_level: enhance?.enabled ? (enhance.level || 'basic') : '',
+      }
+      return { track_id: track.id, clip_id: clip.id, clip: { ...clip } }
+    })
+    project.waveform_cache = {}
+    project.updated_at = now()
+    const jobId = `mock_rerun_${Date.now()}`
+    const skipped = targets
+      .filter((item) => !usable.includes(item))
+      .map(({ track, clip }) => ({ track_id: track.id, clip_id: clip.id, reason: '静音或不可处理' }))
+    const message = `完成：成功 ${clips.length} 段，跳过 ${skipped.length} 段`
+    mockRerunJobs[jobId] = {
+      ok: true,
+      status: 'done',
+      progress: 100,
+      message,
+      project: cloneProject(project),
+      clips,
+      skipped,
+      failed: [],
+      log: `[00:00:00] 批量重推理开始\n[00:00:01] ${message}\n`,
+    }
+    return { ok: true, job_id: jobId, status: 'done', progress: 100, message, total: targets.length }
+  },
   getEditorRerunStatus(jobId: string): EditorRerunResult {
     return mockRerunJobs[jobId] || { ok: false, error: '重推理任务不存在' }
   },

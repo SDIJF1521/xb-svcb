@@ -837,6 +837,8 @@ foreach ($worker in $workerFiles) {
 # 与 worker 一起以真实 .py 形式进入 _internal/infrastructure；RVC 实时 worker 在
 # 启动时导入它，漏打包会让“性别因子/声线粗细”参数导致整段推理失败。
 Require-File (Join-Path $Root "app\infrastructure\formant_shift.py") "RVC formant helper source"
+# AI 编辑助手的频谱分析工具随应用主进程打包（模块在 PyInstaller 归档内）。
+Require-File (Join-Path $Root "app\application\audio_spectrum.py") "AI spectrum analysis module source"
 $pluginSdkRoot = Join-Path $Root 'plugin-sdk\python\xb_svcb_plugin'
 $pluginSdkFiles = @('__init__.py', 'api.py')
 foreach ($sdkFile in $pluginSdkFiles) {

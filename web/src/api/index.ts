@@ -958,6 +958,40 @@ export const api = {
         ),
     ),
 
+  rerunEditorScope: (
+    projectId: string,
+    scope: 'track' | 'role',
+    targetId: string,
+    modelId: string,
+    params?: InferenceParams,
+    enhance?: {
+      enabled?: boolean
+      level?: 'basic' | 'advanced'
+      device?: string
+      pitch_correction?: number
+      timing_alignment?: number
+      timbre_focus?: number
+      ai_eq?: number
+      ai_compressor?: number
+      ai_exciter?: number
+      stereo_width?: number
+      loudness_envelope?: number
+    },
+  ) =>
+    invoke<EditorRerunResult>(
+      'rerun_editor_scope',
+      [projectId, scope, targetId, modelId, params, enhance, useI18n().locale.value],
+      () =>
+        mock.rerunEditorScope(
+          projectId,
+          scope,
+          targetId,
+          modelId,
+          params,
+          enhance,
+        ),
+    ),
+
   getEditorRerunStatus: (jobId: string) =>
     invoke<EditorRerunResult>('get_editor_rerun_status', [jobId], () => mock.getEditorRerunStatus(jobId)),
 

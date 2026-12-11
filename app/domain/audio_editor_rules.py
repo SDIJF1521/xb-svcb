@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import copy
+import math
 from typing import Any
 
 from .identity import new_id
@@ -17,6 +18,9 @@ RENDER_FORMATS = ("wav", "mp3", "flac")
 CHANNELS = ("stereo", "left", "right")
 # 音量包络允许的取值上限（与编辑器 UI 一致的 250%）。
 MAX_ENVELOPE_VOLUME = 2.5
+# 音轨 / 角色音量上限（与编辑器滑杆一致的 200%）。
+MAX_TRACK_VOLUME = 2.0
+MAX_ROLE_VOLUME = 2.0
 # 插件类效果的 type 别名；这些效果来自外部 VST3，不能被当作内置效果处理。
 PLUGIN_EFFECT_TYPES = frozenset(
     {"plugin", "vst", "vst3", "external", "external_plugin", "juce", "juce_vst3"}
@@ -26,6 +30,17 @@ MIN_DURATION = 0.05
 
 def normalize_effect_type(value: Any) -> str:
     return str(value or "").strip().lower().replace("-", "_")
+
+
+def normalize_volume(value: Any, maximum: float = MAX_TRACK_VOLUME, default: float = 1.0) -> float:
+    """把音量归一到 ``0..maximum``；非法值回退到 1.0，避免渲染被 NaN 污染。"""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(number):
+        return default
+    return max(0.0, min(float(maximum), number))
 
 
 def clean_effects(raw: Any) -> list[dict[str, Any]]:
@@ -141,9 +156,11 @@ def clean_project(project: dict[str, Any]) -> dict[str, Any]:
     for role in roles:
         if isinstance(role, dict):
             role["effects"] = clean_effects(role.get("effects"))
+            role["volume"] = normalize_volume(role.get("volume"), MAX_ROLE_VOLUME)
     for track in cleaned.get("tracks", []) or []:
         track.setdefault("metadata", {})
         track["effects"] = clean_effects(track.get("effects"))
+        track["volume"] = normalize_volume(track.get("volume"), MAX_TRACK_VOLUME)
         for clip in track.get("clips", []) or []:
             clip["channel"] = normalize_channel(clip.get("channel"))
             clip["time_stretch"] = clip_stretch(clip)

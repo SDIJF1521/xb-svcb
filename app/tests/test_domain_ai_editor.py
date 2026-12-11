@@ -266,6 +266,20 @@ def test_delete_last_role_is_rejected() -> None:
     assert "至少保留" in str(exc.value)
 
 
+def test_update_role_volume_is_clamped_and_exported() -> None:
+    project = make_project()
+    apply_editor_command(project, {"action": "update_role", "role_id": "role_a", "volume": 0.35})
+    assert project["roles"][0]["volume"] == 0.35
+    apply_editor_command(project, {"action": "update_role", "role_id": "role_a", "volume": 9})
+    assert project["roles"][0]["volume"] == 2.0
+    added = apply_editor_command(project, {"action": "add_role", "name": "新角色"})
+    role = next(item for item in project["roles"] if item["id"] == added["role_id"])
+    assert role["volume"] == 1.0
+    outline = project_outline(project)
+    exported = next(item for item in outline["roles"] if item["id"] == "role_a")
+    assert exported["volume"] == 2.0
+
+
 def test_project_outline_hides_absolute_paths() -> None:
     outline = project_outline(make_project())
     assert outline["tracks"][0]["clips"][0]["file"] == "a.wav"

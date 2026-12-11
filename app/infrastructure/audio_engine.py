@@ -160,7 +160,9 @@ class FFmpegEngine:
             for track in (project.get("tracks") or [])
             if isinstance(track, dict)
         ) or any(
-            self._has_enabled_effects(role.get("effects")) or self._role_pitch(role) != 0
+            self._has_enabled_effects(role.get("effects"))
+            or self._role_pitch(role) != 0
+            or self._role_volume(role) != 1.0
             for role in roles.values()
         )
         if not has_bus_effects:
@@ -196,12 +198,13 @@ class FFmpegEngine:
                 metadata = raw_metadata if isinstance(raw_metadata, dict) else {}
                 role_id = str(metadata.get("role_id") or track_role_id)
                 role = roles.get(role_id)
-                # 角色的「变调」和效果一样需要单独一条总线，否则改了参数也不会进渲染。
+                # 角色的「变调 / 音量 / 效果」都需要单独一条总线，否则改了参数也不会进渲染。
                 needs_role_bus = bool(
                     role
                     and (
                         self._has_enabled_effects(role.get("effects"))
                         or self._role_pitch(role) != 0
+                        or self._role_volume(role) != 1.0
                     )
                 )
                 group_key = role_id if needs_role_bus else "__dry__"
@@ -211,10 +214,20 @@ class FFmpegEngine:
 
             role_buses: list[Path] = []
             for group_index, (group_key, clips) in enumerate(groups.items()):
+                role = roles.get(group_key)
                 group_project = {
                     "sample_rate": sample_rate,
                     "duration": duration,
-                    "tracks": [{**track, "effects": [], "clips": clips, "mute": False, "volume": 1.0}],
+                    "tracks": [
+                        {
+                            **track,
+                            "effects": [],
+                            "clips": clips,
+                            "mute": False,
+                            # 角色音量在角色总线渲染时套用；随后再乘音轨音量。
+                            "volume": self._role_volume(role) if role else 1.0,
+                        }
+                    ],
                 }
                 group_hash = self.cache_key(
                     {"scope": "role", "track": track.get("id"), "role": group_key, "project": group_project}
@@ -222,7 +235,6 @@ class FFmpegEngine:
                 dry_bus = cache_dir / f"bus_role_{track_index:03d}_{group_index:03d}_{group_hash}.wav"
                 if not dry_bus.exists() and not self._render_flat_timeline(group_project, dry_bus, cache_dir, "wav"):
                     return False
-                role = roles.get(group_key)
                 role_effects = self._effect_list(role.get("effects") if role else None)
                 if self._has_enabled_effects(role_effects):
                     fx_hash = self.cache_key({"input": group_hash, "effects": role_effects})
@@ -324,6 +336,17 @@ class FFmpegEngine:
         except (TypeError, ValueError):
             return 0
         return max(-24, min(24, value))
+
+    @staticmethod
+    def _role_volume(role: dict[str, Any] | None) -> float:
+        """角色音量（0~2）；旧工程缺字段按 1.0，非法值回退到 1.0。"""
+        if not isinstance(role, dict):
+            return 1.0
+        try:
+            value = float(role.get("volume", 1.0) or 1.0)
+        except (TypeError, ValueError):
+            return 1.0
+        return max(0.0, min(2.0, value))
 
     def _pitch_file(self, src: Path, dst: Path, semitones: int, sample_rate: int) -> bool:
         """对单条总线做整体变调（保持时长）；宿主不支持时返回 False 由调用方回退。"""
