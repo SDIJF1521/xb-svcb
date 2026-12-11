@@ -1280,7 +1280,7 @@
                   class="track-fx-btn"
                   :class="{ active: selectedTrack?.id === track.id && effectScope === 'track' }"
                   :title="translateUiText(`管理 ${track.name} 的整轨效果`)"
-                  @click.stop="selectTrack(track.id)"
+                  @click.stop="selectTrack(track.id, { forceEffects: true })"
                 >
                   <span>FX</span><b>{{ track.effects?.length || 0 }}</b>
                 </button>
@@ -2273,7 +2273,7 @@ const contextMenuItems = computed<ContextMenuItem[]>(() => {
       { id: 'copy-track', label: '复制整轨音频', icon: CopyDocument, disabled: !track?.clips.length || copyingAudio.value, run: copySelectedTrackAudio },
       { id: 'export-track', label: '导出该音轨音频 (WAV)', icon: Download, disabled: !track?.clips.length, run: () => exportTrackAudio(track, 'wav') },
       { id: 'rename-track', label: '重命名音轨', icon: Operation, separatorBefore: true, disabled: !track || !!track.locked, run: () => { if (track) startRenameTrack(track) } },
-      { id: 'track-effects', label: '管理整轨效果', icon: Operation, disabled: !track, run: () => { if (track) selectTrack(track.id) } },
+      { id: 'track-effects', label: '管理整轨效果', icon: Operation, disabled: !track, run: () => { if (track) selectTrack(track.id, { forceEffects: true }) } },
       { id: 'mute-track', label: track?.mute ? '取消音轨静音' : '静音音轨', icon: Mute, disabled: !track, run: () => { if (track) toggleTrackMute(track) } },
       { id: 'lock-track', label: track?.locked ? '解除音轨锁定' : '锁定音轨', icon: Lock, disabled: !track, run: () => { if (track) toggleTrackLock(track) } },
       { id: 'delete-track', label: '删除音轨', icon: Delete, danger: true, separatorBefore: true, disabled: !track || !!track.locked, run: () => track ? deleteTrack(track) : undefined },
@@ -3140,16 +3140,27 @@ async function redo() {
 function selectClip(trackId: string, clipId: string) {
   selected.value = { trackId, clipId }
   effectRoleId.value = ''
+  // 选中片段后，效果面板默认回到「片段」，不要在整轨作用域里改错对象。
+  effectScope.value = 'clip'
   const track = project.value?.tracks.find((t) => t.id === trackId)
   const clip = track?.clips.find((c) => c.id === clipId)
   if (clip) loadWaveform(clip)
 }
 
-function selectTrack(trackId: string) {
+function selectTrack(
+  trackId: string,
+  options: { openEffects?: boolean; forceEffects?: boolean } = {},
+) {
   selected.value = { trackId, clipId: '' }
   effectRoleId.value = ''
   effectScope.value = 'track'
-  activeInspectorPanel.value = 'effects'
+  // 选中音轨只改变选择与效果作用范围，不自动切标签页；只有明确点
+  // 「FX / 管理整轨效果」才进入效果面板，避免打断重推理/片段面板。
+  if (options.forceEffects) {
+    activeInspectorPanel.value = 'effects'
+  } else if (options.openEffects === true && activeInspectorPanel.value !== 'rerun') {
+    activeInspectorPanel.value = 'effects'
+  }
 }
 
 function setEffectScope(scope: EffectScope) {
@@ -3167,7 +3178,8 @@ function clearClipSelection() {
   if (!selected.value?.clipId) return false
   selected.value = { trackId: selected.value.trackId, clipId: '' }
   effectScope.value = 'track'
-  activeInspectorPanel.value = 'effects'
+  // 重推理面板打开时只切换目标（片段 → 整轨），不要把人踢回效果页。
+  if (activeInspectorPanel.value !== 'rerun') activeInspectorPanel.value = 'effects'
   return true
 }
 
@@ -3260,7 +3272,9 @@ function onTimelinePointer(e: PointerEvent) {
   if (shouldIgnoreTimelinePointer(e, el)) return
   const target = e.target instanceof Element ? e.target : null
   const lane = target?.closest<HTMLElement>('.track-lane')
-  if (lane?.dataset.trackId && !target?.closest('.clip')) selectTrack(lane.dataset.trackId)
+  if (lane?.dataset.trackId && !target?.closest('.clip')) {
+    selectTrack(lane.dataset.trackId, { openEffects: false })
+  }
   timelineSeeking.value = true
   seekMoveTask.cancel()
   setPlayheadFromPointer(e)
@@ -3305,7 +3319,7 @@ function openTimelineContext(event: MouseEvent) {
 
 function openTrackContext(event: MouseEvent, track: EditorTrack, movePlayhead: boolean) {
   if (movePlayhead) setContextPlayhead(event.clientX)
-  selectTrack(track.id)
+  selectTrack(track.id, { openEffects: false })
   openContextMenu(event, 'track', track.id)
 }
 
@@ -5489,10 +5503,62 @@ async function discardProject() {
   await router.push('/editor/projects')
 }
 
+function smartRerunTarget(): 'clip' | 'track' | 'role' {
+  // 最具体的上下文优先：正在改角色效果 → 角色；选中了片段 → 片段；只有音轨 → 整轨。
+  if (effectScope.value === 'role' && (effectRoleId.value || selectedClipRoleId.value)) return 'role'
+  if (selectedClip.value) return 'clip'
+  if (selectedTrack.value) return 'track'
+  return 'clip'
+}
+
+function applySmartRerunTarget() {
+  const target = smartRerunTarget()
+  rerunTarget.value = target
+  if (target === 'role') {
+    const roleId = effectRoleId.value || selectedClipRoleId.value || projectRoles.value[0]?.id || ''
+    if (roleId) rerunRoleId.value = roleId
+    const role = roleById(rerunRoleId.value)
+    if (role?.model_id && !rerunModelId.value) rerunModelId.value = role.model_id
+  } else if (target === 'track') {
+    const role = roleById(selectedTrackRoleId.value)
+    if (role?.model_id && !rerunModelId.value) rerunModelId.value = role.model_id
+  } else if (target === 'clip') {
+    // 片段没有单独指定模型时，沿用所属角色的关联模型。
+    const role = roleById(selectedClipRoleId.value)
+    if (role?.model_id && !rerunModelId.value) rerunModelId.value = role.model_id
+  }
+}
+
+function ensureRerunTargetAvailable() {
+  if (activeInspectorPanel.value !== 'rerun') return
+  if (rerunTarget.value === 'clip' && !selectedClip.value) {
+    rerunTarget.value = selectedTrack.value ? 'track' : 'clip'
+  } else if (rerunTarget.value === 'track' && !selectedTrack.value) {
+    rerunTarget.value = selectedClip.value ? 'clip' : 'track'
+  } else if (rerunTarget.value === 'role' && !rerunRole.value) {
+    rerunTarget.value = selectedClip.value ? 'clip' : selectedTrack.value ? 'track' : 'clip'
+  }
+}
+
 function openRerunPanel() {
   activeInspectorPanel.value = 'rerun'
-  if (!selectedClip.value && selectedTrack.value) rerunTarget.value = 'track'
+  // 每次打开都按当前选择重新给默认值，避免沿用上一次的「整轨」。
+  applySmartRerunTarget()
 }
+
+watch([selectedClip, selectedTrack, effectScope], () => {
+  ensureRerunTargetAvailable()
+})
+
+watch(selectedClip, (clip) => {
+  if (!clip) return
+  // 粘贴 / 切分 / 复制等路径也会直接改 selected，统一保证效果默认落在片段上。
+  if (effectScope.value === 'track') effectScope.value = 'clip'
+  if (activeInspectorPanel.value !== 'rerun') return
+  // 重新选中片段时，默认回到最具体的片段重推理。
+  rerunTarget.value = 'clip'
+  rerunRoleId.value = ''
+})
 
 async function startRerun() {
   if (!project.value || !rerunModelId.value) return

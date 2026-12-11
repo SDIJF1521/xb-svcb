@@ -411,6 +411,40 @@ describe('application localization', () => {
     expect(translateUiText('58 个商城插件')).toBe('マーケットのプラグイン 58 件')
     expect(translateUiText('插件包安装')).toBe('パッケージからインストール')
   })
+
+  it('localizes the re-inference target select and scope labels', () => {
+    setLocale('en-US')
+    expect([
+      translateUiText('当前片段'),
+      translateUiText('整条音轨（5 段）'),
+      translateUiText('指定角色'),
+      translateUiText('重推理整轨（8 段）'),
+      translateUiText('重推理角色（3 段）'),
+    ]).toEqual([
+      'Current Clip',
+      'Whole track (5 clips)',
+      'Specific Role',
+      'Re-infer whole track (8 clips)',
+      'Re-infer role (3 clips)',
+    ])
+    expect(translateUiText('整轨/角色会按片段逐个重推理；片段之间的空白不会送入模型，静音片段和首尾空白会自动跳过。'))
+      .toContain('Gaps between clips are never fed to the model')
+
+    setLocale('ja-JP')
+    expect([
+      translateUiText('当前片段'),
+      translateUiText('整条音轨（5 段）'),
+      translateUiText('指定角色'),
+      translateUiText('重推理整轨（8 段）'),
+      translateUiText('重推理角色（3 段）'),
+    ]).toEqual([
+      '現在のクリップ',
+      'トラック全体（5 クリップ）',
+      '指定ロール',
+      'トラック全体を再推論（8 クリップ）',
+      'ロールを再推論（3 クリップ）',
+    ])
+  })
 })
 
 
