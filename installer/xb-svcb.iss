@@ -24,7 +24,7 @@
 
 #define MyAppName "XB-SVCB"
 #define MyAppShort "XB-SVCB"
-#define MyAppVersion "0.1.2"
+#define MyAppVersion "1.0"
 #define MyAppPublisher "XB-SVCB"
 #define MyAppExe "XB-SVCB.exe"
 #ifndef XB_PACKAGE_STACK
@@ -38,7 +38,7 @@
 AppId={{B9C2F4E7-1A3D-4E6B-9C8A-2F5D7E1B3A40}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-VersionInfoVersion={#MyAppVersion}.0
+VersionInfoVersion={#MyAppVersion}.0.0
 AppPublisher={#MyAppPublisher}
 LicenseFile=..\LICENSE
 ; 默认装到用户可写目录，避免在 Program Files 内建 venv / 下模型需要管理员权限
@@ -209,9 +209,12 @@ ja.OpenGitDownload=Git のダウンロードを開く
 zhcn.AutoInstall=自动安装
 en.AutoInstall=Automatic
 ja.AutoInstall=自動インストール
-zhcn.OpenCppDownload=打开 C++ 下载
-en.OpenCppDownload=Open C++ download
-ja.OpenCppDownload=C++ のダウンロードを開く
+zhcn.OpenCppDownload=下载 C++ 生成工具
+en.OpenCppDownload=Download C++ Build Tools
+ja.OpenCppDownload=C++ ビルドツールをダウンロード
+zhcn.CppDownloadInfo=将打开浏览器下载微软官方 Visual Studio 生成工具安装程序（vs_buildtools.exe）。%n运行后勾选“使用 C++ 的桌面开发”工作负载；安装完成后回到本页点击“重新检测”。%n如果浏览器没有开始下载，请打开 https://visualstudio.microsoft.com/downloads/ 并选择最新版“生成工具”。
+en.CppDownloadInfo=The official Microsoft Visual Studio Build Tools installer (vs_buildtools.exe) will be downloaded in your browser.%nRun it and select the “Desktop development with C++” workload, then return here and choose “Check again”.%nIf the download does not start, open https://visualstudio.microsoft.com/downloads/ and pick the latest Build Tools.
+ja.CppDownloadInfo=Microsoft 公式の Visual Studio ビルドツール インストーラー（vs_buildtools.exe）をブラウザーでダウンロードします。%n実行して「C++ によるデスクトップ開発」ワークロードを選択し、完了したらこの画面に戻って「再確認」を押してください。%nダウンロードが始まらない場合は https://visualstudio.microsoft.com/downloads/ を開き、最新の「ビルドツール」を選択してください。
 zhcn.OpenCudaDownload=打开 CUDA 下载
 en.OpenCudaDownload=Open CUDA download
 ja.OpenCudaDownload=CUDA のダウンロードを開く
@@ -516,9 +519,9 @@ Source: "..\assets\models\*"; DestDir: "{app}\assets\models"; Flags: recursesubd
 Source: "..\.tmp\installer-wheelhouse\*"; DestDir: "{app}\assets\wheels"; Flags: recursesubdirs createallsubdirs ignoreversion nocompression
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion isreadme
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\docs\release-notes\release_notes_v0_1_2.md"; DestDir: "{app}\docs\release-notes"; Flags: ignoreversion
-Source: "..\docs\release-notes\release_notes_v0_1_2.en.md"; DestDir: "{app}\docs\release-notes"; Flags: ignoreversion
-Source: "..\docs\release-notes\release_notes_v0_1_2.ja.md"; DestDir: "{app}\docs\release-notes"; Flags: ignoreversion
+Source: "..\docs\release-notes\release_notes_v1_0.md"; DestDir: "{app}\docs\release-notes"; Flags: ignoreversion
+Source: "..\docs\release-notes\release_notes_v1_0.en.md"; DestDir: "{app}\docs\release-notes"; Flags: ignoreversion
+Source: "..\docs\release-notes\release_notes_v1_0.ja.md"; DestDir: "{app}\docs\release-notes"; Flags: ignoreversion
 Source: "..\docs\api.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 #endif
 
@@ -822,6 +825,17 @@ begin
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
 end;
 
+function PluginPythonAvailable(const FileName: String): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := PythonFileAvailable(FileName);
+  if not Result then
+    Exit;
+  Result := Exec(FileName, '-I -c "import ensurepip, venv"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+end;
+
 function CommandOutput(const CommandLine: String): String; forward;
 
 function PythonPathCommandExecutable(const CommandName: String): String;
@@ -933,6 +947,23 @@ begin
     Result := '"' + S + '"'
   else
     Result := S;
+end;
+
+function DetectCppBuildToolsDir(): String;
+var
+  Vswhere: String;
+begin
+  { VS 2022/2026 默认安装到 Program Files（64 位），旧版默认值指向
+    Program Files (x86)\...\2022\BuildTools 已经过时。这里用 vswhere 读取实际
+    安装路径；读不到时由调用方回退到旧默认值，批处理脚本仍会用 vswhere 兜底。 }
+  Result := '';
+  Vswhere := ExpandConstant('{pf32}\Microsoft Visual Studio\Installer\vswhere.exe');
+  if not FileExists(Vswhere) then
+    Exit;
+  Result := Trim(CommandOutput(
+    CmdPath(Vswhere) +
+    ' -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64' +
+    ' -latest -property installationPath'));
 end;
 
 function FreeSpaceGigabytes(const Dir: String): Int64;
@@ -1288,7 +1319,11 @@ end;
 
 procedure CppDownloadClick(Sender: TObject);
 begin
-  OpenDownloadUrl('https://visualstudio.microsoft.com/visual-cpp-build-tools/');
+  { The old visual-cpp-build-tools landing page now returns 404. The stable
+    aka.ms bootstrapper is the link Microsoft uses on its own download page, so
+    it keeps working when the marketing pages move again. }
+  MsgBox(M('CppDownloadInfo'), mbInformation, MB_OK);
+  OpenDownloadUrl('https://aka.ms/vs/stable/vs_buildtools.exe');
 end;
 
 procedure CudaDownloadClick(Sender: TObject);
@@ -1842,6 +1877,8 @@ begin
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
+var
+  CppDirectory: String;
 begin
   if CurPageID = DataDirPage.ID then
   begin
@@ -1853,7 +1890,12 @@ begin
     if PrereqPathPage.Values[0] = '' then
       PrereqPathPage.Values[0] := ExpandConstant('{app}\tools\ffmpeg');
     if PrereqPathPage.Values[1] = '' then
-      PrereqPathPage.Values[1] := ExpandConstant('{pf32}\Microsoft Visual Studio\2022\BuildTools');
+    begin
+      CppDirectory := DetectCppBuildToolsDir();
+      if CppDirectory = '' then
+        CppDirectory := ExpandConstant('{pf32}\Microsoft Visual Studio\2022\BuildTools');
+      PrereqPathPage.Values[1] := CppDirectory;
+    end;
   end;
   if CurPageID = PythonPathPage.ID then
     PythonPathPage.Values[0] := ExpandConstant('{app}\tools\python312\python.exe');
@@ -2131,18 +2173,40 @@ begin
     Missing := AddMissingRuntimeFile(Missing, 'Application executable', PathJoin(AppDir, '{#MyAppExe}'));
   if not FileExists(PathJoin(InternalDir, 'web\dist\index.html')) then
     Missing := AddMissingRuntimeFile(Missing, 'Web frontend entry', PathJoin(InternalDir, 'web\dist\index.html'));
+  if not DirExists(PathJoin(InternalDir, 'web\dist\assets')) then
+    Missing := AddMissingRuntimeFile(Missing, 'Web frontend assets directory', PathJoin(InternalDir, 'web\dist\assets'));
+  if not FileExists(PathJoin(InternalDir, 'web\dist\splash.html')) then
+    Missing := AddMissingRuntimeFile(Missing, 'Startup splash page', PathJoin(InternalDir, 'web\dist\splash.html'));
+  if not FileExists(PathJoin(InternalDir, 'web\dist\log.png')) then
+    Missing := AddMissingRuntimeFile(Missing, 'Startup splash logo', PathJoin(InternalDir, 'web\dist\log.png'));
+  if not FileExists(PathJoin(InternalDir, 'web\dist\favicon.ico')) then
+    Missing := AddMissingRuntimeFile(Missing, 'Tray/app icon', PathJoin(InternalDir, 'web\dist\favicon.ico'));
   if not FileExists(PathJoin(InternalDir, 'infrastructure\plugin_worker.py')) then
     Missing := AddMissingRuntimeFile(Missing, 'Python plugin worker', PathJoin(InternalDir, 'infrastructure\plugin_worker.py'));
+  if not FileExists(PathJoin(InternalDir, 'infrastructure\inference_device.py')) then
+    Missing := AddMissingRuntimeFile(Missing, 'Inference device helper', PathJoin(InternalDir, 'infrastructure\inference_device.py'));
+  if not FileExists(PathJoin(InternalDir, 'infrastructure\inference_naturalizer.py')) then
+    Missing := AddMissingRuntimeFile(Missing, 'Inference naturalizer helper', PathJoin(InternalDir, 'infrastructure\inference_naturalizer.py'));
+  if not FileExists(PathJoin(InternalDir, 'infrastructure\hub_worker.py')) then
+    Missing := AddMissingRuntimeFile(Missing, 'Model hub worker', PathJoin(InternalDir, 'infrastructure\hub_worker.py'));
   if not FileExists(PathJoin(InternalDir, 'plugin_sdk_python\xb_svcb_plugin\__init__.py')) then
-    Missing := AddMissingRuntimeFile(Missing, 'Python plugin SDK', PathJoin(InternalDir, 'plugin_sdk_python\xb_svcb_plugin\__init__.py'));
+    Missing := AddMissingRuntimeFile(Missing, 'Python plugin SDK entry', PathJoin(InternalDir, 'plugin_sdk_python\xb_svcb_plugin\__init__.py'));
+  if not FileExists(PathJoin(InternalDir, 'plugin_sdk_python\xb_svcb_plugin\api.py')) then
+    Missing := AddMissingRuntimeFile(Missing, 'Python plugin SDK API', PathJoin(InternalDir, 'plugin_sdk_python\xb_svcb_plugin\api.py'));
   if not FileExists(PathJoin(InternalDir, 'infrastructure\uvr_worker.py')) then
     Missing := AddMissingRuntimeFile(Missing, 'UVR worker', PathJoin(InternalDir, 'infrastructure\uvr_worker.py'));
   if not FileExists(PathJoin(InternalDir, 'infrastructure\pymss_worker.py')) then
     Missing := AddMissingRuntimeFile(Missing, 'PyMSS worker', PathJoin(InternalDir, 'infrastructure\pymss_worker.py'));
+  if not FileExists(PathJoin(InternalDir, 'infrastructure\pymss_catalog_meta.py')) then
+    Missing := AddMissingRuntimeFile(Missing, 'PyMSS catalog metadata helper', PathJoin(InternalDir, 'infrastructure\pymss_catalog_meta.py'));
   if not FileExists(PathJoin(InternalDir, 'infrastructure\svc_worker.py')) then
     Missing := AddMissingRuntimeFile(Missing, 'SVC worker', PathJoin(InternalDir, 'infrastructure\svc_worker.py'));
+  if not FileExists(PathJoin(InternalDir, 'infrastructure\f0_worker.py')) then
+    Missing := AddMissingRuntimeFile(Missing, 'F0 worker', PathJoin(InternalDir, 'infrastructure\f0_worker.py'));
   if not FileExists(PathJoin(InternalDir, 'infrastructure\rvc_worker.py')) then
     Missing := AddMissingRuntimeFile(Missing, 'RVC worker', PathJoin(InternalDir, 'infrastructure\rvc_worker.py'));
+  if not FileExists(PathJoin(InternalDir, 'infrastructure\formant_shift.py')) then
+    Missing := AddMissingRuntimeFile(Missing, 'RVC formant helper', PathJoin(InternalDir, 'infrastructure\formant_shift.py'));
   if not FileExists(PathJoin(InternalDir, 'infrastructure\seedvc_worker.py')) then
     Missing := AddMissingRuntimeFile(Missing, 'SeedVC worker', PathJoin(InternalDir, 'infrastructure\seedvc_worker.py'));
   if not FileExists(PathJoin(InternalDir, 'infrastructure\ddsp_worker.py')) then
@@ -2225,13 +2289,14 @@ end;
 
 function ValidatePluginRuntime(): Boolean;
 var
-  AppDir, InternalDir, PluginPython, PluginWorker, PluginSdk, Missing: String;
+  AppDir, InternalDir, PluginPython, PluginWorker, PluginSdk, PluginSdkApi, Missing: String;
 begin
   AppDir := ExpandConstant('{app}');
   InternalDir := PathJoin(AppDir, '_internal');
   PluginPython := PathJoin(AppDir, '.venv-plugins\Scripts\python.exe');
   PluginWorker := PathJoin(InternalDir, 'infrastructure\plugin_worker.py');
   PluginSdk := PathJoin(InternalDir, 'plugin_sdk_python\xb_svcb_plugin\__init__.py');
+  PluginSdkApi := PathJoin(InternalDir, 'plugin_sdk_python\xb_svcb_plugin\api.py');
   Missing := '';
 
   AppendInstallValidation('');
@@ -2240,12 +2305,14 @@ begin
 
   if not FileExists(PluginPython) then
     Missing := AddMissingRuntimeFile(Missing, '.venv-plugins Python', PluginPython);
-  if FileExists(PluginPython) and not PythonFileAvailable(PluginPython) then
+  if FileExists(PluginPython) and not PluginPythonAvailable(PluginPython) then
     Missing := AddMissingRuntimeFile(Missing, M1('PythonNotRunnable', '.venv-plugins'), PluginPython);
   if not FileExists(PluginWorker) then
     Missing := AddMissingRuntimeFile(Missing, 'Python plugin worker', PluginWorker);
   if not FileExists(PluginSdk) then
-    Missing := AddMissingRuntimeFile(Missing, 'Python plugin SDK', PluginSdk);
+    Missing := AddMissingRuntimeFile(Missing, 'Python plugin SDK entry', PluginSdk);
+  if not FileExists(PluginSdkApi) then
+    Missing := AddMissingRuntimeFile(Missing, 'Python plugin SDK API', PluginSdkApi);
 
   Result := Missing = '';
   if Result then

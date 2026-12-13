@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "12916d53-3a9d-4562-8d61-91b43c1bdc91",
+  "status": "current",
+  "command": "deliver",
+  "type": "sequence",
+  "input": "C:\\Users\\Lkpap\\Desktop\\porject\\翻唱工具\\.archify\\sequence-xb-svcb-cover-pipeline-20261130-2145\\candidate.json",
+  "output": "C:\\Users\\Lkpap\\Desktop\\porject\\翻唱工具\\.archify\\sequence-xb-svcb-cover-pipeline-20261130-2145\\xb-svcb-cover-sequence.html",
+  "specification": {
+    "sha256": "2fd1e5f0360651c9b2ab468a384a8c23a1935e292c5c0eef6723188a3760837c",
+    "bytes": 8065
+  },
+  "artifact": {
+    "sha256": "7cf03cf4f1b286495c0e19e1dc7c252db5a673cb8bbf0e4823b2a273713262b0",
+    "bytes": 858120
+  }
+}

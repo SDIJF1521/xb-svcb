@@ -37,6 +37,7 @@ __all__ = [
     "MidiPitchPort",
     "ModelHubGateway",
     "PymssGateway",
+    "PluginEnvironmentPort",
     "PluginHostPort",
     "SeparationGateway",
     "SettingsRepository",
@@ -83,6 +84,32 @@ class SettingsRepository(Protocol):
 # ---- 工具与引擎 ----
 
 @runtime_checkable
+class PluginEnvironmentPort(Protocol):
+    """按插件 ID 管理独立 Python 环境及安装事务。"""
+
+    def status(
+        self, plugin_id: str, plugin_dir: Path, manifest: dict[str, Any]
+    ) -> dict[str, Any]: ...
+
+    def python(self, plugin_id: str) -> Path | None: ...
+
+    def prepare(
+        self,
+        plugin_id: str,
+        plugin_dir: Path,
+        manifest: dict[str, Any],
+        *,
+        on_stage: Any = None,
+    ) -> dict[str, Any]: ...
+
+    def commit(self, plugin_id: str, token: str) -> dict[str, Any]: ...
+
+    def rollback(self, plugin_id: str, token: str) -> dict[str, Any]: ...
+
+    def remove(self, plugin_id: str) -> dict[str, Any]: ...
+
+
+@runtime_checkable
 class ToolAdapter(Protocol):
     """外部工具/推理引擎的通用外观：可用性与版本。"""
 
@@ -123,6 +150,13 @@ class FfmpegGateway(ToolAdapter, Protocol):
         noise_db: float = -40.0,
         min_duration: float = 0.35,
     ) -> list[dict[str, float]]: ...
+
+    def measure_loudness(
+        self,
+        source: Path,
+        start: float = 0.0,
+        end: float | None = None,
+    ) -> dict[str, Any]: ...
 
     def convert(self, src: Path, dst: Path, sample_rate: int = 44100) -> bool: ...
 
@@ -401,11 +435,60 @@ class PluginHostPort(Protocol):
 
     def inspect_plugin(self, plugin_path: str) -> dict[str, Any]: ...
 
+    def render_plugin(
+        self,
+        src: Path,
+        dst: Path,
+        effect: dict[str, Any],
+        sample_rate: int,
+    ) -> bool: ...
+
     def show_editor(self, *args: Any, **kwargs: Any) -> Any: ...
 
     def close_editor(self, session_id: str) -> dict[str, Any]: ...
 
     def sync_editor(self, *args: Any, **kwargs: Any) -> Any: ...
+
+
+@runtime_checkable
+class AiGatewayPort(Protocol):
+    """多厂商大模型网关（OpenAI 兼容 / Anthropic / Gemini）。
+
+    入参 ``connection`` 是已解密的连接配置，包含 ``api_key`` / ``base_url`` /
+    ``protocol`` / ``model``。返回值使用与厂商无关的统一结构：
+
+    ``chat`` → ``{"text", "tool_calls": [{"id", "name", "arguments"}],
+    "usage": {"input_tokens", "output_tokens", "total_tokens"},
+    "finish_reason"}``
+    """
+
+    def chat(
+        self,
+        connection: dict[str, Any],
+        system: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        max_tokens: int = 4096,
+        reasoning_effort: str = "",
+    ) -> dict[str, Any]: ...
+
+    def list_models(self, connection: dict[str, Any]) -> dict[str, Any]: ...
+
+    def probe_balance(self, connection: dict[str, Any]) -> dict[str, Any]: ...
+
+    def test_connection(self, connection: dict[str, Any]) -> dict[str, Any]: ...
+
+
+@runtime_checkable
+class SecretCodecPort(Protocol):
+    """API Key 等敏感字段的落盘保护（Windows 下用 DPAPI）。"""
+
+    def protect(self, value: str) -> str: ...
+
+    def unprotect(self, value: str) -> str: ...
+
+    def describe(self) -> dict[str, Any]: ...
 
 
 @runtime_checkable

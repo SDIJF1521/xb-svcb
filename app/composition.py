@@ -18,6 +18,7 @@ from __future__ import annotations
 import config
 from api.bridge import Api
 from application import (
+    AiEditorService,
     AudioEditorService,
     AudioImportService,
     ConversionService,
@@ -32,8 +33,10 @@ from application import (
     ThemeMediaService,
     WorkService,
     WorkflowHubService,
+    WorkflowPluginService,
 )
 from infrastructure import paths
+from infrastructure.ai_gateway import AiGateway
 from infrastructure.ddsp_engine import DdspSvcEngine
 from infrastructure.engine import EngineRegistry
 from infrastructure.ffmpeg_tool import FfmpegTool
@@ -41,8 +44,10 @@ from infrastructure.high_note_vocoder import HighNoteVocoderProcessor
 from infrastructure.midi_pitch import MidiPitchProcessor
 from infrastructure.model_hub_client import ModelHubClient
 from infrastructure.pymss_tool import PymssTool
+from infrastructure.plugin_environment import PluginEnvironmentManager
 from infrastructure.rvc_engine import RvcEngine
 from infrastructure.seedvc_engine import SeedVcEngine
+from infrastructure.secret_codec import SecretCodec
 from infrastructure.storage import ListRepository, SettingsStore
 from infrastructure.svc_engine import SvcEngine
 from infrastructure.theme_media import ThemeMediaStore
@@ -120,7 +125,18 @@ def build_api() -> Api:
         high_note_vocoder=high_note_vocoder,
         midi_pitch=midi_pitch,
     )
-    plugin_service = PluginService(settings)
+    plugin_service = PluginService(settings, PluginEnvironmentManager())
+    workflow_plugin_service = WorkflowPluginService()
+    ai_editor_service = AiEditorService(
+        editor_service,
+        settings,
+        AiGateway(),
+        SecretCodec(),
+        plugins=plugin_service,
+        ffmpeg=ffmpeg,
+        repo=editor_repo,
+        models=model_service,
+    )
     realtime_cover_service = RealtimeCoverService(model_service, ffmpeg, uvr, engines, pymss)
     media_service = MediaService(works_repo, ffmpeg, streamer=audio_streamer)
     theme_media_service = ThemeMediaService(ThemeMediaStore())
@@ -145,6 +161,7 @@ def build_api() -> Api:
         hub_service,
         workflow_hub_service,
         editor_service,
+        ai_editor_service,
         models_repo,
         works_repo,
         editor_repo,
@@ -158,6 +175,7 @@ def build_api() -> Api:
         data_maintenance_service,
         cleanup_temp=paths.clear_temp_directory,
         window_theme=apply_window_theme,
+        workflow_plugin=workflow_plugin_service,
     )
     # HTTP 服务归属表现层，创建门面之后再把「是否在运行」交给用例层查询。
     data_maintenance_service.set_api_running_provider(

@@ -1135,56 +1135,17 @@
             <span class="step-no">WF</span>
             <h2>自定义翻唱工作流</h2>
           </div>
-          <el-dropdown
-            v-if="!song"
-            class="song-source-dropdown"
-            trigger="click"
-            placement="bottom-start"
-            @command="onSongSourceCommand"
-          >
-            <div
-              class="song-pick"
-              role="button"
-              tabindex="0"
-              :class="{ 'is-dragover': songDragActive }"
-              @dragenter.prevent="songDragActive = true"
-              @dragover.prevent="songDragActive = true"
-              @dragleave.prevent="songDragActive = false"
-              @drop.prevent="onSongDrop"
-            >
-              <el-icon class="song-pick-icon"><UploadFilled /></el-icon>
-              <span>选择歌曲或拖入</span>
-              <input ref="songInput" type="file" accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg,.aac" hidden @click.stop @change="onSongFileChange" />
-            </div>
-            <template #dropdown>
-              <el-dropdown-menu class="song-source-menu">
-                <el-dropdown-item command="local">
-                  <el-icon><Document /></el-icon>选择本地文件
-                </el-dropdown-item>
-                <el-dropdown-item
-                  v-for="d in downloaded"
-                  :key="d.path"
-                  :command="'dl:' + d.path"
-                >
-                  <el-icon><Headset /></el-icon>
-                  <span class="song-source-name">{{ d.name }}</span>
-                </el-dropdown-item>
-                <el-dropdown-item v-if="!downloaded.length" disabled>暂无已下载素材</el-dropdown-item>
-                <el-dropdown-item divided command="more">
-                  <el-icon><Right /></el-icon>去资源获取下载
-                </el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-          <div v-else class="song-file">
-            <div class="song-cover"><el-icon><Headset /></el-icon></div>
-            <div class="song-info">
-              <div class="song-name">{{ song.name }}</div>
-              <div class="song-meta">{{ song.hint }}</div>
-            </div>
-            <button class="icon-x" @click="song = null"><el-icon><Close /></el-icon></button>
-          </div>
+          <!-- 不再有全局选歌：每个「输入音频」节点自己选文件（可多个输入）。 -->
           <span class="workflow-summary">{{ workflowSummary }}</span>
+          <!-- 运行状态 / 未就绪原因：跟在摘要后面当一句话读，不额外占中间那一大片 -->
+          <span
+            class="wf-bar-state"
+            :class="workflowBarState.tone"
+            :title="workflowBarState.text"
+          >
+            <span class="wf-bar-dot"></span>
+            <span class="wf-bar-state-text">{{ workflowBarState.text }}</span>
+          </span>
         </div>
         <div class="workflow-bar-right">
           <audio
@@ -1197,20 +1158,18 @@
             @ended="onWorkflowAudioEnded"
             @error="onWorkflowAudioPause"
           />
-          <span v-if="isGenerating" class="wf-status running">生成中 {{ currentWork?.progress || 0 }}%</span>
-          <template v-else-if="done">
-            <span class="wf-status done">已完成</span>
-            <router-link
-              :to="{ path: '/player', query: { work: currentWork?.id } }"
-              class="head-link"
-            >播放页</router-link>
-          </template>
+          <router-link
+            v-if="done"
+            :to="{ path: '/player', query: { work: currentWork?.id } }"
+            class="head-link"
+          >播放页</router-link>
           <el-button
             data-guide="cover-generate"
             size="large"
             round
             class="cta-btn generate-btn"
             :disabled="!canGenerate || isGenerating"
+            :title="workflowBlockedReason ? translateUiText(workflowBlockedReason) : ''"
             @click="generate"
           >
             <el-icon class="el-icon--left"><MagicStick /></el-icon>
@@ -1280,10 +1239,10 @@
         :run-steps="currentWork?.mode === 'workflow' ? currentWork.steps : []"
         :run-progress="currentWork?.mode === 'workflow' ? currentWork.progress : 0"
         :initial-workflow-id="initialWorkflowId"
-        @pick-song="onPickSong"
         @run="generate"
         @download-pymss="onWorkflowDownloadPymss"
         @open-market="openWorkflowMarket"
+        @open-music="router.push('/music')"
       />
 
       <section class="card glass wf-runlog">
@@ -1398,6 +1357,7 @@ import { f0MethodsForFramework, normalizeF0Method } from '@/utils/f0'
 import { takePendingAudio } from '@/utils/pendingAudio'
 import { importDroppedAudio } from '@/utils/audioImport'
 import { workflowOutputTitle } from '@/utils/workflowTitle'
+import { workflowRunBlockedReason, workflowReady as workflowGraphReady } from '@/utils/workflowReadiness'
 import { isPymssCoverSeparationModel } from '@/utils/pymssPurpose'
 
 defineOptions({ name: 'CreatePage' })
@@ -2643,9 +2603,14 @@ const workflowSteps = computed(() => {
   return work.steps || []
 })
 const workflowSummary = computed(() => {
-  const nodes = workflowGraph.value.nodes.length
+  const nodes = workflowGraph.value.nodes
   const edges = workflowGraph.value.edges.length
-  return `${nodes} ${translateUiText('节点')} · ${edges} ${translateUiText('连线')}`
+  const inputs = nodes.filter((node) => node.type === 'input')
+  // 输入节点各自选文件：直接显示「已选 / 总数」，一眼看出一共有几个源。
+  const ready = inputs.filter((node) => String(node.params?.source_path || '').trim()).length
+  const parts = [`${nodes.length} ${translateUiText('节点')}`, `${edges} ${translateUiText('连线')}`]
+  if (inputs.length) parts.push(`${translateUiText('输入音频')} ${ready}/${inputs.length}`)
+  return parts.join(' · ')
 })
 function stepStateText(status: string): string {
   switch (status) {
@@ -2728,24 +2693,41 @@ const activeMode = computed<'single' | 'multi' | 'workflow'>(() =>
 const editorAvailable = computed(() =>
   done.value && workflowOpensEditor(activeWorkflow.value, activeMode.value),
 )
-const workflowReady = computed(() => {
-  const nodes = workflowGraph.value.nodes
-  const edges = workflowGraph.value.edges
-  const inputCount = nodes.filter((n) => n.type === 'input').length
-  const outputCount = nodes.filter((n) => n.type === 'output').length
-  const convertOk = nodes
-    .filter((n) => n.type === 'convert')
-    .every((n) => Boolean((n.params as { model_id?: string }).model_id))
-  const hasConvert = nodes.some((n) => n.type === 'convert')
-  // 一个工作流只有一个保存节点；至少有一路音轨接入它。
-  const hasOutputConnection = nodes.some(
-    (n) => n.type === 'output' && edges.some((e) => e.to.node === n.id),
-  )
-  return inputCount === 1 && outputCount === 1 && hasConvert && convertOk && hasOutputConnection
+/**
+ * 自定义工作流运行前还差什么（null 表示可直接运行）。
+ * 规则见 utils/workflowReadiness：保存节点唯一、输入节点可多可少，每个
+ * 「输入音频」节点要自己选好文件（不再有任务级的全局选歌）。
+ */
+const workflowBlockedReason = computed(() =>
+  mode.value === 'workflow' ? workflowRunBlockedReason(workflowGraph.value) : null,
+)
+const workflowReady = computed(() => workflowGraphReady(workflowGraph.value))
+
+/**
+ * 顶栏那一句状态：运行进度 / 上次失败 / 已完成 / 未就绪原因 / 已就绪。
+ * 跟摘要同一行当一句话读，不再单独占中间一大片空白。
+ */
+const workflowBarState = computed<{
+  tone: 'running' | 'failed' | 'done' | 'blocked' | 'ready'
+  text: string
+}>(() => {
+  if (mode.value !== 'workflow') return { tone: 'ready', text: '' }
+  if (isGenerating.value) {
+    return {
+      tone: 'running',
+      text: `${translateUiText('生成中')} ${currentWork.value?.progress || 0}%`,
+    }
+  }
+  if (failed.value) return { tone: 'failed', text: translateUiText('上次运行失败') }
+  if (done.value) return { tone: 'done', text: translateUiText('已完成') }
+  const reason = workflowBlockedReason.value
+  if (reason) return { tone: 'blocked', text: translateUiText(reason) }
+  return { tone: 'ready', text: translateUiText('工作流已就绪') }
 })
 const canGenerate = computed(() => {
-  if (!song.value) return false
+  // 工作流模式不再强制选歌：生成式工作流（未来 SVS）不需要翻唱源歌曲。
   if (mode.value === 'workflow') return workflowReady.value
+  if (!song.value) return false
   if (workflow.value === 'full_manual_editor') return true
   if (mode.value === 'single') {
     if (!selectedModel.value) return false
@@ -3193,22 +3175,19 @@ function pickDownloaded(d: DownloadedMusic) {
   song.value = { name: d.name, path: d.path, hint: '已下载素材' }
 }
 
-/** 工作流模式选歌：本地文件 / 已下载素材 / 去资源获取。 */
-function onSongSourceCommand(command: string | number | object) {
-  const value = String(command)
-  if (value === 'local') {
-    void onPickSong()
-    return
-  }
-  if (value === 'more') {
-    void router.push('/music')
-    return
-  }
-  if (value.startsWith('dl:')) {
-    const item = downloaded.value.find((d) => d.path === value.slice(3))
-    if (item) pickDownloaded(item)
-  }
-}
+/**
+ * 工作流模式的源文件选在「输入音频」节点里，这里只把外部带进来的歌曲（例如从
+ * 「资源获取」跳转过来时选好的那首）补进第一个还没选文件的输入节点。
+ */
+watch([song, mode], () => {
+  const value = song.value
+  if (mode.value !== 'workflow' || !value?.path) return
+  const node = workflowGraph.value.nodes.find(
+    (item) => item.type === 'input' && !String(item.params?.source_path || '').trim(),
+  )
+  if (!node) return
+  node.params = { ...node.params, source_path: value.path, source_name: value.name }
+})
 
 async function loadDownloaded() {
   try {
@@ -3252,9 +3231,8 @@ watch(currentWork, (work) => {
 })
 
 const generate = async () => {
-  if (!canGenerate.value || isGenerating.value || !song.value) return
+  if (!canGenerate.value || isGenerating.value) return
   isPlaying.value = false
-  const title = song.value.name.replace(/\.[^.]+$/, '')
 
   if (mode.value === 'workflow') {
     workflowAudioEl.value?.pause()
@@ -3263,18 +3241,27 @@ const generate = async () => {
     workflowAudioCurrentTime.value = 0
     workflowAudioDuration.value = 0
     workflowGraph.value.name = workflowGraph.value.name?.trim() || '未命名工作流'
-    const workflowTitle = workflowOutputTitle(workflowGraph.value, song.value.name, models.value)
-    const work = await worksStore.create({
-      title: workflowTitle,
-      mode: 'workflow',
-      source_path: song.value.path,
-      workflow_graph: { ...workflowGraph.value },
-    })
-    currentWork.value = work
-    editorOpenedFor.value = null
-    startPolling(work.id)
+    // 源文件已挂在各「输入音频」节点上，任务级不再单独传歌曲。
+    const workflowTitle = workflowOutputTitle(workflowGraph.value, song.value?.name || '', models.value)
+    try {
+      const work = await worksStore.create({
+        title: workflowTitle,
+        mode: 'workflow',
+        source_path: '',
+        workflow_graph: { ...workflowGraph.value },
+      })
+      currentWork.value = work
+      editorOpenedFor.value = null
+      startPolling(work.id)
+    } catch (err) {
+      // 后端会在这里报「节点没选文件 / 文件不存在」等问题，别让按钮点了没反应。
+      ElMessage.error(err instanceof Error ? err.message : String(err))
+    }
     return
   }
+
+  if (!song.value) return
+  const title = song.value.name.replace(/\.[^.]+$/, '')
 
   const currentWorkflow = normalizeWorkflowForMode(workflow.value, mode.value)
   if (currentWorkflow !== workflow.value) workflow.value = currentWorkflow
@@ -3803,10 +3790,40 @@ onUnmounted(() => {
   justify-content: space-between;
   padding: 12px 18px;
 }
-.workflow-bar-left { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; min-width: 0; flex: 1; }
+.workflow-bar-left { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; min-width: 0; flex: 1 1 auto; }
 .workflow-bar-right { display: flex; align-items: center; gap: 12px; flex-shrink: 0; flex-wrap: nowrap; }
-.workflow-bar-right .wf-status,
 .workflow-bar-right .head-link { white-space: nowrap; flex-shrink: 0; }
+/* 顶栏状态：跟在「节点 · 连线」摘要后面的一小句，用小圆点表示状态，不做成胶囊。 */
+.wf-bar-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: min(560px, 52vw);
+  padding-left: 14px;
+  border-left: 1px solid var(--xb-border);
+  font-size: 12.5px;
+  color: var(--xb-muted);
+}
+.wf-bar-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+.wf-bar-state-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wf-bar-state.running { color: var(--xb-primary); }
+.wf-bar-state.done,
+.wf-bar-state.ready { color: #35d07f; }
+.wf-bar-state.failed { color: #f43f5e; }
+.wf-bar-state.blocked { color: #fbbf24; }
 /* 失败信息独占一行、自动换行，长错误文本不再撑破顶栏压住运行按钮。 */
 .wf-error-row {
   flex: 1 1 100%;
@@ -3825,29 +3842,6 @@ onUnmounted(() => {
 .wf-error-text { min-width: 0; color: #ffb4c0; word-break: break-word; overflow-wrap: anywhere; }
 .workflow-title h2 { font-size: 16px; }
 .workflow-bar .song-file { flex: 1; }
-.song-pick {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 220px;
-  padding: 9px 14px;
-  border: 1px dashed rgba(var(--xb-primary-rgb), 0.5);
-  border-radius: 9px;
-  background: rgba(var(--xb-primary-rgb), 0.05);
-  color: var(--xb-text);
-  font-size: 13px;
-  cursor: pointer;
-}
-.song-pick:hover, .song-pick.is-dragover {
-  border-color: var(--xb-primary);
-  background: rgba(var(--xb-primary-rgb), 0.12);
-}
-.song-pick-icon { font-size: 18px; color: var(--xb-primary); }
-.song-source-dropdown { flex: 1; min-width: 220px; display: flex; }
-.song-source-dropdown .song-pick { width: 100%; box-sizing: border-box; }
-.song-source-menu { max-height: 320px; overflow-y: auto; }
-.song-source-name { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workflow-summary {
   font-size: 12px;
   color: var(--xb-muted);
@@ -3893,11 +3887,6 @@ onUnmounted(() => {
   flex-shrink: 0;
   margin-left: 4px;
 }
-.wf-status { font-size: 13px; font-weight: 600; }
-.wf-status.running { color: var(--xb-primary); }
-.wf-status.done { color: #35d07f; }
-.wf-status.failed { color: #f43f5e; max-width: 340px; }
-
 /* 执行流程与日志 */
 .wf-runlog { display: flex; flex-direction: column; }
 .wf-runlog-status { margin-left: 10px; font-size: 12px; font-weight: 700; }

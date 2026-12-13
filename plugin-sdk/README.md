@@ -51,7 +51,9 @@ npm run validate   # 类型检查、完整构建、清单校验
 npm run pack       # 生成 .xbplugin
 ```
 
-Python/混合插件把固定版本依赖写入根目录 `requirements.txt`，并在清单中使用 `.python('plugin.py', { requirements: 'requirements.txt' })` 或 `.hybrid(...)`。`npm run pack` 会调用 Python 3.12，把依赖装入待发布包的 `vendor/`；用户安装插件时不会联网或运行 pip。可用 `XB_PLUGIN_BUILD_PYTHON` 指定打包解释器。
+Python/混合插件把固定版本依赖写入根目录 `requirements.txt`，并在清单中使用 `.python('plugin.py', { requirements: 'requirements.txt' })` 或 `.hybrid(...)`。新插件默认使用 `environment: 'isolated'`：打包只携带源码和依赖清单，用户安装时宿主为每个 Python/混合插件创建独立 venv、安装依赖并执行 `pip check`。依赖安装可能需要联网，卸载插件会同时删除其环境，不影响其他插件。
+
+需要兼容旧版宿主或发布离线包时，显式使用 `.python('plugin.py', { environment: 'bundled', requirements: 'requirements.txt' })`。此模式的 `npm run pack` 会调用 Python 3.12 把依赖装入 `vendor/`，可用 `XB_PLUGIN_BUILD_PYTHON` 指定打包解释器。旧清单未声明 `environment` 时，显式 `python.vendor` 或默认 `vendor/` 目录会让打包器与宿主使用 `bundled` 兼容模式，无需改写源清单。旧版含 `vendor/` 的插件包仍可运行，新版宿主也会为它们创建独立 venv。
 
 ## 定义插件清单
 
@@ -118,7 +120,8 @@ async function submit() {
 
 页面 Client 提供：
 
-- `host.getContext()`：当前插件、页面和主题；
+- `host.getContext()`：当前插件、页面、主题 ID 和白名单 `--xb-*` 主题变量；
+- `host.onThemeChange()`：订阅主题切换，返回取消订阅函数；
 - `host.runAction()`：运行清单动作或 Python 动作；
 - `host.createWork()`：使用强类型参数直接创建翻唱任务；
 - `host.assetData()` / `host.assetUrl()`：读取插件包内资源；
@@ -164,7 +167,7 @@ npm run pack
 
 iframe 使用 opaque origin。页面配置使用宿主存储；依赖同源、本地存储或复杂跨域请求的第三方播放器不要直接嵌套，妖狐播放器应通过 `host.openYaohuPlayer()` 打开。
 
-Python 插件会执行真实代码，并拥有当前用户权限。独立 Worker 只提供崩溃隔离，不是安全沙箱，只应启用可信来源。
+Python 插件会执行真实代码，并拥有当前用户权限。每个 Python/混合插件使用独立 Worker 和独立 venv，但它们只提供进程与依赖隔离，不是安全沙箱，只应安装和启用可信来源。`PluginContext.python_executable` 与 `PluginContext.environment_dir` 分别提供当前插件解释器和 venv 路径，插件启动 Python 子进程时应使用前者。
 安装和执行的当前硬限制：
 
 | 项目 | 限制 |

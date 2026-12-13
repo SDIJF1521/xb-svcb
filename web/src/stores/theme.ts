@@ -141,7 +141,7 @@ const TEMP_SKY_GARDEN_PALETTES: Array<Record<CustomThemeColorKey, string>> = [
   },
 ]
 
-const CUSTOM_CSS_VARS = [
+export const THEME_CSS_VARIABLES = [
   '--xb-bg',
   '--xb-bg-2',
   '--xb-bg-rgb',
@@ -275,7 +275,7 @@ function luminance(color: string): number {
 
 function clearCustomThemeVars() {
   if (typeof document === 'undefined') return
-  for (const name of CUSTOM_CSS_VARS) {
+  for (const name of THEME_CSS_VARIABLES) {
     document.documentElement.style.removeProperty(name)
   }
 }
@@ -396,7 +396,7 @@ function transitionOrigin(event?: MouseEvent) {
 
 function captureThemeVars(target: HTMLElement) {
   const styles = window.getComputedStyle(document.documentElement)
-  for (const name of CUSTOM_CSS_VARS) {
+  for (const name of THEME_CSS_VARIABLES) {
     const value = styles.getPropertyValue(name)
     if (value) target.style.setProperty(name, value)
   }

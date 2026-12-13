@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="color-scheme" content="dark light" />
+  <title>XB-SVCB</title>
+  <style>
+    /* ============================================================
+       启动动画与主界面共用同一个窗口。
+       配色通过 data-theme 与前端保持同一套语义变量：
+       brand（默认）/ cyber / anime / custom（自定义由脚本写入变量）。
+       ============================================================ */
+    :root,
+    html[data-theme='brand'] {
+      --xb-bg: #070711;
+      --xb-bg-2: #111022;
+      --xb-text: #f8f5ff;
+      --xb-muted: #a99cbd;
+      --xb-primary: #ff4faf;
+      --xb-primary-2: #9b5cff;
+      --xb-accent: #ff789c;
+      --xb-primary-rgb: 255, 79, 175;
+      --xb-secondary-rgb: 155, 92, 255;
+      --xb-accent-rgb: 255, 120, 156;
+      --xb-fill-rgb: 229, 218, 255;
+      --xb-border: rgba(255, 79, 175, 0.24);
+      --xb-grid-rgb: 255, 79, 175;
+      --xb-grid-opacity: 0.045;
+      --splash-title-mid: #ffffff;
+      --splash-glow-alpha: 0.24;
+    }
+
+    html[data-theme='cyber'] {
+      --xb-bg: #05060d;
+      --xb-bg-2: #080b16;
+      --xb-text: #e6f5ff;
+      --xb-muted: #7c93b8;
+      --xb-primary: #00f0ff;
+      --xb-primary-2: #2f6bff;
+      --xb-accent: #ff2e88;
+      --xb-primary-rgb: 0, 240, 255;
+      --xb-secondary-rgb: 47, 107, 255;
+      --xb-accent-rgb: 255, 46, 136;
+      --xb-fill-rgb: 255, 255, 255;
+      --xb-border: rgba(0, 240, 255, 0.16);
+      --xb-grid-rgb: 0, 240, 255;
+      --xb-grid-opacity: 0.06;
+      --splash-title-mid: #ffffff;
+      --splash-glow-alpha: 0.24;
+    }
+
+    html[data-theme='anime'] {
+      --xb-bg: #fdf3fb;
+      --xb-bg-2: #eef3ff;
+      --xb-text: #4a3a63;
+      --xb-muted: #a193bb;
+      --xb-primary: #5b9cff;
+      --xb-primary-2: #8a7bff;
+      --xb-accent: #ff84bd;
+      --xb-primary-rgb: 91, 156, 255;
+      --xb-secondary-rgb: 138, 123, 255;
+      --xb-accent-rgb: 255, 132, 189;
+      --xb-fill-rgb: 150, 150, 220;
+      --xb-border: rgba(126, 142, 232, 0.22);
+      --xb-grid-rgb: 150, 150, 220;
+      --xb-grid-opacity: 0.05;
+      --splash-title-mid: #4a3a63;
+      --splash-glow-alpha: 0.16;
+    }
+
+    /* 自定义主题兜底；实际颜色由脚本从 xb-custom-theme 读取后写入内联变量 */
+    html[data-theme='custom'] {
+      --xb-bg: #fbfcff;
+      --xb-bg-2: #eef7ff;
+      --xb-text: #223047;
+      --xb-muted: #71809a;
+      --xb-primary: #4f8cff;
+      --xb-primary-2: #2fc7a1;
+      --xb-accent: #ff7aa8;
+      --xb-primary-rgb: 79, 140, 255;
+      --xb-secondary-rgb: 47, 199, 161;
+      --xb-accent-rgb: 255, 122, 168;
+      --xb-fill-rgb: 34, 48, 71;
+      --xb-border: rgba(79, 140, 255, 0.22);
+      --xb-grid-rgb: 79, 140, 255;
+      --xb-grid-opacity: 0.045;
+      --splash-title-mid: #223047;
+      --splash-glow-alpha: 0.16;
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--xb-bg);
+      color: var(--xb-text);
+      font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    html[lang^='en'] body { font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif; }
+    html[lang^='ja'] body { font-family: "Yu Gothic UI", "Meiryo UI", Meiryo, system-ui, sans-serif; }
+
+    body {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* 自定义主题背景图片（可选） */
+    .custom-bg {
+      position: absolute;
+      inset: 0;
+      background-image: var(--splash-custom-image, none);
+      background-size: cover;
+      background-position: center;
+      opacity: var(--splash-custom-image-opacity, 0);
+    }
+
+    .custom-bg::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: var(--xb-bg);
+      opacity: var(--splash-image-overlay, 0.3);
+    }
+
+    /* 背景：主题色光晕 + 网格，铺满整个主窗口 */
+    .aurora {
+      position: absolute;
+      inset: -20%;
+      background:
+        radial-gradient(42% 52% at 28% 20%, rgba(var(--xb-primary-rgb), var(--splash-glow-alpha, 0.24)), transparent 70%),
+        radial-gradient(46% 56% at 78% 82%, rgba(var(--xb-accent-rgb), var(--splash-glow-alpha, 0.22)), transparent 72%),
+        radial-gradient(60% 70% at 50% 50%, transparent, var(--xb-bg) 78%);
+      filter: blur(8px);
+      animation: aurora-drift 9s ease-in-out infinite alternate;
+    }
+
+    .grid {
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(var(--xb-grid-rgb), var(--xb-grid-opacity)) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(var(--xb-grid-rgb), var(--xb-grid-opacity)) 1px, transparent 1px);
+      background-size: 34px 34px;
+      -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 0%, transparent 74%);
+      mask-image: radial-gradient(circle at 50% 50%, #000 0%, transparent 74%);
+      animation: grid-breathe 4.5s ease-in-out infinite;
+    }
+
+    main {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      transform: translateY(-1vh);
+    }
+
+    /* 品牌徽标 + 旋转光环 */
+    .badge {
+      position: relative;
+      width: clamp(132px, 20vmin, 196px);
+      height: clamp(132px, 20vmin, 196px);
+      display: grid;
+      place-items: center;
+      animation: badge-in 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    .badge::after {
+      content: "";
+      position: absolute;
+      inset: -14%;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(var(--xb-accent-rgb), 0.26), rgba(var(--xb-primary-rgb), 0.13) 48%, transparent 68%);
+      filter: blur(14px);
+      animation: glow-pulse 2.6s ease-in-out infinite;
+    }
+
+    .badge img {
+      position: relative;
+      z-index: 2;
+      width: 88%;
+      height: 88%;
+      border-radius: 50%;
+      object-fit: cover;
+      box-shadow: 0 0 0 1px rgba(var(--xb-primary-rgb), 0.35), 0 14px 40px rgba(0, 0, 0, 0.6);
+    }
+
+    html.theme-light .badge img {
+      box-shadow: 0 0 0 1px rgba(var(--xb-primary-rgb), 0.3), 0 14px 34px rgba(70, 90, 140, 0.18);
+    }
+
+    .orbit {
+      position: absolute;
+      inset: -7%;
+      border-radius: 50%;
+      background: conic-gradient(from 0deg, transparent 0 58%, var(--xb-primary) 76%, var(--xb-accent) 92%, transparent 100%);
+      -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px));
+      mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px));
+      animation: spin 2.4s linear infinite;
+    }
+
+    .orbit-b {
+      inset: -13%;
+      opacity: 0.5;
+      background: conic-gradient(from 180deg, transparent 0 66%, var(--xb-primary-2) 84%, transparent 100%);
+      animation: spin 4.6s linear infinite reverse;
+    }
+
+    h1 {
+      margin-top: clamp(20px, 3.4vmin, 34px);
+      font-size: clamp(30px, 4.6vmin, 46px);
+      font-weight: 800;
+      letter-spacing: 0.22em;
+      text-indent: 0.22em;
+      background: linear-gradient(92deg, var(--xb-primary), var(--splash-title-mid) 45%, var(--xb-accent));
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      animation: rise-in 0.6s ease-out 0.18s both;
+    }
+
+    .tagline {
+      margin-top: 10px;
+      font-size: clamp(11px, 1.35vmin, 14px);
+      letter-spacing: 0.36em;
+      text-indent: 0.36em;
+      color: color-mix(in srgb, var(--xb-text) 58%, transparent);
+      animation: rise-in 0.6s ease-out 0.28s both;
+    }
+
+    .loading {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin-top: clamp(22px, 3.6vmin, 34px);
+      font-size: clamp(12px, 1.5vmin, 15px);
+      color: color-mix(in srgb, var(--xb-text) 88%, transparent);
+      animation: rise-in 0.6s ease-out 0.38s both;
+    }
+
+    .dots { display: inline-flex; gap: 4px; }
+    .dots i {
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: var(--xb-primary);
+      box-shadow: 0 0 8px rgba(var(--xb-primary-rgb), 0.8);
+      animation: dot 1.2s ease-in-out infinite;
+    }
+    .dots i:nth-child(2) { animation-delay: 0.16s; }
+    .dots i:nth-child(3) { animation-delay: 0.32s; }
+
+    .bar {
+      position: relative;
+      width: clamp(240px, 30vmin, 360px);
+      height: 3px;
+      margin-top: 15px;
+      overflow: hidden;
+      border-radius: 999px;
+      background: rgba(var(--xb-fill-rgb), 0.16);
+      animation: rise-in 0.6s ease-out 0.42s both;
+    }
+
+    .bar i {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 42%;
+      height: 100%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, transparent, var(--xb-primary), var(--xb-accent), transparent);
+      box-shadow: 0 0 12px rgba(var(--xb-primary-rgb), 0.55);
+      animation: slide 1.5s ease-in-out infinite;
+    }
+
+    .hint {
+      margin-top: 14px;
+      font-size: clamp(10px, 1.25vmin, 12px);
+      letter-spacing: 0.06em;
+      color: color-mix(in srgb, var(--xb-muted) 78%, transparent);
+      animation: rise-in 0.6s ease-out 0.5s both;
+    }
+
+    html.theme-light .tagline { color: color-mix(in srgb, var(--xb-text) 66%, transparent); }
+    html.theme-light .hint { color: color-mix(in srgb, var(--xb-muted) 90%, transparent); }
+
+    /* 切换到主界面之前的淡出（由 Python 在导航前触发） */
+    main, .aurora, .grid { transition: opacity 0.22s ease, transform 0.22s ease; }
+    body.is-leaving main { opacity: 0; transform: translateY(-6px) scale(0.985); }
+    body.is-leaving .aurora, body.is-leaving .grid { opacity: 0; }
+
+    @keyframes aurora-drift {
+      from { transform: translate3d(-1.5%, -1%, 0) scale(1); }
+      to   { transform: translate3d(1.5%, 1.5%, 0) scale(1.06); }
+    }
+    @keyframes grid-breathe {
+      0%, 100% { opacity: 0.55; }
+      50%      { opacity: 0.95; }
+    }
+    @keyframes badge-in {
+      from { opacity: 0; transform: scale(0.82); }
+      to   { opacity: 1; transform: scale(1); }
+    }
+    @keyframes glow-pulse {
+      0%, 100% { opacity: 0.55; transform: scale(0.96); }
+      50%      { opacity: 1; transform: scale(1.06); }
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    @keyframes rise-in {
+      from { opacity: 0; transform: translateY(8px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes dot {
+      0%, 100% { opacity: 0.25; transform: translateY(0); }
+      40%      { opacity: 1; transform: translateY(-2px); }
+    }
+    @keyframes slide {
+      0%   { transform: translateX(-110%); }
+      55%  { transform: translateX(150%); }
+      100% { transform: translateX(150%); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+    }
+  </style>
+  <script>
+    /* 首帧前应用持久化主题与语言，避免启动时先闪一下默认配色/字体。 */
+    (function () {
+      var docEl = document.documentElement;
+      var THEMES = ['brand', 'cyber', 'anime', 'custom'];
+      var HEX = /^#[0-9a-f]{6}$/i;
+
+      function norm(value, fallback) {
+        return typeof value === 'string' && HEX.test(value) ? value : fallback;
+      }
+      function rgb(hex) {
+        var s = hex.slice(1);
+        return [parseInt(s.slice(0, 2), 16), parseInt(s.slice(2, 4), 16), parseInt(s.slice(4, 6), 16)];
+      }
+      function luminance(hex) {
+        var c = rgb(hex).map(function (v) {
+          var n = v / 255;
+          return n <= 0.03928 ? n / 12.92 : Math.pow((n + 0.055) / 1.055, 2.4);
+        });
+        return c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+      }
+
+      var theme = 'brand';
+      var custom = null;
+      var light = false;
+      try {
+        var stored = localStorage.getItem('xb-theme');
+        if (THEMES.indexOf(stored) >= 0) theme = stored;
+        if (theme === 'custom') custom = JSON.parse(localStorage.getItem('xb-custom-theme') || 'null');
+      } catch (e) { /* 首次运行或存储不可用：使用默认主题 */ }
+
+      var style = docEl.style;
+      if (theme === 'custom' && custom && typeof custom === 'object') {
+        var defaults = {
+          bg: '#fbfcff', text: '#223047', muted: '#71809a',
+          primary: '#4f8cff', primary2: '#2fc7a1', accent: '#ff7aa8', fill: '#223047',
+        };
+        var colors = {};
+        for (var key in defaults) colors[key] = norm(custom[key], defaults[key]);
+        light = luminance(colors.bg) > 0.5;
+        style.setProperty('--xb-bg', colors.bg);
+        style.setProperty('--xb-text', colors.text);
+        style.setProperty('--xb-muted', colors.muted);
+        style.setProperty('--xb-primary', colors.primary);
+        style.setProperty('--xb-primary-2', colors.primary2);
+        style.setProperty('--xb-accent', colors.accent);
+        style.setProperty('--xb-primary-rgb', rgb(colors.primary).join(', '));
+        style.setProperty('--xb-secondary-rgb', rgb(colors.primary2).join(', '));
+        style.setProperty('--xb-accent-rgb', rgb(colors.accent).join(', '));
+        style.setProperty('--xb-fill-rgb', rgb(colors.fill).join(', '));
+        style.setProperty('--xb-border', 'rgba(' + rgb(colors.primary).join(', ') + ', 0.22)');
+        style.setProperty('--xb-grid-rgb', rgb(colors.primary).join(', '));
+        style.setProperty('--xb-grid-opacity', light ? '0.045' : '0.06');
+        style.setProperty('--splash-title-mid', light ? colors.text : '#ffffff');
+        style.setProperty('--splash-glow-alpha', light ? '0.16' : '0.24');
+        if (
+          typeof custom.bgImage === 'string' &&
+          custom.bgImage.indexOf('data:image/') === 0 &&
+          custom.bgMediaType !== 'video'
+        ) {
+          var image = custom.bgImage.replace(/"/g, '%22');
+          style.setProperty('--splash-custom-image', 'url("' + image + '")');
+          style.setProperty('--splash-custom-image-opacity', '1');
+          var overlay = Math.min(1, Math.max(0, Number(custom.imageOverlay) || 0) / 100);
+          style.setProperty('--splash-image-overlay', String(overlay));
+        }
+      } else {
+        light = theme === 'anime';
+        style.setProperty('--splash-glow-alpha', light ? '0.16' : '0.24');
+      }
+
+      docEl.dataset.theme = theme;
+      if (light) docEl.classList.add('theme-light');
+
+      var TEXTS = {
+        'zh-CN': { tagline: 'AI 翻唱工作站', loading: '正在启动', hint: '正在准备音频引擎与本地服务…' },
+        'en-US': { tagline: 'AI Cover Workstation', loading: 'Starting', hint: 'Preparing the audio engine and local services…' },
+        'ja-JP': { tagline: 'AIカバースタジオ', loading: '起動中', hint: 'オーディオエンジンとローカルサービスを準備しています…' },
+      };
+      var locale = 'zh-CN';
+      try {
+        var saved = localStorage.getItem('xb-locale');
+        if (TEXTS[saved]) {
+          locale = saved;
+        } else {
+          var nav = (navigator.language || '').toLowerCase();
+          locale = nav.indexOf('ja') === 0 ? 'ja-JP' : nav.indexOf('en') === 0 ? 'en-US' : 'zh-CN';
+        }
+      } catch (e) { /* ignore */ }
+
+      docEl.lang = locale === 'en-US' ? 'en' : locale === 'ja-JP' ? 'ja' : 'zh-CN';
+      window.__splashLocale = locale;
+      window.__splashLight = light;
+    })();
+  </script>
+</head>
+<body>
+  <div class="custom-bg"></div>
+  <div class="aurora"></div>
+  <div class="grid"></div>
+  <main>
+    <div class="badge">
+      <span class="orbit"></span>
+      <span class="orbit orbit-b"></span>
+      <img src="./log.png" alt="XB-SVCB" />
+    </div>
+    <h1>XB-SVCB</h1>
+    <p class="tagline" data-i18n="tagline">AI 翻唱工作站</p>
+    <div class="loading">
+      <span data-i18n="loading">正在启动</span>
+      <span class="dots"><i></i><i></i><i></i></span>
+    </div>
+    <div class="bar"><i></i></div>
+    <p class="hint" data-i18n="hint">正在准备音频引擎与本地服务…</p>
+  </main>
+  <script>
+    (function () {
+      var TEXTS = {
+        'zh-CN': { tagline: 'AI 翻唱工作站', loading: '正在启动', hint: '正在准备音频引擎与本地服务…' },
+        'en-US': { tagline: 'AI Cover Workstation', loading: 'Starting', hint: 'Preparing the audio engine and local services…' },
+        'ja-JP': { tagline: 'AIカバースタジオ', loading: '起動中', hint: 'オーディオエンジンとローカルサービスを準備しています…' },
+      };
+      var locale = window.__splashLocale || 'zh-CN';
+      var text = TEXTS[locale] || TEXTS['zh-CN'];
+      var nodes = document.querySelectorAll('[data-i18n]');
+      for (var i = 0; i < nodes.length; i++) {
+        var key = nodes[i].getAttribute('data-i18n');
+        if (text[key]) nodes[i].textContent = text[key];
+      }
+
+      /* 把主题同步到原生窗口标题栏（由 BootBridge 处理），并上报界面语言。 */
+      var light = !!window.__splashLight;
+      var synced = false;
+      function syncChrome() {
+        if (synced) return true;
+        try {
+          var api = window.pywebview && window.pywebview.api;
+          if (api && typeof api.sync_startup === 'function') {
+            var promise = api.sync_startup(light ? 'anime' : 'cyber', locale);
+            if (promise && typeof promise.catch === 'function') promise.catch(function () {});
+            synced = true;
+            return true;
+          }
+        } catch (e) { /* 原生主题同步失败不影响启动 */ }
+        return false;
+      }
+      if (!syncChrome()) {
+        window.addEventListener('pywebviewready', syncChrome);
+        setTimeout(syncChrome, 250);
+        setTimeout(syncChrome, 800);
+      }
+    })();
+  </script>
+</body>
+</html>

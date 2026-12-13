@@ -39,6 +39,9 @@ from domain.workflow_graph import validate_graph
 from .ports import PymssGateway, SettingsRepository, WorkflowHubGateway
 from .work_service import WorkService
 
+# 传输中心只保留最近这么多条已结束任务，避免任务列表随使用时长无限增长。
+_MAX_FINISHED_JOBS = 40
+
 
 class WorkflowHubService:
     """工作流商城：上传 / 搜索 / 预览 / 下载 + PyMSS 依赖同步。"""
@@ -112,6 +115,20 @@ class WorkflowHubService:
             job = self._jobs.get(key) or {"key": key}
             job.update(fields)
             self._jobs[key] = job
+            self._prune_finished_jobs_locked()
+
+    def _prune_finished_jobs_locked(self) -> None:
+        """已结束任务只保留最近 N 条（调用方已持有 ``_progress_lock``）。"""
+        finished = [
+            job for job in self._jobs.values() if job.get("status") != "running"
+        ]
+        if len(finished) <= _MAX_FINISHED_JOBS:
+            return
+        finished.sort(key=lambda item: str(item.get("created_at") or ""))
+        for job in finished[: len(finished) - _MAX_FINISHED_JOBS]:
+            key = str(job.get("key") or "")
+            self._jobs.pop(key, None)
+            self._progress.pop(key, None)
 
     def _finish_job(self, key: str, ok: bool, res: Any) -> None:
         error = None

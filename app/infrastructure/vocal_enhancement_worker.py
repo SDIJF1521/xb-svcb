@@ -1692,6 +1692,7 @@ def _audio_profile_array(
             "spectral_centroid_hz": 0.0,
             "high_band_ratio": 0.0,
             "median_f0_hz": 0.0,
+            "min_f0_hz": 0.0,
             "p95_f0_hz": 0.0,
             "max_f0_hz": 0.0,
             "high_frequency": False,
@@ -1774,6 +1775,7 @@ def _audio_profile_array(
             voiced_values.append(float(band_frequencies[int(strong[0])]))
     voiced_f0 = np.asarray(voiced_values, dtype=np.float32)
     median_f0 = float(np.median(voiced_f0)) if len(voiced_f0) else 0.0
+    min_f0 = float(np.min(voiced_f0)) if len(voiced_f0) else 0.0
     p95_f0 = float(np.percentile(voiced_f0, 95)) if len(voiced_f0) else 0.0
     max_f0 = float(np.percentile(voiced_f0, 99.5)) if len(voiced_f0) else 0.0
     high_pitch = p95_f0 >= 700.0 or max_f0 >= 880.0
@@ -1800,6 +1802,7 @@ def _audio_profile_array(
         "spectral_centroid_hz": centroid,
         "high_band_ratio": float(high_ratio),
         "median_f0_hz": median_f0,
+        "min_f0_hz": min_f0,
         "p95_f0_hz": p95_f0,
         "max_f0_hz": max_f0,
         "high_frequency": bool(high_frequency),

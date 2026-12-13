@@ -2,20 +2,29 @@
 
 # System Architecture
 
-XB-SVCB is a local-first desktop application. The frontend handles interaction and state display, Python orchestrates application logic, and heavy models and audio tools run in isolated workers.
+XB-SVCB is a local-first desktop application. The frontend handles interaction and state display, Python orchestrates application logic, and heavy models and audio tools run in isolated workers, subprocesses, or a native process.
 
 ## Overall Structure
 
-    Desktop user -> pywebview + Vue 3 -> API facade -> Application services
-    External client -> FastAPI ----------------------> API facade
-                                                           |
-                                              Serial inference queue / local data
-                                                           |
-                                  UVR -> EngineRegistry -> Model worker -> FFmpeg
-                                                           |
-                                                   Offline model assets
+    Entry
+      Desktop user ──▶ pywebview + Vue 3 ──▶ Bridge API
+      External client ──▶ FastAPI (optional, reuses the same Api)
+            │
+            ▼
+    Use cases: app/application (depends only on ports declared in application/ports.py)
+      works / conversion / models · editor / rendering · AI editing assistant · real-time cover · hub / plugins / media
+            │                    │                      │
+            ▼                    ▼                      ▼
+    Runtime (separate interpreters, subprocesses, or a native process)
+      serial inference queue → EngineRegistry → model workers x4 (So-VITS-SVC / RVC / SeedVC / DDSP)
+      separation worker (UVR / PyMSS, may stay resident) · enhancement and pitch worker · FFmpeg (mixing / transcoding / waveform)
+      plugin runtime (restricted iframe + Python worker) · JUCE VST3 Host (native process)
+            │
+            ▼
+    Data and assets
+      .xb_svcb user data · assets/models offline models · engines/ sources · runtimes/ interpreters · runtime.json
 
-Open the [annotated system architecture diagram](../archify/xb-svcb-system.architecture.html) for the complete layout and explanatory cards.
+Open the [annotated system architecture diagram](../archify/xb-svcb-system.architecture.html) for the complete layout and explanatory cards, or the [startup and inference sequence diagram](../archify/xb-svcb-startup-inference.sequence.html).
 
 ## Connections
 
@@ -23,16 +32,19 @@ Open the [annotated system architecture diagram](../archify/xb-svcb-system.archi
 | --- | --- |
 | Desktop user -> pywebview + Vue | Select audio, models, devices, and inference parameters, and view task state. |
 | External client -> FastAPI | Upload audio, create tasks, query progress, and download results over HTTP. The service is disabled by default. |
-| Vue -> API facade | The frontend calls Python methods through `window.pywebview.api`. |
-| FastAPI -> API facade | The HTTP layer reuses the desktop bridge API instead of duplicating business rules. |
-| API facade -> Application services | Dispatch UI or HTTP requests to work, model, conversion, editor, and other use-case services. |
-| Application services -> Serial inference queue | Create and queue tasks while controlling peak GPU memory and task state. |
+| Vue -> Bridge API | The frontend calls Python methods through `window.pywebview.api`. |
+| FastAPI -> Bridge API | The HTTP layer reuses the same `Api` as the desktop bridge instead of duplicating business rules. |
+| Bridge API -> use cases | Dispatch UI or HTTP requests to works, conversion, models, editor, AI editing, real-time, hub, and plugin services. |
+| Use cases -> serial inference queue | Normal jobs and editor re-inference share one queue to bound peak GPU memory and task state. |
 | Serial inference queue -> EngineRegistry | Select the So-VITS-SVC, RVC, SeedVC, or DDSP-SVC adapter from the model's `framework`. |
-| Application services -> UVR worker | Run vocal/accompaniment separation, dereverb, and other preprocessing. |
-| EngineRegistry -> Model worker | Start or reuse an isolated worker. Checkpoints are loaded inside the worker. |
-| Model worker -> Offline model assets | Read the main model, base models, F0 model, vocoder, and framework configuration. |
-| Application services -> Vocal enhancement | Optionally repair, align, tune, and master vocals according to task settings. |
-| Model worker -> FFmpeg | Indicates that inference output enters post-processing and final mixing; application services make the actual FFmpeg calls. |
+| EngineRegistry -> model worker | Start or reuse an isolated worker. Checkpoints are loaded inside the worker. |
+| Use cases -> separation worker | Vocal/accompaniment separation and dereverb; stays resident in real-time mode. |
+| Use cases -> enhancement and pitch worker | Vocal enhancement, F0, high-note, and MIDI pitch processing according to task settings. |
+| Use cases -> FFmpeg | Normalization, LUFS balancing, mixing, transcoding, waveform generation, and export. |
+| Use cases -> plugin runtime / VST3 host | Plugin pages run in a restricted iframe and Python actions in a worker; VST3 effects load through the native host process. |
+| AI assistant -> AI Gateway | `AiGateway` calls OpenAI-compatible / Anthropic / Gemini endpoints and only produces domain commands, never direct file edits. |
+| Model worker -> offline model assets | Read the main model, base models, F0 model, vocoder, and framework configuration, and resolve the interpreter from `runtime.json`. |
+| Use cases -> local user data | Store model records, works, editor projects, plugin data, settings, logs, and caches. |
 
 ## Layering Contract
 
@@ -61,15 +73,15 @@ The composition root: creates the infrastructure adapters and repositories, inje
 
 ### `app/application/`
 
-Use-case and orchestration layer. It contains services for models, the workflow store (`workflow_hub_service` handles paginated search, preview, upload, download and PyMSS dependency sync), works, music sources, audio editing, real-time conversion, plugins, and conversion tasks. Normal inference tasks enter the serial queue in `conversion_service.py`.
+Use-case and orchestration layer. It contains services for models, the workflow store (`workflow_hub_service` handles paginated search, preview, upload, download and PyMSS dependency sync), works, music sources, audio editing (`audio_editor_service` for projects, clips and plugin sessions; `editor_render_service` for rendering and waveforms), the AI editing assistant (`ai_editor_service` for connections, quota, sessions and the tool loop), media preview/export, drag-and-drop audio import, theme media, data-directory maintenance, real-time conversion, plugins, and conversion tasks. Normal inference tasks enter the serial queue in `conversion_service.py`.
 
 ### `app/domain/`
 
-Contains domain objects and enums for editor projects, tasks, and models, plus workflow-store manifest rules (`workflow_manifest.py`), with minimal dependency on pywebview, FastAPI, or concrete AI frameworks.
+Contains domain objects and enums for editor projects, tasks, and models, plus workflow-store manifest rules (`workflow_manifest.py`), the AI provider catalog, and the editor commands the assistant may call (`ai_providers.py`, `ai_editor_commands.py`), with minimal dependency on pywebview, FastAPI, or concrete AI frameworks.
 
 ### `app/infrastructure/`
 
-Implements file storage, paths, FFmpeg, system audio, UVR, F0, engine adapters, and workers. `svc_engine.py`, `rvc_engine.py`, `seedvc_engine.py`, and `ddsp_engine.py` are the framework adapter entry points. The RVC adapter loads the vendored official inference stack in `engines/rvc` instead of the third-party `rvc-python` package. ModelScope search, manifest reading and subprocess uploads for the workflow store live in `workflow_hub_client.py`, which implements the `WorkflowHubGateway` port.
+Implements file storage, paths, FFmpeg, system audio, UVR, F0, engine adapters, and workers. `svc_engine.py`, `rvc_engine.py`, `seedvc_engine.py`, and `ddsp_engine.py` are the framework adapter entry points. The RVC adapter loads the vendored official inference stack in `engines/rvc` instead of the third-party `rvc-python` package. ModelScope search, manifest reading and subprocess uploads for the workflow store live in `workflow_hub_client.py`, which implements the `WorkflowHubGateway` port; provider wire protocols and balance parsing live in `ai_gateway.py`, API-key protection in `secret_codec.py`, and the VST3 host in `juce_vst3_host.py`.
 
 ### `web/`
 

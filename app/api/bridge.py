@@ -21,6 +21,7 @@ from typing import Any, Callable, cast
 import config
 from api import dialog_text
 from application import (
+    AiEditorService,
     AudioEditorService,
     AudioImportService,
     DataMaintenanceService,
@@ -34,6 +35,7 @@ from application import (
     ThemeMediaService,
     WorkService,
     WorkflowHubService,
+    WorkflowPluginService,
 )
 from application.ports import (
     ItemRepository,
@@ -62,6 +64,7 @@ class Api:
         hub: ModelHubService,
         workflow_hub: WorkflowHubService,
         editor: AudioEditorService,
+        ai_editor: AiEditorService,
         models_repo: ItemRepository,
         works_repo: ItemRepository,
         editor_repo: ItemRepository,
@@ -75,6 +78,7 @@ class Api:
         data_maintenance: DataMaintenanceService,
         cleanup_temp: Callable[[], Any] | None = None,
         window_theme: Callable[[str, str], bool] | None = None,
+        workflow_plugin: WorkflowPluginService | None = None,
     ) -> None:
         self._system = system
         self._models = models
@@ -83,6 +87,7 @@ class Api:
         self._hub = hub
         self._workflow_hub = workflow_hub
         self._editor = editor
+        self._ai_editor = ai_editor
         self._models_repo = models_repo
         self._works_repo = works_repo
         self._editor_repo = editor_repo
@@ -94,10 +99,14 @@ class Api:
         self._audio_import = audio_import
         self._pymss = pymss
         self._data_maintenance = data_maintenance
+        # 工作流 VST3 节点的插件窗口（原生 GUI 调参）；组合根可注入共享实现。
+        self._workflow_plugin = workflow_plugin or WorkflowPluginService()
         # 进程级清理与原生窗口主题由组合根注入，表现层不直接依赖基础设施。
         self._cleanup_temp = cleanup_temp or (lambda: None)
         self._apply_window_theme_callable = window_theme or (lambda _title, _theme: False)
         self._window = None
+        # 前端切换界面语言时通知桌面壳（托盘菜单等原生 UI 需要同步翻译）。
+        self._ui_locale_listener: Callable[[str], None] | None = None
         # FastAPI 默认关闭。这里只创建控制器，不监听端口；必须由用户在界面手动启动。
         from .http_server import HttpApiServer
 
@@ -116,6 +125,23 @@ class Api:
         editor = getattr(self, "_editor", None)
         if editor is not None:
             editor.set_ui_locale(_UI_LOCALE)
+        listener = getattr(self, "_ui_locale_listener", None)
+        if listener is not None:
+            try:
+                listener(_UI_LOCALE)
+            except Exception:  # noqa: BLE001 - 原生 UI 同步失败不影响前端
+                pass
+        return True
+
+    def get_ui_locale(self) -> str:
+        """当前界面语言（供桌面壳初始化原生 UI 文案）。"""
+        return _UI_LOCALE
+
+    def set_ui_locale_listener(
+        self, listener: Callable[[str], None] | None
+    ) -> bool:
+        """由桌面入口注入界面语言变化回调。"""
+        self._ui_locale_listener = listener
         return True
 
     def get_system_status(self) -> dict[str, Any]:
@@ -144,6 +170,13 @@ class Api:
 
     def start_http_api(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         return self._http_api.start(payload or {})
+
+    def set_http_api_state_listener(
+        self, listener: Callable[[bool], None] | None
+    ) -> bool:
+        """由桌面入口注入 API 服务启停回调（用于切换托盘模式）。"""
+        self._http_api.set_state_listener(listener)
+        return True
 
     def stop_http_api(self) -> dict[str, Any]:
         return self._http_api.stop()
@@ -241,9 +274,15 @@ class Api:
     def apply_window_theme(self, theme: str) -> bool:
         """让原生窗口标题栏/边框跟随前端主题（cyber / anime）。
 
-        前端在挂载及切换主题时调用；非 Windows 平台静默返回 False。
+        前端在挂载及切换主题时调用；同时记住最近一次的原生窗口主题，
+        供下次启动在页面加载前就给标题栏和窗口底色上色。非 Windows 平台静默返回 False。
         """
         name = theme if theme in ("cyber", "anime") else "cyber"
+        try:
+            if self._settings.get("window_theme") != name:
+                self._settings.set("window_theme", name)
+        except Exception:  # noqa: BLE001 - 记忆失败不影响主题切换
+            pass
         return self._apply_window_theme_callable(config.APP_TITLE, name)
 
     def pick_theme_media_file(self) -> dict[str, Any]:
@@ -519,6 +558,8 @@ class Api:
         jobs.extend(self._music.download_jobs())
         # 工作流商城的上传 / 下载（含 PyMSS 依赖同步）也统一展示。
         jobs.extend(self._workflow_hub.list_jobs())
+        # 插件商城的插件包下载：下载进度与其它传输任务一致展示。
+        jobs.extend(self._plugins.download_jobs())
         return jobs
 
     def hub_clear_job(self, key: str) -> bool:
@@ -529,6 +570,8 @@ class Api:
             return self._music.clear_download_job(key)
         if str(key or "").startswith(("wfdl:", "wful:")):
             return self._workflow_hub.clear_job(key)
+        if str(key or "").startswith("plugin:"):
+            return self._plugins.clear_download_job(key)
         return self._hub.clear_job(key or "")
 
     # ---- 工作流商城（ModelScope 魔搭社区）----
@@ -720,6 +763,16 @@ class Api:
     def install_plugin_from_market(self, url: str) -> dict[str, Any]:
         return self._plugins.install_from_market(url)
 
+    def start_plugin_market_install(
+        self, url: str, title: str = ""
+    ) -> dict[str, Any]:
+        """后台下载并安装商城插件，立即返回任务 key（进度走传输中心）。"""
+        return self._plugins.start_market_install(url, title)
+
+    def plugin_download_progress(self, key: str) -> dict[str, Any]:
+        """轮询插件包下载进度。key 形如 'plugin:xxxx'。"""
+        return self._plugins.download_progress(key)
+
     def uninstall_plugin(self, plugin_id: str) -> bool:
         return self._plugins.uninstall(plugin_id)
 
@@ -823,6 +876,24 @@ class Api:
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "path": str(path), "graph": graph}
+
+    # ---- 工作流 VST3 节点：打开插件原生界面调参 ----
+    def get_workflow_plugin_status(self) -> dict[str, Any]:
+        return self._workflow_plugin.status()
+
+    def open_workflow_plugin_window(
+        self,
+        params: dict[str, Any],
+        parent_window: str = "",
+    ) -> dict[str, Any]:
+        """按节点的插件参数打开插件自带界面；关闭后回读参数与状态。"""
+        return self._workflow_plugin.open_window(params or {}, parent_window)
+
+    def sync_workflow_plugin_window(self, session_id: str) -> dict[str, Any]:
+        return self._workflow_plugin.sync_window(session_id or "")
+
+    def close_workflow_plugin_window(self, session_id: str) -> dict[str, Any]:
+        return self._workflow_plugin.close_window(session_id or "")
 
     def retry_work(self, work_id: str) -> bool:
         return self._works.retry(work_id)
@@ -999,6 +1070,53 @@ class Api:
         return self._reveal(Path(path))
 
     # ---- 音频编辑器 ----
+    # ---- AI 音频编辑助手 ----
+    def get_ai_editor_status(self) -> dict[str, Any]:
+        return self._ai_editor.status()
+
+    def save_ai_connection(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._ai_editor.save_connection(payload or {})
+
+    def delete_ai_connection(self, connection_id: str) -> dict[str, Any]:
+        return self._ai_editor.delete_connection(connection_id)
+
+    def set_active_ai_connection(self, connection_id: str, model: str = "") -> dict[str, Any]:
+        return self._ai_editor.set_active(connection_id, model)
+
+    def list_ai_models(self, connection_id: str = "", payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._ai_editor.list_models(connection_id, payload or {})
+
+    def test_ai_connection(self, connection_id: str = "", payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._ai_editor.test_connection(connection_id, payload or {})
+
+    def refresh_ai_quota(self, connection_id: str = "") -> dict[str, Any]:
+        return self._ai_editor.refresh_quota(connection_id)
+
+    def ai_editor_chat(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        data = payload if isinstance(payload, dict) else {}
+        return self._ai_editor.chat(
+            str(data.get("project_id") or ""),
+            str(data.get("message") or ""),
+            session_id=str(data.get("session_id") or ""),
+            context=data.get("context"),
+            connection_id=str(data.get("connection_id") or ""),
+            model=str(data.get("model") or ""),
+            turn_id=str(data.get("turn_id") or ""),
+            reasoning_effort=str(data.get("reasoning_effort") or ""),
+        )
+
+    def get_ai_chat_progress(self, turn_id: str = "") -> dict[str, Any] | None:
+        return self._ai_editor.progress(turn_id)
+
+    def get_ai_chat_history(self, project_id: str = "", session_id: str = "") -> dict[str, Any]:
+        return self._ai_editor.chat_history(project_id, session_id)
+
+    def reset_ai_chat(self, project_id: str = "", session_id: str = "") -> dict[str, Any]:
+        return self._ai_editor.reset_chat(session_id, project_id)
+
+    def cancel_ai_chat(self, session_id: str) -> dict[str, Any]:
+        return self._ai_editor.cancel(session_id)
+
     def list_editor_projects(self) -> list[dict[str, Any]]:
         return self._editor.list()
 
@@ -1165,6 +1283,10 @@ class Api:
         path = self._editor.render(project_id, fmt)
         return str(path) if path else ""
 
+    def clear_editor_cache(self) -> dict[str, Any]:
+        """清空编辑器渲染/波形缓存（工程与源音频不受影响）。"""
+        return self._editor.clear_cache()
+
     def import_editor_project_to_works(
         self, project_id: str, fmt: str = "wav"
     ) -> dict[str, Any]:
@@ -1299,6 +1421,27 @@ class Api:
             project_id,
             track_id,
             clip_id,
+            model_id,
+            params or {},
+            enhance or {},
+            locale or _UI_LOCALE,
+        )
+
+    def rerun_editor_scope(
+        self,
+        project_id: str,
+        scope: str,
+        target_id: str,
+        model_id: str,
+        params: dict[str, Any] | None = None,
+        enhance: dict[str, Any] | None = None,
+        locale: str = "",
+    ) -> dict[str, Any]:
+        """按音轨/角色批量重推理；片段间的空白与静音片段自动跳过。"""
+        return self._editor.rerun_scope(
+            project_id,
+            scope,
+            target_id,
             model_id,
             params or {},
             enhance or {},

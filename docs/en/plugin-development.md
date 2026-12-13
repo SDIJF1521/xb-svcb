@@ -76,7 +76,7 @@ Use page host storage for ordinary JSON preferences. Python reads packaged resou
 
 Static `.beforeCreate()` fills missing inference defaults. Python `before_create` handles conditional/full payload changes and must preserve unknown fields and remain idempotent. It runs for UI, HTTP, and plugin-created tasks.
 
-Pin non-standard Python 3.12 dependencies in `requirements.txt`; packaging places them in `vendor/`. The host never installs them online. Audit licenses and compiled-wheel support.
+Pin non-standard Python 3.12 dependencies in `requirements.txt`. By default, installation creates a dedicated venv for this plugin and installs its requirements, possibly using the network; packaging does not run pip. Explicit `bundled` mode retains legacy `vendor/` packaging for offline use and older hosts. Uninstall deletes this plugin's code, data, and environment. Virtual environments isolate dependencies, not permissions. Audit licenses and compiled-wheel support.
 
 ## Security and Runtime Limits
 
@@ -85,10 +85,11 @@ Pin non-standard Python 3.12 dependencies in `requirements.txt`; packaging place
 - Permissions are declarations, not OS enforcement.
 - Pages cannot access parent DOM, internal bridge, arbitrary local paths, or reliable same-origin storage.
 - Python code can access user resources permitted by the OS; enable only trusted sources.
-- Marketplace downloads are GitHub HTTPS only and provide no signatures, hash enforcement, compatibility resolution, dependencies, or automatic upgrades.
+- Marketplace downloads are GitHub HTTPS (or an approved mirror) only and provide no signatures, hash enforcement, compatibility resolution, dependencies, or automatic upgrades.
+- The Plugin Center defaults to `https://raw.githubusercontent.com/SDIJF1521/xb-svcb-mall-index/master/market.json`, accepts a custom index URL, and retries index/bundle downloads through mirrors (direct → mirror prefix → jsDelivr) because GitHub DNS is unreliable on some networks. Mirrors only change the transport path; the content still comes from the same GitHub URL.
 
 ## Acceptance and Troubleshooting
 
 Validation does not prove entry files, Python imports, handler registration, package size, or task rules. Inspect the archive, install it in a real host, enable both switches, exercise every action and error path, and create a real short task. Test same-ID replacement and data preservation as well as uninstall deletion.
 
-For failures, check manifest/runtime and IDs, entry paths, final package contents, handler mapping, Python 3.12 imports and `vendor/`, JSON-serializable returns, `save_config()`, hook return, timeout, Plugin Center output, and application logs. See [Testing and Debugging](plugins/testing.md) for executable patterns.
+For failures, check manifest/runtime and IDs, entry paths, final package contents, handler mapping, Python 3.12 requirements/environment setup and compatibility `vendor/`, JSON-serializable returns, `save_config()`, hook return, timeout, Plugin Center output, and application logs. See [Testing and Debugging](plugins/testing.md) for executable patterns.

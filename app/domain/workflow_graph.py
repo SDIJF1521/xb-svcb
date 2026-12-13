@@ -1,4 +1,4 @@
-"""自定义翻唱工作流：节点图模型与校验（领域层）。
+"""自定义工作流：节点图模型与校验（领域层）。
 
 工作流是一张有向无环图（DAG）。每个节点是一个音频处理步骤，
 端口按 ``type`` 决定输入/输出。前端拖拽连线画布产出的 JSON 结构：
@@ -22,6 +22,19 @@
 
 ``blend``（人声合唱叠加）、``merge``（多轨混合）、``concat``（顺序拼接）与
 ``output``（保存）的输入端口允许多条连线；其余端口默认单输入。
+
+两条硬性结构约定：
+
+* **保存节点唯一**：一个工作流只能有且仅有一个 ``output``。多路成品通过把多条
+  连线接入同一个保存节点表达，而不是并列多个保存节点。
+* **起点节点兜底**：``input``（翻唱源歌曲）不是必需的。工作流只需要「至少有一个
+  能凭空产出音频的起点节点」。当前 ``SOURCE_NODE_TYPES`` 里只有 ``input``，未来
+  接入 SVS（歌词 / 乐谱 → 人声）等生成式模型时，把它的节点类型加进该元组即可——
+  校验、执行与前端判定都以这个元组为准，不必再改判定逻辑。
+
+``input`` 可以有多个（人声 / 伴奏分别给、男女声各一段等），**源文件挂在节点自己的
+``params.source_path`` 上**（画布在节点里选文件），而不是靠任务级别的单一源歌曲。
+分享（导出 / 上传商城）时用 :func:`strip_local_sources` 抹掉这些本地路径。
 """
 
 from __future__ import annotations
@@ -48,7 +61,10 @@ NODE_TYPES: dict[str, dict[str, Any]] = {
     "repair": {"inputs": ["audio"], "outputs": ["audio"], "multi_inputs": set()},
     "convert": {"inputs": ["audio"], "outputs": ["audio"], "multi_inputs": set()},
     "blend": {"inputs": ["audio"], "outputs": ["audio"], "multi_inputs": {"audio"}},
-    "enhance": {"inputs": ["audio"], "outputs": ["audio"], "multi_inputs": set()},
+    # 歌声增强：audio 是待增强的人声，reference（可选）是「照谁修」的参考人声。
+    # 接入参考后高级层才有宽带频谱匹配 / 真实细节保护，自然修音与对齐也才有目标；
+    # 不接就沿用原来的「无参考」高级层，旧工作流行为不变。
+    "enhance": {"inputs": ["audio", "reference"], "outputs": ["audio"], "multi_inputs": set()},
     "mix": {"inputs": ["vocals", "instrumental"], "outputs": ["audio"], "multi_inputs": set()},
     # 通用多轨混合：任意多路音频求和（男女声合并 + 伴奏等），不做去相关/微失谐。
     "merge": {"inputs": ["audio"], "outputs": ["audio"], "multi_inputs": {"audio"}},
@@ -56,14 +72,54 @@ NODE_TYPES: dict[str, dict[str, Any]] = {
     "concat": {"inputs": ["audio"], "outputs": ["audio"], "multi_inputs": {"audio"}},
     # 音频效果器：effect 参数选择具体效果（EQ / 压缩 / 混响 / 降噪等）。
     "effect": {"inputs": ["audio"], "outputs": ["audio"], "multi_inputs": set()},
+    # VST3 插件：用本机安装的第三方效果器离线处理。参数挂在节点 params 上
+    # （path / plugin_name / parameters，0~1 归一化），由 JUCE VST3 Host 渲染。
+    "vst3": {"inputs": ["audio"], "outputs": ["audio"], "multi_inputs": set()},
     "trim": {"inputs": ["audio"], "outputs": ["audio"], "multi_inputs": set()},
     "fade": {"inputs": ["audio"], "outputs": ["audio"], "multi_inputs": set()},
     "pitch": {"inputs": ["audio"], "outputs": ["audio"], "multi_inputs": set()},
     "stretch": {"inputs": ["audio"], "outputs": ["audio"], "multi_inputs": set()},
     "normalize": {"inputs": ["audio"], "outputs": ["audio"], "multi_inputs": set()},
-    # 保存节点允许多路音轨接入（可同时保存人声/伴奏/混音等），也允许多个保存节点并存。
+    # 保存节点允许多路音轨接入（可同时保存人声/伴奏/混音等）；
+    # 但一个工作流只允许有这一个保存节点（见 validate_graph）。
     "output": {"inputs": ["audio"], "outputs": [], "multi_inputs": {"audio"}},
 }
+
+# 起点节点：不需要上游音频就能产出音轨的节点。
+#   目前只有「输入音频」（翻唱源歌曲）。未来接入 SVS（歌词 / 乐谱 → 人声）等
+#   生成式模型时，把新的节点类型追加到这里，保存、运行校验与前端判定会自动放宽，
+#   不必再改 ``validate_graph`` 与画布逻辑。
+SOURCE_NODE_TYPES: tuple[str, ...] = ("input",)
+
+
+def is_source_node(node_type: str) -> bool:
+    """该节点类型能否作为工作流起点（无上游输入即可产出音频）。"""
+    return str(node_type or "") in SOURCE_NODE_TYPES
+
+
+# 起点节点上属于「本机」的参数：分享出去的图要抹掉，别人拿到也没意义。
+LOCAL_SOURCE_PARAMS: tuple[str, ...] = ("source_path", "source_name")
+
+
+def strip_local_sources(graph: dict[str, Any]) -> dict[str, Any]:
+    """复制一份图，清掉起点节点上的本地音频路径（导出 / 上传商城前调用）。
+
+    绝对路径对别人没有意义，也会泄漏作者本机的目录结构；导入方在节点里重新
+    选择自己的文件即可。
+    """
+    nodes: list[dict[str, Any]] = []
+    for node in graph.get("nodes") or []:
+        if not isinstance(node, dict):
+            continue
+        item = dict(node)
+        if is_source_node(str(item.get("type") or "")):
+            params = dict(item.get("params") or {})
+            for key in LOCAL_SOURCE_PARAMS:
+                params.pop(key, None)
+            item["params"] = params
+        nodes.append(item)
+    return {**graph, "nodes": nodes}
+
 
 # 端口中文名（节点卡片、运行日志与报错提示共用）。
 PORT_LABELS: dict[str, str] = {
@@ -71,6 +127,7 @@ PORT_LABELS: dict[str, str] = {
     "vocals": "人声",
     "instrumental": "伴奏",
     "other": "其他音轨",
+    "reference": "参考人声",
 }
 
 # 音轨名与这些通用端口同名时直接占用通用端口，旧工作流的连线可无缝继续使用。
@@ -125,6 +182,7 @@ NODE_LABELS: dict[str, str] = {
     "merge": "多轨混合",
     "concat": "顺序拼接",
     "effect": "音频效果",
+    "vst3": "VST3 插件",
     "trim": "裁剪片段",
     "fade": "淡入淡出",
     "pitch": "变调",
@@ -135,23 +193,24 @@ NODE_LABELS: dict[str, str] = {
 
 # 节点中文说明（前端画布节点卡片的副标题）。
 NODE_DESCRIPTIONS: dict[str, str] = {
-    "input": "整首歌曲源音频（翻唱入口）",
+    "input": "源音频素材（翻唱入口，可省略）",
     "separate": "UVR / PyMSS 分离出人声与伴奏",
     "dereverb": "去除人声混响 / 回声净化",
     "repair": "DeepFilterNet3 修复分离伪影",
     "convert": "按所选模型进行歌声转换推理",
     "blend": "多路转换人声叠加为合唱",
-    "enhance": "AI 自然修音 / 音色美化",
+    "enhance": "AI 自然修音 / 音色美化（可接参考人声）",
     "mix": "转换人声与伴奏重新混音",
     "merge": "多路音频叠加合并（男声 + 女声 + 伴奏等）",
     "concat": "多段音频按顺序拼接为完整音频",
     "effect": "EQ / 压缩 / 混响 / 降噪等效果处理",
+    "vst3": "用本机 VST3 效果器处理（如 Pro-Q、Waves 等）",
     "trim": "截取音频的起止时间段，可加淡变",
     "fade": "音频首尾音量淡入淡出",
     "pitch": "整体升 / 降半音（保持时长）",
     "stretch": "改变速度与时长（保持音高）",
     "normalize": "按目标响度（LUFS）统一音量",
-    "output": "最终翻唱成品输出",
+    "output": "最终成品输出（一个工作流仅一个）",
 }
 
 
@@ -159,8 +218,15 @@ def node_definition(node_type: str) -> dict[str, Any] | None:
     return NODE_TYPES.get(node_type)
 
 
-def validate_graph(graph: dict[str, Any]) -> str | None:
-    """校验工作流图，返回错误信息；合法时返回 None。"""
+def validate_graph(graph: dict[str, Any], *, require_source: bool = False) -> str | None:
+    """校验工作流图，返回错误信息；合法时返回 None。
+
+    ``require_source`` 区分两种场景：
+
+    * 保存 / 导入（默认 ``False``）：只做结构校验。用户可以把「还没接上起点」的
+      草稿存下来，也可以保存未来 SVS 这类不含翻唱歌曲的工作流。
+    * 运行前创建任务（``True``）：额外要求至少有一个起点节点，否则图不可能跑出音频。
+    """
     if not isinstance(graph, dict):
         return "工作流数据无效"
     nodes = graph.get("nodes") or []
@@ -183,10 +249,13 @@ def validate_graph(graph: dict[str, Any]) -> str | None:
         ids.add(nid)
 
     kinds = [str(n.get("type") or "") for n in nodes]
-    if kinds.count("input") != 1:
-        return "工作流必须包含且仅包含一个「输入音频」节点"
+    # 输入节点可多可少（人声 / 伴奏分开给、男女声各一段等），每个节点自带源文件；
+    # SVS 等生成式工作流则一个都不需要。
+    # 保存节点唯一：多路成品接同一个保存节点，而不是并列多个保存节点。
     if kinds.count("output") != 1:
         return "工作流必须包含且仅包含一个「保存」节点"
+    if require_source and not any(is_source_node(kind) for kind in kinds):
+        return "工作流至少需要一个起点节点（输入音频或生成式节点）"
 
     for edge in edges:
         if not isinstance(edge, dict):

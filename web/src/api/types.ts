@@ -282,6 +282,8 @@ export interface InferenceParams {
   filter_radius?: number
   /** RVC：模型版本 v1 / v2 / v3（v3 沿用 v2 网络结构）。 */
   rvc_version?: string
+  /** RVC：性别因子/声线粗细（-2~2 半音，只改变音色不改变音高，与 RVC 实时变声器一致）。 */
+  rvc_formant?: number
   /** SeedVC：本次推理的目标音色参考音频。 */
   reference_audio?: string
   /** DDSP-SVC：Rectified Flow 采样步数。 */
@@ -386,6 +388,7 @@ export type WorkflowNodeType =
   | 'merge'
   | 'concat'
   | 'effect'
+  | 'vst3'
   | 'trim'
   | 'fade'
   | 'pitch'
@@ -770,7 +773,14 @@ export interface ModelFramework {
 export interface PluginStatus {
   enabled: boolean
   market_url: string
+  /** 内置默认商城地址（设置留空时使用）。 */
+  market_default?: string
+  /** 当前商城地址是否由用户自定义。 */
+  market_custom?: boolean
+  /** 自定义代理前缀 / 内置镜像（仅展示用）。 */
+  mirrors?: string[]
   development_dir: string
+  environment_dir: string
   security: string
   ok?: boolean
   error?: string
@@ -821,6 +831,11 @@ export interface PluginInfo {
   runtime_status?: {
     ready: boolean
     error: string
+    managed?: boolean
+    mode?: 'none' | 'isolated' | 'bundled'
+    path?: string
+    python?: string
+    python_version?: string
   }
   last_error?: string
   path: string
@@ -848,6 +863,14 @@ export interface PluginMarketItem {
 export interface PluginMarketResult {
   ok: boolean
   items: PluginMarketItem[]
+  /** 归一化后的条目总数（= items.length，分页在界面完成）。 */
+  total?: number
+  /** 实际拉取成功的那条地址（直连或镜像）。 */
+  source_url?: string
+  /** 是否走了镜像（直连被污染时自动回退）。 */
+  mirrored?: boolean
+  /** 每个候选地址的失败原因（排查 DNS 污染用）。 */
+  attempts?: { url: string; error: string }[]
   error?: string
 }
 
@@ -856,6 +879,15 @@ export interface PluginInstallResult {
   plugin?: PluginInfo
   message?: string
   error?: string
+}
+
+/** 启动商城插件后台下载：立即返回任务 key（进度走传输中心 / 任务列表）。 */
+export interface PluginInstallStartResult {
+  ok: boolean
+  key?: string
+  error?: string
+  /** 同一插件包已经在安装中（连点 / 重复触发时复用原任务）。 */
+  already?: boolean
 }
 
 export interface PluginActionResult {
@@ -1050,11 +1082,22 @@ export interface HubJob {
     workflow?: CoverWorkflow
     warnings?: string[]
     pymss_failed?: { name: string; error: string }[]
+    /** 插件商城下载完成后回填的插件 ID。 */
+    plugin_id?: string
   } | null
   created_at?: string
   pct: number
   msg: string
   phase: string
+  /** 插件包下载任务携带的原始地址（用于把任务对回商城条目）。 */
+  url?: string
+  /**
+   * 插件安装阶段：download / prepare / venv / dependencies / verify /
+   * environment / done / failed。其它传输任务可能为空。
+   */
+  stage?: string
+  /** 最近一次进度更新时间（epoch 秒），用于识别长时间无响应的任务。 */
+  updated_at?: number
 }
 
 // ---- 工作流商城（ModelScope 魔搭社区）----
@@ -1193,6 +1236,8 @@ export interface EditorRole {
   effects?: EditorClipEffect[]
   model_id?: string
   pitch?: number
+  /** 角色音量倍数（0~2，默认 1）；渲染时先于音轨音量叠加。 */
+  volume?: number
   notes?: string
 }
 
@@ -1568,6 +1613,28 @@ export interface EditorPluginCloseResult extends EditorPluginHostStatus {
 
 export interface EditorPluginSyncResult extends EditorPluginCloseResult {}
 
+/** 工作流 VST3 节点：插件原生窗口（打开 / 同步 / 关闭）的返回。 */
+export interface WorkflowPluginWindowResult extends EditorPluginHostStatus {
+  ok: boolean
+  error?: string
+  closed?: boolean
+  session_id?: string
+  state_path?: string
+  plugin_name?: string
+  /** 插件完整状态（含非参数属性），随节点保存，运行时交给 Host 还原。 */
+  state?: string
+  /** 参数 id → 0~1 归一化值。 */
+  parameters?: Record<string, number>
+}
+
+export interface EditorRerunClipSummary {
+  track_id: string
+  clip_id: string
+  clip?: EditorClip
+  reason?: string
+  error?: string
+}
+
 export interface EditorRerunResult {
   ok: boolean
   error?: string
@@ -1578,6 +1645,14 @@ export interface EditorRerunResult {
   progress?: number
   message?: string
   log_path?: string
+  /** 片段在空白时间段 / 静音 / 锁定时被跳过（单片段任务也会返回）。 */
+  skipped?: boolean | EditorRerunClipSummary[]
+  reason?: string
+  /** 批量重推理（整轨 / 角色）的成功片段。 */
+  clips?: EditorRerunClipSummary[]
+  /** 批量重推理中失败的片段。 */
+  failed?: EditorRerunClipSummary[]
+  total?: number
 }
 
 export interface EditorSeparationOptions {
@@ -1663,4 +1738,234 @@ export interface EditorLyricSplitResult {
   clips?: EditorClip[]
   lines?: EditorLyricLine[]
   timing?: 'timestamp' | 'auto'
+}
+
+// ---- AI 音频编辑助手 ----
+
+export type AiProtocol = 'openai' | 'anthropic' | 'gemini'
+
+export interface AiProviderInfo {
+  id: string
+  label: string
+  protocol: AiProtocol
+  base_url: string
+  docs_url: string
+  key_required: boolean
+  models: string[]
+  balance_supported: boolean
+  balance_currency: string
+  hint: string
+}
+
+export interface AiConnection {
+  id: string
+  provider: string
+  provider_label?: string
+  label: string
+  protocol: AiProtocol
+  base_url: string
+  model: string
+  models: string[]
+  models_source?: string
+  models_updated_at?: string
+  balance_url?: string
+  balance_path?: string
+  balance_currency?: string
+  has_key: boolean
+  key_hint: string
+  key_required: boolean
+  balance_supported: boolean
+  created_at?: string
+  updated_at?: string
+}
+
+export interface AiUsage {
+  input_tokens?: number
+  output_tokens?: number
+  total_tokens?: number
+  requests?: number
+  last_at?: string
+  models?: Record<string, { input_tokens: number; output_tokens: number; requests: number }>
+}
+
+export interface AiQuota {
+  ok?: boolean
+  supported?: boolean
+  remaining?: number | null
+  total?: number | null
+  used?: number | null
+  currency?: string
+  message?: string
+  status?: number
+  fetched_at?: string
+  connection_id?: string
+  provider_label?: string
+  usage?: AiUsage
+}
+
+export interface AiSecretStatus {
+  available: boolean
+  scheme: string
+  message: string
+}
+
+export interface AiEditorLimits {
+  max_steps: number
+  max_commands: number
+  rerun_timeout_seconds: number
+}
+
+export interface AiEditorStatus {
+  ok: boolean
+  ready: boolean
+  providers: AiProviderInfo[]
+  connections: AiConnection[]
+  active: { connection_id: string; model: string } | null
+  quota: AiQuota
+  usage: AiUsage
+  secrets: AiSecretStatus
+  limits: AiEditorLimits
+  vst3_host?: EditorPluginHostStatus
+}
+
+export interface AiActionResult {
+  tool: string
+  ok: boolean
+  summary: string
+  error?: string
+  at?: string
+}
+
+export interface AiChoiceOption {
+  id: string
+  label: string
+  description?: string
+}
+
+export interface AiChoice {
+  question: string
+  options: AiChoiceOption[]
+  allow_custom?: boolean
+  answered?: boolean
+  answer?: string
+}
+
+export interface AiChatMessage {
+  role: 'user' | 'assistant'
+  content: string
+  actions?: AiActionResult[]
+  choice?: AiChoice
+  activities?: AiProgressTask[]
+  activity_phase?: string
+  streaming?: boolean
+  error?: boolean
+  at?: string
+}
+
+export interface AiProgressTask {
+  id: string
+  title: string
+  status: 'running' | 'done' | 'failed' | string
+  detail?: string
+  output?: string
+}
+
+export interface AiChatProgress {
+  turn_id: string
+  project_id?: string
+  phase: 'thinking' | 'tool' | 'waiting' | 'done' | 'error' | string
+  tasks: AiProgressTask[]
+  text?: string
+  error?: string
+  updated_at?: string
+}
+
+export interface AiEditorSelectionContext {
+  kind?: 'clip' | 'track' | ''
+  track_id?: string
+  track_name?: string
+  clip_id?: string
+  clip_name?: string
+  role_id?: string
+  role_name?: string
+}
+
+export interface AiEditorContextPayload {
+  selection?: AiEditorSelectionContext
+  playhead?: number
+  time_range?: { start: number; end: number }
+}
+
+export interface AiChatPayload {
+  project_id: string
+  message: string
+  session_id?: string
+  connection_id?: string
+  model?: string
+  turn_id?: string
+  reasoning_effort?: 'low' | 'high' | 'max' | ''
+  context?: AiEditorContextPayload
+}
+
+export interface AiChatResult {
+  ok: boolean
+  code?: string
+  cancelled?: boolean
+  error?: string
+  session_id?: string
+  message?: string
+  actions?: AiActionResult[]
+  project?: EditorProject | null
+  usage?: { input_tokens: number; output_tokens: number; total_tokens: number }
+  connection_id?: string
+  model?: string
+  quota?: AiQuota
+  steps?: number
+  turn_id?: string
+  choice?: AiChoice
+}
+
+export interface AiChatHistory {
+  ok: boolean
+  session_id?: string
+  project_id?: string
+  messages: AiChatMessage[]
+}
+
+export interface AiConnectionSavePayload {
+  id?: string
+  provider?: string
+  label?: string
+  protocol?: AiProtocol
+  base_url?: string
+  model?: string
+  models?: string[]
+  api_key?: string
+  clear_key?: boolean
+  balance_url?: string
+  balance_path?: string
+  balance_currency?: string
+  activate?: boolean
+}
+
+export interface AiModelOption {
+  id: string
+  label: string
+}
+
+export interface AiModelListResult {
+  ok: boolean
+  models?: AiModelOption[]
+  error?: string
+  message?: string
+  connection?: AiConnection
+}
+
+export interface AiConnectionTestResult {
+  ok: boolean
+  models?: AiModelOption[]
+  latency_ms?: number
+  message?: string
+  error?: string
+  connection?: AiConnection
 }

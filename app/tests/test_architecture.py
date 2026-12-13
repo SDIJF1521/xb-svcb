@@ -210,6 +210,7 @@ PORT_ADAPTERS = [
     ("infrastructure.high_note_vocoder", "HighNoteVocoderProcessor", "HighNoteVocoderPort"),
     ("infrastructure.midi_pitch", "MidiPitchProcessor", "MidiPitchPort"),
     ("infrastructure.juce_vst3_host", "JuceVst3Host", "PluginHostPort"),
+    ("infrastructure.plugin_environment", "PluginEnvironmentManager", "PluginEnvironmentPort"),
     ("infrastructure.audio_engine", "FFmpegEngine", "AudioEnginePort"),
     ("infrastructure.engine", "EngineRegistry", "EngineRegistryPort"),
     ("infrastructure.theme_media", "ThemeMediaStore", "ThemeMediaStorePort"),
@@ -219,6 +220,8 @@ PORT_ADAPTERS = [
     ("infrastructure.editor_project_store", "EditorProjectStore", "EditorProjectStorePort"),
     ("infrastructure.model_hub_client", "ModelHubClient", "ModelHubGateway"),
     ("infrastructure.workflow_hub_client", "WorkflowHubClient", "WorkflowHubGateway"),
+    ("infrastructure.ai_gateway", "AiGateway", "AiGatewayPort"),
+    ("infrastructure.secret_codec", "SecretCodec", "SecretCodecPort"),
 ]
 
 

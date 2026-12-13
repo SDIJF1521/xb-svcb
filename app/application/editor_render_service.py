@@ -13,9 +13,10 @@ import copy
 import re
 import struct
 import threading
+import time
 import wave
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from domain.audio_editor_rules import (
     clip_stretch,
@@ -30,8 +31,13 @@ from .ports import AudioEnginePort, EditorProjectStorePort, FfmpegGateway, ItemR
 
 # 渲染缓存版本：改动渲染管线（声道 / 效果 / 总线）时必须升级，避免旧缓存被复用。
 RENDER_VERSION = "channel-route-v9-scoped-effects-buses"
+# 缓存归属索引：缓存文件按内容哈希命名（bus_* / wf_* / aud_*），文件名里没有工程 ID，
+# 删除工程时靠这一份索引找回「这个工程产生过哪些缓存」。
+OWNERS_FILE = "cache-owners.json"
+# 索引最多保留的条目数，超出后按写入顺序丢弃最旧的记录。
+OWNERS_LIMIT = 20000
 
-__all__ = ["EditorRenderService", "RENDER_VERSION"]
+__all__ = ["EditorRenderService", "OWNERS_FILE", "RENDER_VERSION"]
 
 
 class EditorRenderService:
@@ -53,6 +59,93 @@ class EditorRenderService:
         # 波形结果要写回工程；保存策略（历史、时长、时间戳）仍由用例层的 ``save`` 决定。
         self._save = save
 
+    # ---- 缓存归属（删除工程时清理它产生过的缓存文件）----
+
+    def _owners_path(self) -> Path:
+        return self._store.cache_path(OWNERS_FILE)
+
+    def _load_owners(self) -> dict[str, str]:
+        path = self._owners_path()
+        try:
+            import json
+
+            raw = path.read_text(encoding="utf-8")
+            data = json.loads(raw) if raw.strip() else {}
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {str(key): str(value) for key, value in data.items() if key}
+
+    def _save_owners(self, owners: dict[str, str]) -> None:
+        import json
+
+        trimmed = dict(list(owners.items())[-OWNERS_LIMIT:])
+        try:
+            self._store.write_bytes(
+                self._owners_path(),
+                json.dumps(trimmed, ensure_ascii=False, indent=0).encode("utf-8"),
+            )
+        except OSError:
+            return
+
+    def remember_cache(self, project_id: str, paths: Iterable[Path]) -> None:
+        """登记「这些缓存文件由该工程产生」，删除工程时据此清理。"""
+        pid = str(project_id or "")
+        if not pid:
+            return
+        owners = self._load_owners()
+        changed = False
+        for path in paths:
+            name = Path(path).name
+            if not name or name == OWNERS_FILE:
+                continue
+            if owners.get(name) == pid:
+                continue
+            owners[name] = pid
+            changed = True
+        if changed:
+            self._save_owners(owners)
+
+    def release_cache(self, project_id: str) -> list[str]:
+        """取出并移除该工程的缓存归属，返回需要删除的文件名。"""
+        pid = str(project_id or "")
+        owners = self._load_owners()
+        names = [name for name, owner in owners.items() if owner == pid]
+        if not names:
+            return []
+        for name in names:
+            owners.pop(name, None)
+        self._save_owners(owners)
+        return names
+
+    def _attribute_recent(self, project_id: str, started_at: float) -> None:
+        """把本次渲染期间新增的缓存（bus_* / wf_* / aud_*）记到该工程名下。
+
+        这些文件按内容哈希命名，只能在刚写完的时间窗口里判断归属；并发渲染时
+        可能多记一条，删除时最多多删一个可再生缓存，不会影响工程数据。
+        """
+        try:
+            cache_dir = self._cache_dir()
+        except (OSError, RuntimeError):
+            return
+        if not cache_dir.exists():
+            return
+        fresh: list[Path] = []
+        for pattern in ("bus_*", "wf_*", "aud_*", "*.juce-request.json"):
+            try:
+                candidates = cache_dir.glob(pattern)
+            except OSError:
+                continue
+            for candidate in candidates:
+                try:
+                    if candidate.stat().st_mtime + 1.0 >= started_at:
+                        fresh.append(candidate)
+                except OSError:
+                    continue
+        if fresh:
+            self.remember_cache(project_id, fresh)
+
     # ---- 时间线渲染 ----
 
     def render_preview(self, project_id: str) -> str:
@@ -72,8 +165,13 @@ class EditorRenderService:
             return dst
         if self._audio is None:
             return None
+        started = time.time()
         ok = self._audio.render_timeline(project, dst, self._cache_dir(), fmt)
-        return dst if ok and dst.exists() else None
+        if ok and dst.exists():
+            self.remember_cache(project_id, [dst])
+            self._attribute_recent(project_id, started)
+            return dst
+        return None
 
     def render_snapshot(
         self,
@@ -186,8 +284,14 @@ class EditorRenderService:
             return dst
         if self._audio is None:
             return None
+        started = time.time()
         ok = self._audio.render_timeline(preview_project, dst, self._cache_dir(), output_format)
-        return dst if ok and dst.exists() else None
+        if ok and dst.exists():
+            if cache:
+                self.remember_cache(project_id, [dst])
+            self._attribute_recent(project_id, started)
+            return dst
+        return None
 
     def _render_track_file(
         self,
@@ -255,6 +359,7 @@ class EditorRenderService:
         clip = find_clip(project, clip_id) if project else None
         if not project or not clip:
             return {"ok": False, "peaks": []}
+        started = time.time()
         rendered = None
         if should_render_waveform(clip):
             rendered = self._render_clip_file(project_id, clip_id, "wav", cache=True)
@@ -288,6 +393,7 @@ class EditorRenderService:
         payload = {"clip_id": clip_id, "bins": bins, "peaks": peaks}
         cache[cache_key] = payload
         project["waveform_cache"] = cache
+        self._attribute_recent(project_id, started)
         self._save_project(project)
         return {"ok": True, **payload}
 

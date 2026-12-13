@@ -2,6 +2,7 @@
 
 from .audio_import_service import AudioImportService
 from .audio_editor_service import AudioEditorService
+from .ai_editor_service import AiEditorService
 from .conversion_service import ConversionService
 from .data_maintenance_service import DataMaintenanceService
 from .editor_render_service import EditorRenderService
@@ -15,8 +16,10 @@ from .system_service import SystemService
 from .theme_media_service import ThemeMediaService
 from .work_service import WorkService
 from .workflow_hub_service import WorkflowHubService
+from .workflow_plugin_service import WorkflowPluginService
 
 __all__ = [
+    "AiEditorService",
     "AudioEditorService",
     "AudioImportService",
     "ConversionService",
@@ -32,4 +35,5 @@ __all__ = [
     "ThemeMediaService",
     "WorkService",
     "WorkflowHubService",
+    "WorkflowPluginService",
 ]

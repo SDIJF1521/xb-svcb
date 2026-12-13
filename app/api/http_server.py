@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable
 from datetime import datetime, timezone
 import re
 import secrets
@@ -597,6 +598,7 @@ JOB_CREATE_API_DOC = _api_operation_description(
         ("params.protect", "number", "否", "0.33", "仅 RVC；清辅音保护，范围 0~0.5"),
         ("params.filter_radius", "integer", "否", "3", "仅 RVC；F0 中值滤波半径，范围 0~7"),
         ("params.rvc_version", "string", "否", "v2", "仅 RVC；v1/v2/v3，必须与模型训练版本一致；v3 与 v2 网络结构一致，按 v2 兼容路径推理"),
+        ("params.rvc_formant", "number", "否", "0", "仅 RVC；性别因子/声线粗细（与 RVC 实时变声器一致），范围 -2~2，只改变音色不改变音高"),
         ("params.reference_audio", "string", "否", '""', "仅 SeedVC；本机参考音频绝对路径"),
         ("params.ddsp_infer_steps", "integer", "否", "50", "仅 DDSP；采样步数，最小 1，推荐 50~100"),
         ("params.ddsp_formant_shift", "number", "否", "0", "仅 DDSP；共振峰半音偏移，范围 -2~2"),
@@ -664,7 +666,8 @@ JOB_CREATE_API_DOC = _api_operation_description(
     "rms_mix": 0.25,
     "protect": 0.33,
     "filter_radius": 3,
-    "rvc_version": "v2"
+    "rvc_version": "v2",
+    "rvc_formant": 0
   }
 }
 """,
@@ -851,6 +854,16 @@ class InferenceParamsRequest(BaseModel):
             "RVC 网络版本，必须与导入的模型训练版本一致。当前大多数新模型使用 v2；"
             "v3 微调模型沿用 v2 网络结构，按 v2 兼容路径推理。版本选错可能导致维度"
             "不匹配或音质异常。"
+        ),
+    )
+    rvc_formant: float = Field(
+        default=0.0,
+        ge=-2.0,
+        le=2.0,
+        description=(
+            "RVC 性别因子/声线粗细，与 RVC 实时变声器的 formant 滑块一致。单位为半音，"
+            "范围 -2~2：负值更低沉浑厚，正值更明亮纤细；只移动共振峰（音色），不改变音高，"
+            "也不会改变音频时长。0 表示关闭。"
         ),
     )
     reference_audio: str = Field(
@@ -3945,7 +3958,22 @@ class HttpApiServer:
         self._server: uvicorn.Server | None = None
         self._thread: threading.Thread | None = None
         self._last_error = ""
+        # 桌面入口用它在服务启停时切换托盘模式（API 运行期间关闭窗口只隐藏）。
+        self._state_listener: Callable[[bool], None] | None = None
         self._ensure_config()
+
+    def set_state_listener(self, listener: Callable[[bool], None] | None) -> None:
+        """注册服务运行状态回调；回调在启停线程中执行，必须是非阻塞的。"""
+        self._state_listener = listener
+
+    def _emit_state(self, running: bool | None = None) -> None:
+        listener = self._state_listener
+        if listener is None:
+            return
+        try:
+            listener(self._is_running() if running is None else running)
+        except Exception:  # noqa: BLE001 - 状态通知失败不应影响服务本身
+            pass
 
     @staticmethod
     def _normalize_domain(value: Any) -> str:
@@ -4173,6 +4201,7 @@ class HttpApiServer:
     def start(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         with self._lock:
             if self._is_running():
+                self._emit_state(True)
                 return {**self.status(), "ok": True, "message": "API 服务已在运行"}
             if payload:
                 configured = self.configure(payload)
@@ -4211,6 +4240,7 @@ class HttpApiServer:
         while time.monotonic() < deadline:
             with self._lock:
                 if self._server and self._server.started:
+                    self._emit_state()
                     return {**self.status(), "ok": True, "message": "API 服务已启动"}
                 if not self._thread or not self._thread.is_alive():
                     break
@@ -4219,6 +4249,8 @@ class HttpApiServer:
             if not self._last_error:
                 self._last_error = "API 服务启动超时"
             self._request_stop()
+        self._emit_state(False)
+        with self._lock:
             return {**self.status(), "ok": False, "error": self._last_error}
 
     def _run(self) -> None:
@@ -4230,6 +4262,7 @@ class HttpApiServer:
         except Exception as exc:  # noqa: BLE001 - 转为可在桌面页显示的启动错误
             with self._lock:
                 self._last_error = f"API 服务异常退出：{exc}"
+            self._emit_state(False)
 
     def stop(self) -> dict[str, Any]:
         with self._lock:
@@ -4238,7 +4271,9 @@ class HttpApiServer:
             if not self._is_running() and not thread_alive:
                 self._server = None
                 self._thread = None
-                return {**self.status(), "ok": True, "message": "API 服务已停止"}
+                result = {**self.status(), "ok": True, "message": "API 服务已停止"}
+                self._emit_state(False)
+                return result
             self._request_stop()
         if thread and thread is not threading.current_thread():
             thread.join(timeout=5.0)
@@ -4250,12 +4285,14 @@ class HttpApiServer:
             if stopped:
                 self._server = None
                 self._thread = None
-            return {
+            result = {
                 **self.status(),
                 "ok": stopped,
                 "message": "API 服务已停止" if stopped else "API 服务停止超时",
                 **({} if stopped else {"error": "API 服务停止超时"}),
             }
+        self._emit_state(False)
+        return result
 
     def _request_stop(self) -> None:
         if self._server:

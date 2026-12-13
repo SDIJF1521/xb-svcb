@@ -46,8 +46,18 @@
 - `enums.py`：`JobStatus` / `StepStatus` / `ModelType`；
 - `audio_editor.py`：时间轴工程、轨道、片段实体；
 - `audio_editor_rules.py`：工程/效果/包络归一化、时长与拉伸度量、片段与轨道查找、波形重算判定；
+- `audio_effect_catalog.py`：内置效果器目录、参数范围与裁剪规则（AI 工具与前端面板共用）；
+- `ai_providers.py`：AI 厂商目录、连接配置归一化、余额查询端点；
+- `ai_editor_commands.py`：AI 可调用的纯工程命令（片段/音轨/角色/效果/VST3 节点），含锁定校验与原子批量回滚；
 - `lyrics.py`：LRC 与普通 TXT 歌词解析、按比例自动配时、由静音区间推导演唱范围；
-- `workflow_graph.py`：自定义工作流的节点图模型、图校验与拓扑排序；
+- `workflow_graph.py`：自定义工作流的节点图模型、图校验与拓扑排序。节点含分离/转换/混音/效果等，
+  其中 `vst3` 节点把本机第三方效果器接入流程（执行时经 `PluginHostPort.render_plugin` 离线渲染，
+  调参可打开插件自带界面，见 `workflow_plugin_service`）；`enhance` 节点除 `audio` 外还有可选的
+  `reference`（参考人声）端口，接上才会启用自然修音对齐与高级层的宽带频谱/细节保护。两条结构约定：保存节点唯一；
+  「输入音频」节点可多可少（每个节点的源文件挂在 `params.source_path` 上，画布在节点里选），
+  工作流只要求至少一个 `SOURCE_NODE_TYPES` 里的起点节点（当前仅 `input`，未来 SVS 等
+  「凭空产出音频」的生成式节点加进该元组即可，无需改校验与前端判定）；`strip_local_sources`
+  在导出 / 上架前抹掉这些本机路径；
 - `workflow_manifest.py`：工作流商城清单格式、节点图安全收敛、PyMSS 依赖解析与来源信息；
 - `work_request.py`：任务创建请求的业务规则（模式、工作流、模型、分句、参考音频）；
 - `vocal_enhancement.py`：歌声增强等级、强度归一化与设置解析规则；
@@ -60,9 +70,11 @@
 
 - 作品与推理：`work_service`、`conversion_service`、`realtime_cover_service`；
 - 模型：`model_service`、`model_hub_service`、`workflow_hub_service`（工作流商城编排）；
+- 工作流插件：`workflow_plugin_service`（VST3 节点打开插件原生界面调参，关闭后回写参数与插件状态）；
 - 编辑器与媒体：`audio_editor_service`（工程/轨道/片段与插件会话）、
   `editor_render_service`（渲染、预览、波形）、`media_service`（试听/导出/时长）、
   `audio_import_service`（拖拽与分块上传）、`theme_media_service`（背景媒体）；
+- AI 编辑：`ai_editor_service`（连接/额度/会话、工具循环、AI 工具到工程命令的编排）；
 - 其他：`music_service`、`plugin_service`（插件安装/运行时）、
   `plugin_market.py`（插件市场解析规则）、`system_service`、
   `data_maintenance_service`（数据目录查看/切换/迁移）。
@@ -87,7 +99,9 @@
 - 分离与推理：`uvr_tool.py`、`pymss_tool.py`、`*_engine.py`、`*_worker.py`
 - 工作流商城：`workflow_hub_client.py`（ModelScope 搜索 / 清单读取 / 子进程上传，实现 `WorkflowHubGateway`）
 - 模型站：`model_hub_client.py`（ModelScope 搜索 / 清单读取 / 断点续传与分片下载，实现 `ModelHubGateway`）
-- 系统集成：`clipboard.py`、`system_audio.py`、`juce_vst3_host.py`、`window_theme.py`、`single_instance.py`
+- 系统集成：`clipboard.py`、`system_audio.py`、`juce_vst3_host.py`、`window_theme.py`、`single_instance.py`；
+- AI 网关与密钥：`ai_gateway.py`（OpenAI 兼容 / Anthropic / Gemini 线协议、模型列表、余额解析）、
+  `secret_codec.py`（Windows DPAPI 密钥保护）。
 
 ### 层外模块
 
@@ -137,6 +151,9 @@
 - 模型站同样收敛：ModelScope 搜索、清单读取、断点续传与分片下载在
   `infrastructure/model_hub_client.py`（实现 `ModelHubGateway`），
   `application/model_hub_service.py` 只做清单校验、导入与 DTO 组装；
+- AI 编辑按分层拆分：厂商目录、效果器目录与工程命令在 `domain/`，工具循环与额度/会话在
+  `application/ai_editor_service.py`，三种线协议与余额解析在 `infrastructure/ai_gateway.py`，
+  API Key 保护在 `infrastructure/secret_codec.py`；AI 不直接改文件，只通过领域命令与编辑器用例保存；
 - `audio_editor_service` 按用例拆分：渲染/预览/波形移到 `application/editor_render_service.py`，
   `plugin_service` 的市场解析规则移到 `application/plugin_market.py`；
 - 重新审视后确认无需清理的点：`JobStatus` / `StepStatus` / `ModelType` 枚举、

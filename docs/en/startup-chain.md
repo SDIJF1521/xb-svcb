@@ -20,11 +20,11 @@ Production mode loads `web/dist/index.html` through the built-in static HTTP ser
 
 `build_api()` in `app/composition.py` is the composition root: it creates the infrastructure adapters
 (FFmpeg, UVR, PyMSS, engines, JSON repositories, theme media / audio import / work files / editor project
-storage, data-directory transfer), injects them into the use-case services in `app/application/`
-(works, conversion, models, editor and rendering, real-time, plugins, media, data maintenance), and
-assembles the `Api` facade from `api/bridge.py`. Use-case services depend on the ports declared in
-`application/ports.py` and never import infrastructure; calls to `window.pywebview.api.*` end up in those
-use-case services.
+storage, data-directory transfer, the AI gateway and secret protection), injects them into the use-case
+services in `app/application/` (works, conversion, models, model store and workflow store, editor and
+rendering, AI editing, real-time, plugins, media, data maintenance), and assembles the `Api` facade from
+`api/bridge.py`. Use-case services depend on the ports declared in `application/ports.py` and never import
+infrastructure; calls to `window.pywebview.api.*` end up in those use-case services.
 
 The layering rules and port catalogue live in [Layering Constraints (DDD)](../ddd-architecture.md) and are
 enforced by `app/tests/test_architecture.py`.
@@ -55,6 +55,7 @@ Model worker interpreters are routed through `runtime.json`. CUDA126/CUDA128 rou
 - Multi-model tasks first parse lyrics or a timeline and assign segments to one or more models.
 - Each model generates vocals in its own engine environment. Application services merge and crossfade them on the timeline.
 - Regional editor re-inference processes only the target segment, then refreshes waveforms, caches, and undo history.
+- The AI editing assistant turns natural language into domain editor commands (clips, tracks, roles, effects, VST3 nodes). The editor use cases execute and save them; the assistant itself never edits files.
 - VST3 effects connect to Python audio services through `native/juce-vst3-host`; they do not enter dry model inference.
 
 ## 5. Real-time Tasks

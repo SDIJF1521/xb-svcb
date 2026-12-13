@@ -39,6 +39,14 @@ CUDA 共享布局：
 
 五种发布栈现在都只创建 Python 3.12 环境。CPU 的 SVC/RVC 仍保留独立目录和兼容 Torch 版本，但不再额外要求 Python 3.9。
 
+## Python 插件载荷
+
+应用内置 `_internal\infrastructure\plugin_worker.py` 与 `_internal\plugin_sdk_python\xb_svcb_plugin\` 下的 `__init__.py`、`api.py`。`build.ps1` 校验这些文件存在，并逐一比对其与源码的 SHA-256；`-SkipAppBuild` 和多包构建复用旧应用时也会检查 Python SDK 是否晚于应用产物。PyInstaller 只收集这两个 SDK 源文件，不携带开发环境的 `__pycache__`。内置 Python 的暂存缓存必须同时包含 `venv`、`ensurepip` 和 bundled pip wheel，缓存不完整时重新暂存。
+
+`.venv-plugins` 只作为创建插件独立虚拟环境的引导解释器，不与 AI 环境共享 `site-packages`。安装器与 `setup_env.bat --only plugins` 都实际检查 Python 3.12 的 `venv`、`ensurepip` 导入；插件安装时再创建自己的 venv，并按插件 `requirements.txt` 安装依赖，删除插件时移除对应独立环境。引导环境本身无需预装 pip。
+
+Python SDK 和 Worker 只使用 Python 标准库。插件前端引用的 JavaScript SDK 已在插件构建时打包到前端文件中，因此软件安装包无需附带 Node.js、插件 SDK 的 `node_modules` 或整个 JavaScript SDK；`test-plugins` 下的测试插件也不默认进入软件安装包。
+
 ## 默认构建
 
 查看参数，不执行构建：
@@ -88,7 +96,7 @@ CUDA 共享布局：
 ```powershell
 & .\installer\build.ps1 -Stacks cu126 -RequireAdmin
 & .\installer\build-all-packages.ps1 -ReuseBuildOutputs -RequireAdmin
-& .\installer\build-online-modelscope.ps1 -Repo lkpp233/xb-svcb-bate -Revision v0.1.2 -RequireAdmin
+& .\installer\build-online-modelscope.ps1 -Repo lkpp233/xb-svcb -Revision v1.0 -RequireAdmin
 ```
 
 提权版本的安装目录仍是 `{localappdata}\Programs\XB-SVCB`（同一账户提权时路径不变），
@@ -121,6 +129,35 @@ SHA-256；缺少 `protobuf-7.36.0` 时会在编译 EXE 前停止。
 ```powershell
 & .\installer\build.ps1 -Stacks cu128 `
   -SkipWheelhouse -SkipWebBuild -SkipAppBuild -SkipJuceHostBuild
+```
+
+## 编译失败：`EndUpdateResource failed (110)`
+
+Inno Setup 在编译的最后一步才给刚生成的安装器 EXE 写入版本信息和清单（`EndUpdateResource`）。
+如果此刻该文件正被别的进程占用，编译就会整体中断：
+
+```text
+Error in ...\xb-svcb.iss: Resource update error: EndUpdateResource failed,
+try excluding the Output folder from your antivirus software (110)
+```
+
+错误码 110 是 `ERROR_OPEN_FAILED`：EXE 无法以写方式重新打开。常见占用者是 Windows Defender
+或第三方杀毒对“刚落地 EXE”的实时扫描、网盘/备份同步、资源管理器预览，以及上一个安装器实例
+仍在运行。走到这一步时 `.bin` 分卷通常已经写完，所以它属于瞬时故障，而不是打包内容有问题。
+
+`build.ps1` 通过 `iscc-compile.ps1` 调 ISCC：遇到该错误会等待占用释放并自动重试（默认共 3 次），
+仍失败时打印可直接执行的修复命令。要从根上消除这个竞争，用管理员 PowerShell 把输出目录加入
+Defender 排除项：
+
+```powershell
+Add-MpPreference -ExclusionPath 'C:\Users\Lkpap\Desktop\porject\翻唱工具\dist'
+Add-MpPreference -ExclusionPath 'C:\Users\Lkpap\Desktop\porject\翻唱工具\.tmp'
+```
+
+然后只重编失败的那一套（复用已就绪的前端/应用/JUCE/wheelhouse）：
+
+```powershell
+& .\installer\build.ps1 -Stacks cu128 -SkipWheelhouse -SkipWebBuild -SkipAppBuild -SkipJuceHostBuild
 ```
 
 ## 顺序构建五套包
@@ -199,11 +236,11 @@ CPU、ROCm 已完成而其余三栈尚未准备时，直接补齐剩余栈，避
 
 ## 在线安装器与发布源
 
-v0.1.2 提供两种引导式在线安装器。GitHub Releases 只公开发布魔搭社区版 `XB-SVCB-Online-Setup-ModelScope.exe`；备用下载源版本 `XB-SVCB-Online-Setup.exe` 不上传 GitHub，如有需要请联系开发者单独获取。两种版本都会自动检测或让用户手动选择硬件栈，先读取并校验发布清单，再显示完整安装包大小、缓存复用情况和下载位置。只有缺失或 SHA-256 不匹配的 EXE/BIN 分卷会下载；全部文件校验通过后，在线安装器会以当前语言启动完整离线安装向导。在线安装器支持简体中文、English 和日本語。
+v1.0 提供两种引导式在线安装器。GitHub Releases 只公开发布魔搭社区版 `XB-SVCB-Online-Setup-ModelScope.exe`；备用下载源版本 `XB-SVCB-Online-Setup.exe` 不上传 GitHub，如有需要请联系开发者单独获取。两种版本都会自动检测或让用户手动选择硬件栈，先读取并校验发布清单，再显示完整安装包大小、缓存复用情况和下载位置。只有缺失或 SHA-256 不匹配的 EXE/BIN 分卷会下载；全部文件校验通过后，在线安装器会以当前语言启动完整离线安装向导。在线安装器支持简体中文、English 和日本語。
 
 ### 魔搭社区 ModelScope 版本
 
-`XB-SVCB-Online-Setup-ModelScope.exe` 与备用 OSS 版共用同一份带 SHA-256 的发布清单和五套离线包，但从公开的 ModelScope 模型仓库下载。两个引导程序可同时构建，互不覆盖。当前默认发布源是 [`lkpp233/xb-svcb-bate` 的 `v0.1.2` 版本文件页](https://www.modelscope.cn/models/lkpp233/xb-svcb-bate/files?version=v0.1.2)，安装器读取该版本的仓库根目录。把 `online-manifest.ini` 和全部 `XB-SVCB-Setup-*` EXE/BIN 原名上传到该版本根目录，然后运行：
+`XB-SVCB-Online-Setup-ModelScope.exe` 与备用 OSS 版共用同一份带 SHA-256 的发布清单和五套离线包，但从公开的 ModelScope 模型仓库下载。两个引导程序可同时构建，互不覆盖。当前默认发布源是 [`lkpp233/xb-svcb` 的 `v1.0` 版本文件页](https://www.modelscope.cn/models/lkpp233/xb-svcb/files?version=v1.0)，安装器读取该版本的仓库根目录。把 `online-manifest.ini` 和全部 `XB-SVCB-Setup-*` EXE/BIN 原名上传到该版本根目录，然后运行：
 
 ```powershell
 & .\installer\build-online-modelscope.ps1 `
@@ -215,8 +252,8 @@ v0.1.2 提供两种引导式在线安装器。GitHub Releases 只公开发布魔
 ```powershell
 & .\installer\build-online-modelscope.ps1 `
   -Repo "你的用户名/xb-svcb-releases" `
-  -Revision v0.1.2 `
-  -RepositoryPath "xb-svcb/0.1.2"
+  -Revision v1.0 `
+  -RepositoryPath "xb-svcb/1.0"
 ```
 
 仓库必须允许匿名下载。构建脚本使用 ModelScope 官方文件接口 `/api/v1/models/<仓库>/repo?Revision=...&FilePath=...`，不会把访问令牌写进安装器。上传后应先验证清单、一个 EXE 和最大的 BIN 都能在未登录状态下下载，并确认 BIN 请求支持断点续传；仓库配额、单文件大小或下行流量不满足时，不能只上传部分分卷。替换任何发布文件后，仍需重新生成清单并重新构建、分发引导程序。
@@ -232,7 +269,7 @@ v0.1.2 提供两种引导式在线安装器。GitHub Releases 只公开发布魔
 
 | 开关 | 作用 |
 | --- | --- |
-| `-Repo` | 目标仓库，默认 `lkpp233/xb-svcb-bate` |
+| `-Repo` | 目标仓库，默认 `lkpp233/xb-svcb` |
 | `-Revision` | 要创建的版本标签，默认 `v<应用版本>` |
 | `-ReuseManifest` | 复用 `dist\online-manifest.ini`（只校验，不重新计算哈希） |
 | `-SkipBuild` / `-SkipUpload` / `-SkipTag` | 只做其中几步，便于分步排查 |
@@ -252,30 +289,30 @@ Region:  oss-cn-hongkong
 Endpoint: https://oss-cn-hongkong.aliyuncs.com
 ```
 
-你已经在 Bucket 内创建了 `xb-svcb/0.1.2/` 对象前缀，因此在线安装器的基础地址为：
+你已经在 Bucket 内创建了 `xb-svcb/1.0/` 对象前缀，因此在线安装器的基础地址为：
 
 ```text
-https://xb-svcb.oss-cn-hongkong.aliyuncs.com/xb-svcb/0.1.2
+https://xb-svcb.oss-cn-hongkong.aliyuncs.com/xb-svcb/1.0
 ```
 
-注意：截图显示该 Bucket 当前是“私有”。当前在线安装器使用的是不带凭据的 HTTPS 下载，并且会拒绝把 AccessKey、Secret 或带查询参数的长期签名 URL 编译进去，所以私有桶的直接 URL 会返回 `403`，不能直接用于在线安装。推荐保留 Bucket 默认私有，仅通过 OSS Bucket Policy 对 `xb-svcb/0.1.2/*` 授予匿名 `oss:GetObject`；不要授予匿名列目录、上传或删除权限。若控制台无法配置按前缀授权，则使用公开 HTTPS CDN/下载域名作为 `-BaseUrl`，不要把密钥写入安装器。
+注意：截图显示该 Bucket 当前是“私有”。当前在线安装器使用的是不带凭据的 HTTPS 下载，并且会拒绝把 AccessKey、Secret 或带查询参数的长期签名 URL 编译进去，所以私有桶的直接 URL 会返回 `403`，不能直接用于在线安装。推荐保留 Bucket 默认私有，仅通过 OSS Bucket Policy 对 `xb-svcb/1.0/*` 授予匿名 `oss:GetObject`；不要授予匿名列目录、上传或删除权限。若控制台无法配置按前缀授权，则使用公开 HTTPS CDN/下载域名作为 `-BaseUrl`，不要把密钥写入安装器。
 
 构建在线安装器时可以直接使用这个地址：
 
 ```powershell
-$env:XB_OSS_BASE_URL = "https://xb-svcb.oss-cn-hongkong.aliyuncs.com/xb-svcb/0.1.2"
+$env:XB_OSS_BASE_URL = "https://xb-svcb.oss-cn-hongkong.aliyuncs.com/xb-svcb/1.0"
 & .\installer\build-online.ps1 `
   -Python C:\python3.12.9\python.exe
 ```
 
-构建完成后，把 `dist\online-manifest.ini` 和五套离线安装器的 EXE/BIN 文件原名上传到 `xb-svcb/0.1.2/` 前缀。先上传全部 EXE/BIN，最后上传 `online-manifest.ini`。本地生成的 `dist\XB-SVCB-Online-Setup.exe` 是备用引导程序，不上传 GitHub Releases，也不要求放在 OSS；需要时由开发者单独提供。如果上传到内部下载位置，必须与离线安装分卷分开，避免用户误把它当作某个硬件栈的离线安装器。
+构建完成后，把 `dist\online-manifest.ini` 和五套离线安装器的 EXE/BIN 文件原名上传到 `xb-svcb/1.0/` 前缀。先上传全部 EXE/BIN，最后上传 `online-manifest.ini`。本地生成的 `dist\XB-SVCB-Online-Setup.exe` 是备用引导程序，不上传 GitHub Releases，也不要求放在 OSS；需要时由开发者单独提供。如果上传到内部下载位置，必须与离线安装分卷分开，避免用户误把它当作某个硬件栈的离线安装器。
 
 如果 OSS 上的五套离线包和 `online-manifest.ini` 没有变化，只修改了在线安装器代码，本地可以删除大分卷后复用现有清单。此时使用 `-ReuseManifest`，脚本会严格校验现有清单但不会要求本地保留五套 EXE/BIN：
 
 ```powershell
 .\installer\build-online.ps1 `
   -ReuseManifest `
-  -BaseUrl "https://xb-svcb.oss-accelerate.aliyuncs.com/xb-svcb/0.1.2" `
+  -BaseUrl "https://xb-svcb.oss-accelerate.aliyuncs.com/xb-svcb/1.0" `
   -Python C:\python3.12.9\python.exe
 ```
 
@@ -284,15 +321,15 @@ $env:XB_OSS_BASE_URL = "https://xb-svcb.oss-cn-hongkong.aliyuncs.com/xb-svcb/0.1
 在线安装器只把几 KB 的 `online-manifest.ini` 临时放入系统临时目录。大体积的 EXE/BIN 分卷优先由 Windows 自带 `curl.exe` 直接下载到在线安装器所在目录下；如果系统没有 curl，则自动回退到 Windows PowerShell 的 `Invoke-WebRequest`。两种方式都不会把大文件写入 C 盘临时目录：
 
 ```text
-<在线安装器所在目录>\XB-SVCB-Downloads\0.1.2\<stack>\
+<在线安装器所在目录>\XB-SVCB-Downloads\1.0\<stack>\
 ```
 
-例如在线安装器在 `D:\Downloads` 中并选择 CUDA126，下载中的文件和最终文件都位于 `D:\Downloads\XB-SVCB-Downloads\0.1.2\cu126\`。未完成文件使用 `.part` 后缀；curl 路径支持续传，PowerShell 回退路径会从头重新下载。SHA-256 校验通过后文件在同一目录原地改名。该目录保存用户选择的硬件栈 EXE 和全部 `.bin` 分卷，在线安装器从这里启动离线安装器。它不会在在线安装器退出时自动删除，因此也可作为完整离线包保留。在线安装器所在目录必须可写；若从只读目录、受保护目录或压缩包内运行，需要先把在线安装器移动到普通可写文件夹。
+例如在线安装器在 `D:\Downloads` 中并选择 CUDA126，下载中的文件和最终文件都位于 `D:\Downloads\XB-SVCB-Downloads\1.0\cu126\`。未完成文件使用 `.part` 后缀；curl 路径支持续传，PowerShell 回退路径会从头重新下载。SHA-256 校验通过后文件在同一目录原地改名。该目录保存用户选择的硬件栈 EXE 和全部 `.bin` 分卷，在线安装器从这里启动离线安装器。它不会在在线安装器退出时自动删除，因此也可作为完整离线包保留。在线安装器所在目录必须可写；若从只读目录、受保护目录或压缩包内运行，需要先把在线安装器移动到普通可写文件夹。
 
 上传后先验证匿名读取（在 OSS 权限配置完成后执行）：
 
 ```powershell
-$base = "https://xb-svcb.oss-cn-hongkong.aliyuncs.com/xb-svcb/0.1.2"
+$base = "https://xb-svcb.oss-cn-hongkong.aliyuncs.com/xb-svcb/1.0"
 Invoke-WebRequest -UseBasicParsing -Method Head "$base/online-manifest.ini"
 Invoke-WebRequest -UseBasicParsing -Method Head "$base/XB-SVCB-Setup-CPU.exe"
 ```
@@ -305,13 +342,13 @@ Invoke-WebRequest -UseBasicParsing -Method Head "$base/XB-SVCB-Setup-CPU.exe"
 & .\installer\build-all-packages.ps1 `
   -Python C:\python3.12.9\python.exe -RebuildWheelhouse
 & .\installer\build-online.ps1 `
-  -BaseUrl "https://你的公开下载域名/xb-svcb/0.1.2"
+  -BaseUrl "https://你的公开下载域名/xb-svcb/1.0"
 ```
 
 也可以通过环境变量提供公开目录 URL：
 
 ```powershell
-$env:XB_OSS_BASE_URL = "https://你的公开下载域名/xb-svcb/0.1.2"
+$env:XB_OSS_BASE_URL = "https://你的公开下载域名/xb-svcb/1.0"
 & .\installer\build-online.ps1
 ```
 
@@ -333,7 +370,7 @@ XB-SVCB-Setup-CUDA128-*.bin
 
 备用 OSS 版只在需要时由开发者单独分发本地生成的 `dist\XB-SVCB-Online-Setup.exe`，不上传 GitHub Releases；它本身不必放在同一个 OSS 目录。OSS 发布要求：
 
-- 推荐 Bucket 保持私有，只通过 Bucket Policy 给 `xb-svcb/0.1.2/*` 前缀开放匿名只读；不要开放匿名写入、删除或列目录权限。
+- 推荐 Bucket 保持私有，只通过 Bucket Policy 给 `xb-svcb/1.0/*` 前缀开放匿名只读；不要开放匿名写入、删除或列目录权限。
 - 绑定公开 HTTPS 域名或使用 OSS 公网 HTTPS Endpoint，不要使用内网 Endpoint，也不要把 AccessKey、Secret 或临时签名 URL 编译进安装器。
 - 文件名和目录层级必须保持不变；开启 Range 请求，EXE/BIN 使用 `application/octet-stream`，INI 使用 `text/plain; charset=utf-8`，不要启用自动压缩或内容改写。
 - 若开启防盗链，必须允许空 Referer，否则 Inno Setup 下载请求会返回 403。安装器直连不需要配置 CORS；只有网页 JavaScript 跨域读取文件时才需要 CORS。
@@ -398,7 +435,7 @@ XB-SVCB-Setup-CUDA128-2.bin
 
 安装器支持简体中文、English 和日本語。启动时会按 Windows UI 语言预选，并始终显示语言选择框。Inno Setup 的简中、日语基础消息固定在 `installer/languages/`，构建不依赖开发机是否安装可选语言包；自定义页面、依赖检测、进度、校验弹窗、完成页和开始菜单名称统一由 `xb-svcb.iss` 的 `[CustomMessages]` 提供。
 
-从 v0.1.0 开始，离线包同时携带简体中文、英文和日文发布说明。后续版本构建前也必须准备对应的三份文件；当前版本为 `release_notes_v0_1_2.md`、`release_notes_v0_1_2.en.md`、`release_notes_v0_1_2.ja.md`，`build.ps1` 会在打包前校验这三份文件存在。
+从 v0.1.0 开始，离线包同时携带简体中文、英文和日文发布说明。后续版本构建前也必须准备对应的三份文件；当前版本为 `release_notes_v1_0.md`、`release_notes_v1_0.en.md`、`release_notes_v1_0.ja.md`，`build.ps1` 会在打包前校验这三份文件存在。
 
 新增安装器文案时必须同时提供 `zhcn`、`en`、`ja` 三个同名键，并从 Pascal Script 通过 `M` / `M1` 到 `M4` 调用。`app/tests/test_installer_runtime.py` 会检查三套键完全一致、引用键均存在，且 `[Code]` 中没有重新引入面向用户的中文硬编码。
 
@@ -424,6 +461,7 @@ XB-SVCB-Setup-CUDA128-2.bin
 ## 文件职责
 
 - `build.ps1`：构建一套硬件专用包；默认 CUDA128。
+- `iscc-compile.ps1`：ISCC 编译封装，重试 `EndUpdateResource` 文件占用失败并给出排除项建议。
 - `build-all-packages.ps1`：顺序构建五套专用包。
 - `build-online.ps1`：生成带哈希清单并编译轻量在线安装器。
 - `build_online_manifest.py`：校验五套离线产物并写出 EXE/BIN 的大小与 SHA-256。

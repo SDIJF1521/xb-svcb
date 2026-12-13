@@ -145,3 +145,5 @@ upload/
 
 # 修复紧急脚本文件忽略
 tools/
+
+.archify/

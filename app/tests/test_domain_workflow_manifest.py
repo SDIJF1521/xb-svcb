@@ -182,6 +182,44 @@ def test_build_manifest_and_preview() -> None:
         raise AssertionError("空节点图应构造失败")
 
 
+def test_build_manifest_rejects_graph_without_source_node() -> None:
+    """缺起点节点的草稿可以本地保存，但不能发布到商城（跑不出音频）。"""
+    graph = _graph()
+    graph["nodes"] = [node for node in graph["nodes"] if node["type"] != "input"]
+    graph["edges"] = [edge for edge in graph["edges"] if edge["from"]["node"] != "i"]
+    try:
+        build_workflow_manifest(
+            name="无源工作流",
+            graph=graph,
+            version="1.0.0",
+            app_name="XB-SVCB",
+            marker="x",
+        )
+    except ValueError as exc:
+        assert "起点节点" in str(exc)
+    else:  # pragma: no cover - 只用于明确失败语义
+        raise AssertionError("缺起点节点的工作流不应能上传")
+
+
+def test_build_manifest_strips_local_source_paths() -> None:
+    """上架前抹掉节点里选的本地音频路径（作者本机数据，不该跟着工作流走）。"""
+    graph = _graph()
+    graph["nodes"][0]["params"] = {
+        "source_path": r"C:\Users\me\music\song.wav",
+        "source_name": "song.wav",
+    }
+    manifest = build_workflow_manifest(
+        name="分享工作流",
+        graph=graph,
+        version="1.0.0",
+        app_name="XB-SVCB",
+        marker="x",
+    )
+    node = next(item for item in manifest["graph"]["nodes"] if item["type"] == "input")
+    assert "source_path" not in node["params"]
+    assert "source_name" not in node["params"]
+
+
 def test_pymss_dependency_extraction() -> None:
     nodes = _graph()["nodes"] + [
         {"id": "u", "type": "separate", "x": 0, "y": 0, "params": {"engine": "uvr", "model": "MDX"}},

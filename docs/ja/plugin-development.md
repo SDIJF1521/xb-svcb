@@ -76,7 +76,7 @@ manifest action ID、Python handler、decorator登録名を正しく対応させ
 
 静的`.beforeCreate()`は不足する推論defaultを補い、Python `before_create`は条件・全payloadを扱います。unknown fieldを保持しidempotentにし、UI、HTTP、plugin作成taskすべてへ適用されることを考慮します。
 
-非standard Python 3.12依存は`requirements.txt`へ固定し、package時に`vendor/`へ入れます。hostはonline installしません。licenseとcompiled wheelを監査します。
+非standard Python 3.12依存は`requirements.txt`へ固定します。既定では導入時に本plugin専用venvを作成し、requirementsを導入するためnetworkを使う場合があります。package時にはpipを実行しません。offline・旧host向けには`bundled` modeで従来の`vendor/`を使えます。uninstallは対象pluginのcode、data、環境を削除します。venvは依存を分離しますが権限sandboxではありません。licenseとcompiled wheelを監査します。
 
 ## Securityと制限
 
@@ -85,10 +85,11 @@ manifest action ID、Python handler、decorator登録名を正しく対応させ
 - permissionは宣言でOS enforcementではありません。
 - pageはparent DOM、内部Bridge、任意local path、same-origin storageへ依存できません。
 - PythonはOSが許すuser resourceへ接続できます。信頼できるsourceだけを有効化します。
-- MarketplaceはGitHub HTTPS限定で、署名、hash強制、互換性・依存解決、自動更新はありません。
+- MarketplaceはGitHub HTTPS（または承認済みミラー）限定で、署名、hash強制、互換性・依存解決、自動更新はありません。
+- プラグインセンターの既定マーケットは `https://raw.githubusercontent.com/SDIJF1521/xb-svcb-mall-index/master/market.json` です。独自のインデックス URL も設定でき、一部ネットワークでの GitHub DNS 汚染に備えて「直結 → ミラー → jsDelivr」の順でインデックス取得とパッケージ取得を再試行します。ミラーは転送経路だけを変え、内容は同じ GitHub URL から取得します。
 
 ## 受け入れと問題調査
 
 validateだけではentry、Python import、handler、size、task規則を保証しません。archiveを確認し、実hostへ導入し、両switchを有効化し、全action/errorと短い実taskを確認します。同ID置換時のdata保持とuninstall削除もtestします。
 
-失敗時はmanifest/runtime/ID、entry path、final package、handler mapping、Python 3.12 importと`vendor/`、JSON return、`save_config()`、hook return、timeout、Plugin Center、app logを順に確認します。実行例は[テストとdebug](plugins/testing.md)を参照してください。
+失敗時はmanifest/runtime/ID、entry path、final package、handler mapping、Python 3.12 requirements/環境構築と互換`vendor/`、JSON return、`save_config()`、hook return、timeout、Plugin Center、app logを順に確認します。実行例は[テストとdebug](plugins/testing.md)を参照してください。

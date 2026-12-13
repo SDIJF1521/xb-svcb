@@ -76,8 +76,8 @@ def collect_stack(dist: Path, stack: str) -> list[Artifact]:
 
 
 def build_manifest(dist: Path, output: Path, version: str) -> configparser.ConfigParser:
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        raise ValueError(f"Version must be SemVer-like X.Y.Z, got: {version}")
+    if not re.fullmatch(r"\d+\.\d+(?:\.\d+)?", version):
+        raise ValueError(f"Version must be numeric X.Y or X.Y.Z, got: {version}")
 
     manifest = CaseSensitiveConfigParser(interpolation=None)
     manifest["release"] = {

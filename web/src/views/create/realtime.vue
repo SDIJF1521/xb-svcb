@@ -95,6 +95,10 @@
                 <span>变调 <b>{{ paramsFor(id).pitch > 0 ? '+' : '' }}{{ paramsFor(id).pitch }} 半音</b></span>
                 <input v-model.number="paramsFor(id).pitch" type="range" min="-12" max="12" step="1" :disabled="sessionActive" />
               </label>
+              <label v-if="frameworkOf(id) === 'rvc'" class="range-row">
+                <span>性别因子/声线粗细 <b>{{ signedFormant(paramsFor(id).formant) }}</b></span>
+                <input v-model.number="paramsFor(id).formant" type="range" min="-2" max="2" step="0.05" :disabled="sessionActive" />
+              </label>
               <label v-if="frameworkOf(id) === 'seed-vc'" class="range-row">
                 <span>实时质量 <b>{{ seedVcSteps(paramsFor(id).diffusionRatio) }} 步</b></span>
                 <input v-model.number="paramsFor(id).diffusionRatio" type="range" min="0" max="1" step="0.1" :disabled="sessionActive" />
@@ -116,6 +120,9 @@
                 <input v-model.number="paramsFor(id).filterRadius" type="range" min="0" max="7" step="1" :disabled="sessionActive" />
               </label>
             </div>
+            <p v-if="frameworkOf(id) === 'rvc'" class="latency-note">
+              性别因子/声线粗细与 RVC 变声器一致：负值更低沉浑厚，正值更明亮纤细；只改变音色，不改变音高。
+            </p>
             <label v-if="manualParamsEnabled" class="range-row threshold-row">
               <span>F0 过滤阈值 <b>{{ paramsFor(id).f0FilterThreshold.toFixed(2) }}</b></span>
               <input v-model.number="paramsFor(id).f0FilterThreshold" type="range" min="0" max="1" step="0.01" :disabled="sessionActive || !manualParamsEnabled" />
@@ -286,6 +293,7 @@ defineOptions({ name: 'RealtimeCoverPage' })
 interface Song { name: string; path: string; hint: string }
 interface LiveParams {
   pitch: number
+  formant: number
   highPitchGuardRounds: number
   f0FilterThreshold: number
   diffusionRatio: number
@@ -423,6 +431,7 @@ function frameworkName(framework?: string) { return framework === 'seed-vc' ? 'S
 function modelName(id: string) { return models.value.find((model) => model.id === id)?.name || id }
 function baseName(path: string) { return path.split(/[/\\]/).pop() || path }
 function signedDb(value: number) { return `${value > 0 ? '+' : ''}${value.toFixed(1)} dB` }
+function signedFormant(value: number) { return `${value > 0 ? '+' : ''}${value.toFixed(2)}` }
 function formatTime(seconds = 0) { const value = Math.max(0, Math.floor(seconds)); return `${Math.floor(value / 60).toString().padStart(2, '0')}:${(value % 60).toString().padStart(2, '0')}` }
 function errorMessage(error: unknown, fallback: string) {
   if (error instanceof Error && error.message) return error.message
@@ -438,6 +447,7 @@ function errorMessage(error: unknown, fallback: string) {
 function paramsFor(id: string) {
   return modelParams[id] ||= {
     pitch: 0,
+    formant: 0,
     highPitchGuardRounds: 3,
     f0FilterThreshold: 0.05,
     diffusionRatio: 0.5,
@@ -629,6 +639,7 @@ function inferenceParams(id: string): InferenceParams {
         protect: effective.protect,
         filter_radius: Math.round(effective.filterRadius),
         rvc_version: effective.rvcVersion,
+        rvc_formant: Number(Math.max(-2, Math.min(2, Number(effective.formant ?? 0))).toFixed(2)),
       }
 }
 

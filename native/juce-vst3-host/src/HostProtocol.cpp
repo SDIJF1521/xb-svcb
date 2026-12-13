@@ -215,6 +215,18 @@ var parameterList(AudioProcessor& processor)
         setProperty(item, "value", parameter->getValue());
         setProperty(item, "default", parameter->getDefaultValue());
         setProperty(item, "text", parameter->getText(parameter->getValue(), 128));
+        setProperty(item, "min_text", parameter->getText(0.0f, 128));
+        setProperty(item, "max_text", parameter->getText(1.0f, 128));
+        Array<var> samples;
+        for (int sample = 0; sample <= 8; ++sample)
+        {
+            auto sampleItem = jsonObject();
+            const auto normalized = static_cast<float>(sample) / 8.0f;
+            setProperty(sampleItem, "value", normalized);
+            setProperty(sampleItem, "text", parameter->getText(normalized, 128));
+            samples.add(sampleItem);
+        }
+        setProperty(item, "samples", var(samples));
         setProperty(item, "steps", parameter->getNumSteps());
         setProperty(item, "discrete", parameter->isDiscrete());
         setProperty(item, "boolean", parameter->isBoolean());

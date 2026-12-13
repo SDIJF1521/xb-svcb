@@ -92,20 +92,22 @@ plugin = Plugin("com.example.plugin")
 
 Sync and async handlers are supported. Returns: `ActionResult`, `dict`, `str`, or `None`, all JSON-serializable. `ActionResult.message_result(message)` and `ActionResult.create_work(payload)` are standard factories.
 
-`PluginContext`: `plugin_id: str`, `plugin_dir: Path`, `data_dir: Path`, `config: dict`, `save_config()`. Mutable data belongs in `data_dir`; packaged resources are read from `plugin_dir`.
+`PluginContext`: `plugin_id: str`, `plugin_dir: Path`, `data_dir: Path`, `config: dict`, `environment_dir: Path`, `python_executable: Path`, `save_config()`. Mutable data belongs in `data_dir`; packaged resources are read from `plugin_dir`. Use `python_executable` for Python subprocesses that need this plugin's dependencies.
 
-Each lifecycle/action/hook starts a new worker and reimports the entry. Default timeout is 30 seconds. Globals do not persist. Workers isolate crashes but are not security sandboxes.
+Each lifecycle/action/hook starts a new worker using the plugin's own Python 3.12 venv and reimports the entry. Default timeout is 30 seconds. Globals do not persist. Workers isolate crashes but are not security sandboxes.
 
 ## Lifecycle and Installation
 
-Fresh installs are disabled. Same-ID install replaces code, resets enabled state, and preserves data/storage. Uninstall removes code and plugin data. Package limits: 20 MB compressed, 50 MB extracted, 512 KB manifest, 2 MB HTML, 10 MB asset.
+The default `python.environment` is `isolated`: installation creates `<data-dir>/plugin-environments/<id>/venv`, installs `python.requirements`, and runs `pip check`. This may require network access. `bundled` preserves legacy `vendor/` packages, with a dedicated venv on current hosts. Frontend-only plugins have no Python environment.
+
+Fresh installs are disabled. Same-ID install replaces code, rebuilds the environment (or removes it for a frontend-only replacement), resets enabled state, and preserves data/storage. Failed replacement restores old code and environment. Uninstall removes code, plugin data, and only that plugin's environment. Package limits: 20 MB compressed, 50 MB extracted, 512 KB manifest, 2 MB HTML, 10 MB asset.
 
 Marketplace records require valid `id` and allowed GitHub HTTPS `bundle_url`. No signatures, hash enforcement, compatibility negotiation, dependency resolution, version comparison, automatic update, or general rollback is provided.
 
 ## Common Failures
 
 - Wrong runtime or calling `.frontend()` after `.hybrid()`.
-- Missing built entry, handler mismatch, invalid relative path, or undeclared vendored dependency.
+- Missing built entry, handler mismatch, invalid relative path, undeclared requirements, or a broken compatibility `vendor/` dependency.
 - Assuming manifest validation checks files/runtime behavior.
 - Returning non-JSON Python objects or forgetting `save_config()` / hook return.
 - Depending on persistent globals, same-origin iframe behavior, arbitrary network/player URLs, or unsupported client RPC.

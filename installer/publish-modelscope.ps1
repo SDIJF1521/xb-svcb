@@ -14,7 +14,7 @@
 param(
   [Alias('h')]
   [switch]$Help,
-  [string]$Repo = 'lkpp233/xb-svcb-bate',
+  [string]$Repo = 'lkpp233/xb-svcb',
   [string]$Revision,
   [string]$Python,
   [string]$MsCli,
@@ -31,7 +31,7 @@ Usage: .\installer\publish-modelscope.ps1 [options]
 
 Options:
   -Repo <owner/name>     Public ModelScope model repository.
-                         Defaults to lkpp233/xb-svcb-bate.
+                         Defaults to lkpp233/xb-svcb.
   -Revision <revision>   Version tag to create. Defaults to v<app-version>.
   -Python <path>         Python used to build the manifest.
   -MsCli <path>          ModelScope CLI (ms.exe). Defaults to `ms` on PATH.
@@ -48,7 +48,7 @@ Example:
   .\installer\publish-modelscope.ps1 -Python C:\python3.12.9\python.exe
 
 Verify afterwards (anonymous, no token):
-  https://www.modelscope.cn/models/lkpp233/xb-svcb-bate/files?version=v0.1.2
+  https://www.modelscope.cn/models/lkpp233/xb-svcb/files?version=v1.0
 '@ | Write-Output
   return
 }

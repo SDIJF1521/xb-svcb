@@ -1,0 +1,164 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "XB-SVCB 单曲翻唱任务时序",
+    "locale": "zh-CN",
+    "output": ".archify/sequence-xb-svcb-cover-pipeline-20261130-2145/xb-svcb-cover-sequence.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/SDIJF1521/xb-svcb.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "7d3266683db3b98b990d378d8b0c3a868d3ba0b5"
+    }
+  },
+  "participants": [
+    {
+      "id": "user",
+      "type": "external",
+      "label": "创作者",
+      "sublabel": "桌面用户",
+      "sources": [
+        { "path": "web/src/views/create/create.vue", "line": 3254, "end_line": 3275 }
+      ]
+    },
+    {
+      "id": "ui",
+      "type": "frontend",
+      "label": "Create 页面",
+      "sublabel": "create.vue",
+      "sources": [
+        { "path": "web/src/views/create/create.vue", "line": 3228, "end_line": 3239 },
+        { "path": "web/src/views/create/create.vue", "line": 3254, "end_line": 3275 }
+      ]
+    },
+    {
+      "id": "bridge",
+      "type": "backend",
+      "label": "Api 门面",
+      "sublabel": "bridge.py",
+      "sources": [
+        { "path": "app/api/bridge.py", "line": 686, "end_line": 687 }
+      ]
+    },
+    {
+      "id": "worksvc",
+      "type": "backend",
+      "label": "WorkService",
+      "sublabel": "任务创建与查询",
+      "sources": [
+        { "path": "app/application/work_service.py", "line": 286, "end_line": 294 },
+        { "path": "app/application/work_service.py", "line": 620, "end_line": 659 }
+      ]
+    },
+    {
+      "id": "convsvc",
+      "type": "backend",
+      "label": "转换队列",
+      "sublabel": "单线程流水线",
+      "sources": [
+        { "path": "app/application/conversion_service.py", "line": 469, "end_line": 482 },
+        { "path": "app/application/conversion_service.py", "line": 3244, "end_line": 3270 }
+      ]
+    },
+    {
+      "id": "worker",
+      "type": "backend",
+      "label": "模型 Worker",
+      "sublabel": "UVR / svc_worker",
+      "sources": [
+        { "path": "app/infrastructure/svc_engine.py", "line": 198, "end_line": 244 },
+        { "path": "app/infrastructure/uvr_tool.py", "line": 95, "end_line": 110 }
+      ]
+    },
+    {
+      "id": "ffmpeg",
+      "type": "backend",
+      "label": "FFmpeg",
+      "sublabel": "混音与响度",
+      "sources": [
+        { "path": "app/infrastructure/ffmpeg_tool.py", "line": 748, "end_line": 800 },
+        { "path": "app/infrastructure/ffmpeg_tool.py", "line": 820, "end_line": 856 }
+      ]
+    },
+    {
+      "id": "store",
+      "type": "database",
+      "label": "works.json",
+      "sublabel": "作品记录 + works/",
+      "sources": [
+        { "path": "app/infrastructure/storage.py", "line": 63, "end_line": 95 },
+        { "path": "app/config.py", "line": 1245, "end_line": 1257 }
+      ]
+    }
+  ],
+  "segments": [
+    { "from": 145, "to": 374, "label": "创建与入队" },
+    { "from": 378, "to": 530, "label": "分离与 F0" },
+    { "from": 534, "to": 772, "label": "推理与混音" },
+    { "from": 776, "to": 972, "label": "状态回传" }
+  ],
+  "messages": [
+    { "id": "fill", "from": "user", "to": "ui", "y": 160, "label": "填写歌曲、模型与增强参数，点击生成" },
+    { "id": "create", "from": "ui", "to": "bridge", "y": 188, "label": "create_work(payload)", "variant": "emphasis" },
+    { "id": "dispatch", "from": "bridge", "to": "worksvc", "y": 216, "label": "create()" },
+    { "id": "persist", "from": "worksvc", "to": "store", "y": 244, "label": "写入任务记录 status=queue" },
+    { "id": "enqueue", "from": "worksvc", "to": "convsvc", "y": 272, "label": "start(work_id)", "variant": "emphasis", "note": "串行队列，逐个执行" },
+    { "id": "view", "from": "convsvc", "to": "bridge", "y": 340, "label": "任务视图（steps 全部 pending）", "variant": "return" },
+    { "id": "view-ui", "from": "bridge", "to": "ui", "y": 368, "label": "work JSON，前端开始轮询", "variant": "return" },
+    { "id": "separate", "from": "convsvc", "to": "worker", "y": 396, "label": "separate(源音频, 分离模型, device)", "variant": "emphasis", "note": "环境缺失时降级为原音频" },
+    { "id": "stems", "from": "worker", "to": "convsvc", "y": 462, "label": "vocals + instrumental", "variant": "return" },
+    { "id": "f0", "from": "convsvc", "to": "worker", "y": 490, "label": "extract_f0（so-vits 专属）" },
+    { "id": "f0-back", "from": "worker", "to": "convsvc", "y": 518, "label": "f0.npy + 浊音占比", "variant": "return" },
+    { "id": "infer", "from": "convsvc", "to": "worker", "y": 548, "label": "infer（30s 切片 + 扩散）", "variant": "emphasis", "note": "只重试确认的高音掉音" },
+    { "id": "infer-back", "from": "worker", "to": "convsvc", "y": 614, "label": "converted_raw.wav", "variant": "return" },
+    { "id": "loudness", "from": "convsvc", "to": "ffmpeg", "y": 642, "label": "adaptive_mix_profile（EBU R128）" },
+    { "id": "gains", "from": "ffmpeg", "to": "convsvc", "y": 670, "label": "人声 / 伴奏增益", "variant": "return" },
+    { "id": "mix", "from": "convsvc", "to": "ffmpeg", "y": 698, "label": "mix(人声 + 伴奏, glue)", "variant": "emphasis", "note": "此前已完成修复与增强" },
+    { "id": "mix-back", "from": "ffmpeg", "to": "convsvc", "y": 764, "label": "output.wav", "variant": "return" },
+    { "id": "done", "from": "convsvc", "to": "store", "y": 792, "label": "status=done · output_path · history" },
+    { "id": "poll", "from": "ui", "to": "bridge", "y": 820, "label": "get_work(id) 每 800ms", "variant": "dashed" },
+    { "id": "poll-work", "from": "bridge", "to": "worksvc", "y": 848, "label": "get()" },
+    { "id": "poll-store", "from": "worksvc", "to": "store", "y": 876, "label": "读取作品记录" },
+    { "id": "poll-data", "from": "store", "to": "worksvc", "y": 904, "label": "progress / steps / status", "variant": "return" },
+    { "id": "poll-view", "from": "worksvc", "to": "bridge", "y": 932, "label": "任务视图", "variant": "return" },
+    { "id": "poll-ui", "from": "bridge", "to": "ui", "y": 960, "label": "status / progress / steps", "variant": "return" }
+  ],
+  "activations": [
+    { "participant": "ui", "from": 180, "to": 372, "type": "frontend" },
+    { "participant": "bridge", "from": 188, "to": 372, "type": "backend" },
+    { "participant": "worksvc", "from": 216, "to": 300, "type": "backend" },
+    { "participant": "store", "from": 244, "to": 280, "type": "database" },
+    { "participant": "convsvc", "from": 272, "to": 798, "type": "backend" },
+    { "participant": "worker", "from": 396, "to": 467, "type": "backend" },
+    { "participant": "worker", "from": 490, "to": 620, "type": "backend" },
+    { "participant": "ffmpeg", "from": 642, "to": 676, "type": "backend" },
+    { "participant": "ffmpeg", "from": 698, "to": 769, "type": "backend" },
+    { "participant": "store", "from": 792, "to": 820, "type": "database" },
+    { "participant": "ui", "from": 815, "to": 966, "type": "frontend" },
+    { "participant": "bridge", "from": 820, "to": 966, "type": "backend" },
+    { "participant": "worksvc", "from": 848, "to": 938, "type": "backend" },
+    { "participant": "store", "from": 876, "to": 909, "type": "database" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "同步返回、异步执行",
+      "items": [
+        "create_work 只创建记录并入队，立即把 work JSON 返回前端",
+        "真正耗时的分离、推理、混音在 ConversionService 的后台线程里跑",
+        "前端每 800ms 轮询 get_work，读取 steps 与 progress，而不是等待长请求"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "降级与兜底",
+      "items": [
+        "UVR/PyMSS 未就绪时分离降级为原音频（simulated），流水线继续",
+        "没有可用伴奏时只输出干声；FFmpeg 混音失败回退为转码后的人声",
+        "F0 提取失败不阻断任务，推理内部会再算一次基频"
+      ]
+    }
+  ]
+}

@@ -82,6 +82,9 @@ Examples:
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot   # repo root
+# Shared ISCC wrapper: retries the EndUpdateResource file-lock failure that
+# antivirus real-time scanning causes on the freshly written setup EXE.
+. (Join-Path $PSScriptRoot 'iscc-compile.ps1')
 $isccPrivilegeArgs = @()
 if ($RequireAdmin) { $isccPrivilegeArgs += '/DXB_REQUIRE_ADMIN=1' }
 Set-Location -Path $Root
@@ -338,6 +341,7 @@ function Assert-AppPayloadFresh {
     (Join-Path $Root 'app\infrastructure'),
     (Join-Path $Root 'app\main.py'),
     (Join-Path $Root 'app\config.py'),
+    (Join-Path $Root 'plugin-sdk\python\xb_svcb_plugin'),
     (Join-Path $Root 'installer\xb-svcb-app.spec')
   )
   $sourceFiles = @()
@@ -347,6 +351,11 @@ function Assert-AppPayloadFresh {
     } elseif (Test-Path -LiteralPath $sourceRoot -PathType Leaf) {
       $sourceFiles += @(Get-Item -LiteralPath $sourceRoot)
     }
+  }
+  # 前端资源（启动动画/托盘图标/主界面）也属于 exe 载荷，先于 exe 重新构建时不能复用旧包。
+  $webDist = Join-Path $Root 'web\dist'
+  if (Test-Path -LiteralPath $webDist -PathType Container) {
+    $sourceFiles += @(Get-ChildItem -LiteralPath $webDist -Recurse -File)
   }
   $outputTime = (Get-Item -LiteralPath $appExe).LastWriteTimeUtc
   $newer = @($sourceFiles | Where-Object { $_.LastWriteTimeUtc -gt $outputTime })
@@ -618,8 +627,10 @@ function Stage-Python312Runtime(
     (Join-Path $PayloadDir 'Lib\venv\__init__.py')
     (Join-Path $PayloadDir 'Lib\ensurepip\__init__.py')
   )
+  $cachedPipWheels = @(Get-ChildItem -LiteralPath (Join-Path $PayloadDir 'Lib\ensurepip\_bundled') -Filter 'pip-*.whl' -File -ErrorAction SilentlyContinue)
   if (($cachedSignature -eq $sourceSignature) -and
-      @($cachedFiles | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) }).Count -eq 0) {
+      @($cachedFiles | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) }).Count -eq 0 -and
+      $cachedPipWheels.Count -gt 0) {
     Write-Host ("Reusing bundled CPython 3.12 runtime: {0}" -f $PayloadDir) -ForegroundColor DarkGray
     return
   }
@@ -817,10 +828,21 @@ $workerFiles = @(
   "rvc_worker.py",
   "seedvc_worker.py",
   "ddsp_worker.py",
-  "vocal_enhancement_worker.py"
+  "vocal_enhancement_worker.py",
+  "plugin_worker.py"
 )
 foreach ($worker in $workerFiles) {
   Require-File (Join-Path $Root "app\infrastructure\$worker") "Worker source $worker"
+}
+# 与 worker 一起以真实 .py 形式进入 _internal/infrastructure；RVC 实时 worker 在
+# 启动时导入它，漏打包会让“性别因子/声线粗细”参数导致整段推理失败。
+Require-File (Join-Path $Root "app\infrastructure\formant_shift.py") "RVC formant helper source"
+# AI 编辑助手的频谱分析工具随应用主进程打包（模块在 PyInstaller 归档内）。
+Require-File (Join-Path $Root "app\application\audio_spectrum.py") "AI spectrum analysis module source"
+$pluginSdkRoot = Join-Path $Root 'plugin-sdk\python\xb_svcb_plugin'
+$pluginSdkFiles = @('__init__.py', 'api.py')
+foreach ($sdkFile in $pluginSdkFiles) {
+  Require-File (Join-Path $pluginSdkRoot $sdkFile) "Python plugin SDK source $sdkFile"
 }
 Require-WorkerContract `
   (Join-Path $Root "app\infrastructure\f0_worker.py") `
@@ -832,9 +854,9 @@ Require-WorkerContract `
   "Formant pitch worker source" `
   @("--high-threshold", "FORMANT_PITCH_OK") `
   @("--out-npy", "F0_OK")
-Require-File (Join-Path $Root "docs\release-notes\release_notes_v0_1_2.md") "v0.1.2 Simplified Chinese release notes"
-Require-File (Join-Path $Root "docs\release-notes\release_notes_v0_1_2.en.md") "v0.1.2 English release notes"
-Require-File (Join-Path $Root "docs\release-notes\release_notes_v0_1_2.ja.md") "v0.1.2 Japanese release notes"
+Require-File (Join-Path $Root "docs\release-notes\release_notes_v1_0.md") "v1.0 Simplified Chinese release notes"
+Require-File (Join-Path $Root "docs\release-notes\release_notes_v1_0.en.md") "v1.0 English release notes"
+Require-File (Join-Path $Root "docs\release-notes\release_notes_v1_0.ja.md") "v1.0 Japanese release notes"
 Require-File (Join-Path $Root "docs\api.md") "FastAPI integration guide"
 Require-File (Join-Path $Root "install\configure_user_env.py") "User environment helper"
 Require-File (Join-Path $Root "install\detect_python.bat") "Python runtime detector"
@@ -1066,6 +1088,15 @@ if (-not $SkipWebBuild) {
   }
 }
 Require-File (Join-Path $Root "web\dist\index.html") "Frontend entry (build without -SkipWebBuild)"
+# 启动动画与托盘图标同样来自前端构建产物：缺失时 exe 仍能启动，但会没有启动动画/托盘图标，
+# 这里在打包前直接报错，避免 -SkipWebBuild 复用了旧 dist。
+Require-File (Join-Path $Root "web\dist\splash.html") "Startup splash page (web/public/splash.html is copied by the frontend build)"
+Require-File (Join-Path $Root "web\dist\log.png") "Startup splash logo"
+Require-File (Join-Path $Root "web\dist\favicon.ico") "Tray icon"
+$webAssets = Join-Path $Root "web\dist\assets"
+if (-not (Test-Path -LiteralPath $webAssets -PathType Container)) {
+  throw "Frontend assets directory is missing: $webAssets. Rebuild the frontend before packaging."
+}
 
 # 2) Build app exe with PyInstaller
 if (-not $SkipAppBuild) {
@@ -1105,16 +1136,29 @@ if ($SkipAppBuild) {
   Assert-AppPayloadFresh
 }
 
-# PyInstaller data files must be present on disk for the external AI environments.
+# PyInstaller data files must be present on disk for external worker and plugin environments.
 $stagedInternal = Join-Path $Root "dist\XB-SVCB\_internal"
 Require-File (Join-Path $stagedInternal "python312.dll") "Staged CPython 3.12 runtime (rebuild app without -SkipAppBuild)"
 Require-File (Join-Path $stagedInternal "web\dist\index.html") "Staged frontend entry"
+Require-File (Join-Path $stagedInternal "web\dist\splash.html") "Staged startup splash page"
+Require-File (Join-Path $stagedInternal "web\dist\log.png") "Staged startup splash logo"
+Require-File (Join-Path $stagedInternal "web\dist\favicon.ico") "Staged tray icon"
+$stagedWebAssets = Join-Path $stagedInternal "web\dist\assets"
+if (-not (Test-Path -LiteralPath $stagedWebAssets -PathType Container)) {
+  throw "Staged frontend assets directory is missing: $stagedWebAssets. Rebuild the application without -SkipAppBuild."
+}
 foreach ($worker in $workerFiles) {
   Require-File (Join-Path $stagedInternal "infrastructure\$worker") "Staged worker $worker"
   Require-MatchingFile `
     (Join-Path $Root "app\infrastructure\$worker") `
     (Join-Path $stagedInternal "infrastructure\$worker") `
     "Staged worker $worker"
+}
+foreach ($sdkFile in $pluginSdkFiles) {
+  Require-MatchingFile `
+    (Join-Path $pluginSdkRoot $sdkFile) `
+    (Join-Path $stagedInternal "plugin_sdk_python\xb_svcb_plugin\$sdkFile") `
+    "Staged Python plugin SDK $sdkFile"
 }
 Require-WorkerContract `
   (Join-Path $stagedInternal "infrastructure\f0_worker.py") `
@@ -1173,6 +1217,17 @@ Write-Host ("ISCC: {0}" -f $iscc) -ForegroundColor Green
 
 New-Item -ItemType Directory -Force -Path (Join-Path $Root "dist") | Out-Null
 $distDir = Join-Path $Root "dist"
+# ISCC stamps the setup EXE's resources at the end of the compile; an antivirus
+# scan of that fresh EXE can block it ("EndUpdateResource failed (110)").
+# Invoke-IsccCompile retries those locks, but an exclusion removes the race.
+$unexcludedPaths = @()
+foreach ($avPath in @($distDir, (Join-Path $Root ".tmp"))) {
+  if ((Test-DefenderExclusion -Path $avPath) -eq $false) { $unexcludedPaths += $avPath }
+}
+if ($unexcludedPaths.Count -gt 0) {
+  $exclusionArgs = ($unexcludedPaths | ForEach-Object { "-ExclusionPath '{0}'" -f $_ }) -join ' '
+  Write-Warning ("Not excluded from Windows Defender: {0}`nAntivirus scanning can break the final ISCC resource update. In an elevated PowerShell run: Add-MpPreference {1}" -f ($unexcludedPaths -join '; '), $exclusionArgs)
+}
 if ($BootstrapperOnly) {
   $existingSlices = @(Get-ChildItem -LiteralPath $distDir -Filter "$outputBaseName-*.bin" -File -ErrorAction SilentlyContinue)
   if ($existingSlices.Count -eq 0) {
@@ -1184,8 +1239,10 @@ if ($BootstrapperOnly) {
   }
   New-Item -ItemType Directory -Force -Path $compileDir | Out-Null
   try {
-    & $iscc @isccPrivilegeArgs "/DXB_PACKAGE_STACK=$packageStack" "/DXB_OUTPUT_BASENAME=$outputBaseName" "/O$compileDir" (Join-Path $Root "installer\xb-svcb.iss")
-    if ($LASTEXITCODE -ne 0) { throw "ISCC compile failed (exit code $LASTEXITCODE)" }
+    Invoke-IsccCompile -Iscc $iscc `
+      -Arguments (@($isccPrivilegeArgs) + @("/DXB_PACKAGE_STACK=$packageStack", "/DXB_OUTPUT_BASENAME=$outputBaseName", "/O$compileDir", (Join-Path $Root "installer\xb-svcb.iss"))) `
+      -OutputExe (Join-Path $compileDir "$outputBaseName.exe") `
+      -ResumeHint (".\installer\build.ps1 -Stacks {0} -BootstrapperOnly -SkipWheelhouse -SkipWebBuild -SkipAppBuild -SkipJuceHostBuild" -f $packageStack)
 
     $tempExe = Join-Path $compileDir "$outputBaseName.exe"
     Require-File $tempExe "Installer bootstrapper"
@@ -1212,8 +1269,10 @@ if ($BootstrapperOnly) {
   # Replace only this hardware package; keep the other package families.
   Get-ChildItem -LiteralPath $distDir -Filter "$outputBaseName*" -File -ErrorAction SilentlyContinue |
     Remove-Item -Force
-  & $iscc @isccPrivilegeArgs "/DXB_PACKAGE_STACK=$packageStack" "/DXB_OUTPUT_BASENAME=$outputBaseName" (Join-Path $Root "installer\xb-svcb.iss")
-  if ($LASTEXITCODE -ne 0) { throw "ISCC compile failed (exit code $LASTEXITCODE)" }
+  Invoke-IsccCompile -Iscc $iscc `
+    -Arguments (@($isccPrivilegeArgs) + @("/DXB_PACKAGE_STACK=$packageStack", "/DXB_OUTPUT_BASENAME=$outputBaseName", (Join-Path $Root "installer\xb-svcb.iss"))) `
+    -OutputExe (Join-Path $distDir "$outputBaseName.exe") `
+    -ResumeHint (".\installer\build.ps1 -Stacks {0} -SkipWheelhouse -SkipWebBuild -SkipAppBuild -SkipJuceHostBuild" -f $packageStack)
 
   $out = Join-Path $distDir "$outputBaseName.exe"
   Require-File $out "Installer bootstrapper"

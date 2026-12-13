@@ -78,20 +78,22 @@ plugin = Plugin("com.example.plugin")
 
 sync/async対応です。returnはJSON serialize可能な`ActionResult`、`dict`、`str`、`None`です。標準factoryは`message_result()`と`create_work()`です。
 
-`PluginContext`は`plugin_id`、`plugin_dir`、`data_dir`、`config`、`save_config()`。mutable dataは`data_dir`、package resourceは`plugin_dir`です。
+`PluginContext`は`plugin_id`、`plugin_dir`、`data_dir`、`config`、`environment_dir`、`python_executable`、`save_config()`。mutable dataは`data_dir`、package resourceは`plugin_dir`です。本plugin依存が必要なPython subprocessには`python_executable`を使います。
 
-lifecycle/action/hookごとにfresh workerで再importし、既定timeoutは30秒、globalは保持しません。crashを分離しますがsecurity sandboxではありません。
+lifecycle/action/hookごとに本plugin専用Python 3.12 venvのfresh workerで再importし、既定timeoutは30秒、globalは保持しません。crashを分離しますがsecurity sandboxではありません。
 
 ## Lifecycleと導入
 
-新規導入は無効です。同ID導入はcode置換、enabled reset、data/storage保持です。uninstallはcodeとdataを削除します。上限は圧縮20 MB、展開50 MB、manifest 512 KB、HTML 2 MB、asset 10 MBです。
+既定の`python.environment`は`isolated`です。導入時に`<data-dir>/plugin-environments/<id>/venv`を作成し、`python.requirements`を導入して`pip check`を実行します。networkが必要な場合があります。`bundled`は旧`vendor/` packageを互換modeで扱い、現在のhostでは専用venvも作成します。frontendのみのpluginはPython環境を持ちません。
+
+新規導入は無効です。同ID導入はcode置換、環境再構築（新版がfrontendのみなら削除）、enabled reset、data/storage保持です。失敗時は旧codeと旧環境を復元します。uninstallはcode、data、対象plugin環境を削除します。上限は圧縮20 MB、展開50 MB、manifest 512 KB、HTML 2 MB、asset 10 MBです。
 
 Marketplaceはvalid `id`と許可GitHub HTTPS `bundle_url`が必要です。署名、hash強制、互換性・依存解決、version比較、自動update、一般rollbackはありません。
 
 ## よくある失敗
 
 - runtime誤り、`.hybrid()`後の`.frontend()`。
-- build entry不足、handler不一致、不正相対path、vendor依存不足。
+- build entry不足、handler不一致、不正相対path、requirements未宣言、互換vendor依存不足。
 - manifest validationがfile/runtimeも確認すると誤解。
 - non-JSON return、`save_config()`やhook return忘れ。
 - persistent global、same-origin iframe、任意network/player、未提供RPCへの依存。

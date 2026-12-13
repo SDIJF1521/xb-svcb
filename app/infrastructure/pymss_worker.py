@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import json
+import logging
+import os
 import re
 import shutil
 import sys
@@ -27,6 +30,93 @@ except ImportError:  # package import used by tests/application tooling
 
 
 _AUDIO_SUFFIXES = {".wav", ".flac", ".mp3", ".m4a", ".ogg", ".aiff", ".aif"}
+
+# bs_roformer / mel_band_roformer 的注意力显存/内存与 chunk_size 近似平方相关。
+# CPU 机器上模型默认的 960000（约 21.8s）很容易一次申请 1.4GB 以上而失败，
+# 按下面几档逐级降分块后，显存/内存需求会下降一个数量级，质量损失很小。
+_MEMORY_RETRY_CHUNKS = (485100, 264600, 176400)
+_MEMORY_ERROR_MARKERS = (
+    "not enough memory",
+    "defaultcpuallocator",
+    "out of memory",
+    "cuda out of memory",
+    "cuda_error_out_of_memory",
+    "cannot allocate memory",
+    "can't allocate memory",
+    "内存不足",
+)
+
+
+def _is_memory_error(messages: list[str] | tuple[str, ...]) -> bool:
+    """PyMSS 会在内部捕获分离异常并写日志，只能从日志文本判断是否 OOM。"""
+    text = "\n".join(str(message or "") for message in messages).lower()
+    return any(marker in text for marker in _MEMORY_ERROR_MARKERS)
+
+
+def _env_positive_int(name: str) -> int | None:
+    raw = os.environ.get(name)
+    if raw is None or not str(raw).strip():
+        return None
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _base_inference_params() -> dict[str, object]:
+    """用户可通过环境变量覆盖分块参数，便于低内存机器长期使用小分块。"""
+    params: dict[str, object] = {"normalize": False}
+    for key, env_name in (
+        ("batch_size", "XB_PYMSS_BATCH_SIZE"),
+        ("chunk_size", "XB_PYMSS_CHUNK_SIZE"),
+        ("overlap_size", "XB_PYMSS_OVERLAP_SIZE"),
+        ("stem_batch_size", "XB_PYMSS_STEM_BATCH_SIZE"),
+    ):
+        value = _env_positive_int(env_name)
+        if value is not None:
+            params[key] = value
+    return params
+
+
+def _next_memory_params(
+    model_type: str,
+    current: dict[str, object],
+) -> dict[str, object] | None:
+    """返回下一档更省内存的推理参数；已到最小档则返回 None。"""
+    kind = str(model_type or "").lower()
+    if kind.startswith("vr"):
+        # VR 模型没有 chunk_size 概念，只能用 batch_size=1 降低峰值内存。
+        if int(current.get("batch_size") or 2) <= 1:
+            return None
+        return {**current, "batch_size": 1}
+    current_chunk = int(current.get("chunk_size") or 960000)
+    for chunk_size in _MEMORY_RETRY_CHUNKS:
+        if chunk_size >= current_chunk:
+            continue
+        return {
+            **current,
+            "batch_size": 1,
+            "stem_batch_size": 1,
+            "chunk_size": chunk_size,
+            "overlap_size": min(int(current.get("overlap_size") or 48000), max(4410, chunk_size // 12)),
+        }
+    return None
+
+
+class _PyMssLogCollector(logging.Handler):
+    """收集 PyMSS 自己吞掉的 warning/error（例如 ``Cannot separate track ...``）。"""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            self.messages.append(str(record.getMessage()))
+        except Exception:  # noqa: BLE001 - 日志收集不能影响分离
+            pass
+
 
 
 def _download_progress_emitter(
@@ -611,29 +701,90 @@ def main() -> int:
         reference_rms, _, _ = _audio_stats(source)
     except Exception:
         reference_rms = 0.0
-    separator = MSSeparator.from_model_name(
-        args.model,
-        model_dir=str(model_dir),
-        download=False,
-        device=device_name,
-        device_ids=[0],
-        output_format="wav",
-        store_dirs=str(raw_dir),
-        save_as_folder=False,
-        inference_params={"normalize": False},
-    )
-    training = getattr(getattr(separator, "config", None), "training", {})
-    configured_stems = training.get("instruments", ()) if hasattr(training, "get") else ()
-    if isinstance(configured_stems, str):
-        configured_stems = (configured_stems,)
-    elif not isinstance(configured_stems, (list, tuple)):
-        configured_stems = ()
+    inference_params = _base_inference_params()
+    pymss_logger = logging.getLogger("logger")
+    configured_stems: tuple[str, ...] = ()
     target_instrument = ""
-    if hasattr(training, "get"):
-        target_instrument = str(training.get("target_instrument") or "").strip()
-        if target_instrument.casefold() in {"null", "none", "~"}:
-            target_instrument = ""
-    configured_names = [str(value) for value in configured_stems or () if str(value).strip()]
+    model_type = ""
+    raw_outputs: list[Path] = []
+    memory_failure = False
+    collected_messages: list[str] = []
+    while True:
+        # 每次重试都清掉上一轮可能留下的半个输出，避免误判成功。
+        if raw_dir.exists():
+            shutil.rmtree(raw_dir, ignore_errors=True)
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        collector = _PyMssLogCollector()
+        pymss_logger.addHandler(collector)
+        separator = None
+        try:
+            separator = MSSeparator.from_model_name(
+                args.model,
+                model_dir=str(model_dir),
+                download=False,
+                device=device_name,
+                device_ids=[0],
+                output_format="wav",
+                store_dirs=str(raw_dir),
+                save_as_folder=False,
+                inference_params=inference_params,
+            )
+            model_type = str(getattr(separator, "model_type", "") or "")
+            training = getattr(getattr(separator, "config", None), "training", {})
+            if not configured_stems:
+                raw_stems = training.get("instruments", ()) if hasattr(training, "get") else ()
+                if isinstance(raw_stems, str):
+                    raw_stems = (raw_stems,)
+                elif not isinstance(raw_stems, (list, tuple)):
+                    raw_stems = ()
+                configured_stems = tuple(str(value) for value in raw_stems if str(value).strip())
+                if hasattr(training, "get"):
+                    target_instrument = str(training.get("target_instrument") or "").strip()
+                    if target_instrument.casefold() in {"null", "none", "~"}:
+                        target_instrument = ""
+            separator.process_folder(str(source))
+        finally:
+            pymss_logger.removeHandler(collector)
+            if separator is not None:
+                close = getattr(separator, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:  # noqa: BLE001 - 关闭失败不覆盖真实分离结果
+                        pass
+            gc.collect()
+        collected_messages.extend(collector.messages)
+        raw_outputs = _audio_files(raw_dir)
+        memory_failure = bool(not raw_outputs and _is_memory_error(collector.messages))
+        if raw_outputs or not memory_failure:
+            break
+        next_params = _next_memory_params(model_type, inference_params)
+        if next_params is None:
+            break
+        inference_params = next_params
+        print(
+            "XB: PyMSS 内存不足，降低分块后重试 "
+            f"(batch_size={inference_params.get('batch_size')}, "
+            f"chunk_size={inference_params.get('chunk_size')}, "
+            f"overlap_size={inference_params.get('overlap_size')})",
+            flush=True,
+        )
+    if not raw_outputs and memory_failure:
+        detail = next(
+            (
+                message
+                for message in collected_messages
+                if "memory" in message.lower() or "内存" in message
+            ),
+            "",
+        )
+        if detail:
+            print(f"XB: PyMSS 内存不足详情: {detail}", flush=True)
+        raise RuntimeError(
+            "PyMSS 分离失败：内存不足。请关闭其它占用内存的程序后重试；"
+            "仍失败时改用 UVR 分离，或选择更小的 PyMSS 模型。"
+        )
+    configured_names = list(configured_stems)
     normalized_stems, primary_norm = _resolve_output_stems(
         configured_names, target_instrument
     )
@@ -643,14 +794,6 @@ def main() -> int:
         or args.target_stem
         or (configured_names[0] if configured_names else "")
     )
-    try:
-        separator.process_folder(str(source))
-    finally:
-        close = getattr(separator, "close", None)
-        if callable(close):
-            close()
-
-    raw_outputs = _audio_files(raw_dir)
 
     def _normalized_label(output: Path) -> str:
         raw_label = _match_configured_stem(output.stem, configured_names) or output.stem

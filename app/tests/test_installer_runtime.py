@@ -360,15 +360,57 @@ def test_installer_entrypoints_suppress_uv_cross_drive_hardlink_warning() -> Non
 
 def test_pyinstaller_packages_python_plugin_worker_and_sdk() -> None:
     spec = (ROOT / "installer" / "xb-svcb-app.spec").read_text(encoding="utf-8")
+    build = (ROOT / "installer" / "build.ps1").read_text(encoding="utf-8")
     installer = INSTALLER_SCRIPT.read_text(encoding="utf-8")
     setup = (ROOT / "install" / "install.py").read_text(encoding="utf-8")
 
+    assert 'for sdk_file in ("__init__.py", "api.py"):' in spec
     assert '"plugin_sdk_python/xb_svcb_plugin"' in spec
     assert '"plugin_worker.py"' in spec
+    # RVC 实时 worker 在启动时导入 formant_shift.py；漏打包会让整个实时推理失败。
+    assert '"formant_shift.py"' in spec
+    assert "infrastructure\\formant_shift.py" in installer
+    assert "RVC formant helper source" in build
+    workers = build.split("$workerFiles = @(", 1)[1].split(")", 1)[0]
+    assert '"plugin_worker.py"' in workers
+    assert "(Join-Path $Root 'plugin-sdk\\python\\xb_svcb_plugin')" in build
+    assert "$pluginSdkRoot = Join-Path $Root 'plugin-sdk\\python\\xb_svcb_plugin'" in build
+    assert "$pluginSdkFiles = @('__init__.py', 'api.py')" in build
+    assert "foreach ($sdkFile in $pluginSdkFiles)" in build
+    assert "Join-Path $stagedInternal \"plugin_sdk_python\\xb_svcb_plugin\\$sdkFile\"" in build
+    assert "'Lib\\ensurepip\\_bundled'" in build
+    assert "-Filter 'pip-*.whl'" in build
+    assert "$cachedPipWheels.Count -gt 0" in build
     assert 'PLUGIN_VENV = ROOT / ".venv-plugins"' in setup
     assert '"plugins": lambda uv, stack: step_plugins(uv)' in setup
+    assert 'run([str(py), "-I", "-c", "import ensurepip, venv"])' in setup
+    assert "function PluginPythonAvailable(const FileName: String): Boolean;" in installer
+    assert "'-I -c \"import ensurepip, venv\"'" in installer
     assert "function ValidatePluginRuntime(): Boolean;" in installer
     assert ".venv-plugins\\Scripts\\python.exe" in installer
+    assert "PluginSdkApi" in installer
+    assert "PluginPythonAvailable(PluginPython)" in installer
+    bundled_validation = installer.split("function ValidateBundledRuntime(): Boolean;", 1)[1].split(
+        "function ValidatePluginRuntime(): Boolean;", 1
+    )[0]
+    assert "plugin_sdk_python\\xb_svcb_plugin\\api.py" in bundled_validation
+
+
+def test_plugin_bootstrap_installer_probes_standard_library_in_isolation(
+    tmp_path: Path, monkeypatch
+) -> None:
+    installer = _load_install_module()
+    monkeypatch.setattr(installer, "PLUGIN_VENV", tmp_path / ".venv-plugins")
+    monkeypatch.setattr(installer, "ensure_venv", lambda *args: None)
+    python = installer.venv_python(installer.PLUGIN_VENV)
+    python.parent.mkdir(parents=True)
+    python.write_text("", encoding="ascii")
+    commands = []
+    monkeypatch.setattr(installer, "run", lambda command, **kwargs: commands.append(command))
+
+    installer.step_plugins("uv")
+
+    assert commands == [[str(python), "-I", "-c", "import ensurepip, venv"]]
 
 
 def test_ffmpeg_file_check_does_not_expand_app_before_directory_initialization() -> None:
@@ -586,6 +628,48 @@ def test_rvc_recipe_installs_official_stack_dependencies(tmp_path: Path) -> None
     assert not any("rvc-python" in dep for dep in deps)
 
 
+def test_rvc_runtime_self_check_reports_missing_dependencies(monkeypatch) -> None:
+    installer = _load_install_module()
+    monkeypatch.setattr(
+        installer.subprocess,
+        "run",
+        lambda *_a, **_k: SimpleNamespace(
+            returncode=0, stdout='["faiss", "numpy"]\n', stderr=""
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="faiss"):
+        installer._verify_rvc_runtime_imports("python.exe")
+
+
+def test_rvc_runtime_self_check_passes_when_dependencies_exist(monkeypatch) -> None:
+    installer = _load_install_module()
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, **_kwargs):  # noqa: ANN001, ANN202
+        calls.append(list(cmd))
+        return SimpleNamespace(returncode=0, stdout="[]\n", stderr="")
+
+    monkeypatch.setattr(installer.subprocess, "run", fake_run)
+
+    installer._verify_rvc_runtime_imports("python.exe")
+
+    assert len(calls) == 1
+    assert "find_spec" in calls[0][2]
+
+
+def test_rvc_runtime_self_check_fails_when_probe_cannot_run(monkeypatch) -> None:
+    installer = _load_install_module()
+    monkeypatch.setattr(
+        installer.subprocess,
+        "run",
+        lambda *_a, **_k: SimpleNamespace(returncode=1, stdout="", stderr="boom"),
+    )
+
+    with pytest.raises(RuntimeError, match="自检失败"):
+        installer._verify_rvc_runtime_imports("python.exe")
+
+
 def test_rvc_base_models_are_seeded_into_the_models_directory(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -642,9 +726,37 @@ def test_directml_wheel_plan_includes_cpu_legacy_and_rvc_deps(tmp_path: Path, mo
                    dep for dep in installer.RVC_INFERENCE_DEPS
                    if not dep.startswith("fairseq")
                ) for batch in plan)
+    assert any(batch.label == "rvc directml fairseq runtime" and
+               "omegaconf==2.3.0" in batch.packages and
+               "hydra-core==1.3.2" in batch.packages for batch in plan)
     assert any(batch.label == "ddsp legacy directml torch" and
                batch.dest == tmp_path / "assets/wheels/ddsp-legacy/py312/cpu" and
                batch.packages == ("torch==2.5.1", "torchaudio==2.5.1") for batch in plan)
+
+
+def test_cpu_rvc_wheel_plan_includes_fairseq_runtime_deps(tmp_path: Path, monkeypatch) -> None:
+    """CPU 离线包必须带上 fairseq 的传递依赖，否则 --no-index 会 No solution found。"""
+    wheelhouse = _load_wheelhouse_module()
+    installer = _load_install_module()
+    installer._derive_paths(tmp_path)
+    monkeypatch.setattr(wheelhouse, "_load_installer", lambda _root: installer)
+    monkeypatch.setattr(
+        wheelhouse,
+        "_reqs",
+        lambda _installer: {name: tmp_path / f"{name}.txt" for name in
+                            ("svc-cpu", "seedvc", "ddsp", "ddsp-legacy")},
+    )
+
+    plan = wheelhouse.build_plan(tmp_path, {"cpu"})
+
+    batch = next(batch for batch in plan if batch.label == "rvc py312 fairseq runtime")
+    assert batch.dest == tmp_path / "assets/wheels/rvc/py312/cpu"
+    assert "omegaconf==2.3.0" in batch.packages
+    assert "hydra-core==1.3.2" in batch.packages
+    assert "antlr4-python3-runtime==4.9.3" in batch.packages
+    # 传递依赖必须一起下载；antlr4 只有 sdist，需要现场构建 wheel。
+    assert batch.no_deps is False
+    assert batch.build_source is True
 
 
 def test_npm_resolves_to_the_windows_command_shim(monkeypatch) -> None:

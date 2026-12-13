@@ -94,7 +94,7 @@ CLI 校验读取已经生成的 `xb-svcb-plugin.json`。当前 SDK 会检查：
 - 插件、页面、字段和动作 ID 的基本格式；
 - `runtime`、字段类型、动作类型和权限是否在允许集合中；
 - Python/混合插件是否声明相对 `.py` 入口和 `python.execute`；
-- 可选 `python.requirements` 与 `python.vendor` 是否是插件内相对路径；
+- `python.environment` 是否为 `isolated` 或 `bundled`，以及可选 `python.requirements` 与 `python.vendor` 是否是插件内相对路径；
 - `frontend.entry` 是否是插件内相对 HTML 路径；
 - `select` 是否有非空选项；
 - `create_work` 是否有对象形式的 `payload`；
@@ -127,7 +127,7 @@ __pycache__/
 *.xbplugin
 ```
 
-测试文件、源代码、README、`package-lock.json`、`dist/` 和 `vendor/` 不在忽略列表中，会被打入包内。声明 `requirements.txt` 时，打包器会用 Python 3.12 在临时目录重建 `vendor/`。当前没有 `.xbpluginignore`。
+测试文件、源代码、README、`package-lock.json` 和 `dist/` 不在忽略列表中，会被打入包内。默认 `isolated` 模式会排除 `vendor/`，只携带 requirements，由宿主安装依赖；显式 `bundled` 模式才会用 Python 3.12 在临时目录重建并打包 `vendor/`。当前没有 `.xbpluginignore`。
 
 `xb-plugin pack` 本身不会重新构建页面或清单；脚手架生成的 `npm run pack` 才会先执行 `validate`。直接运行下面的 CLI 时，要先自行保证构建产物是最新的：
 
@@ -149,7 +149,7 @@ xb-plugin pack .
 - 已声明的 `frontend.entry` 文件存在、位于插件目录内且扩展名为 `.html` 或 `.htm`。
 - 已声明的 `python.entry` 和 `python.requirements` 文件真实存在且路径安全。
 
-安装阶段不会执行 Python，也不会确认 handler 已注册或依赖可以导入。新安装或同 ID 替换安装后，插件都会处于关闭状态；替换校验失败会恢复旧插件文件。
+Python/混合插件安装时会创建各自的独立 venv、安装 requirements 并执行 `pip check`，但不会导入插件入口或确认 handler 已注册。依赖安装可能需要联网。新安装或同 ID 替换安装后，插件都会处于关闭状态；文件校验或环境配置失败会恢复旧插件文件和旧环境。
 
 ### 3.6 打开页面、启用 Python 和执行动作
 
@@ -157,7 +157,7 @@ xb-plugin pack .
 
 Python 或混合插件第一次启用时，宿主会启动独立 Worker，并检查：
 
-- 宿主 Python 3.12.x 运行环境和 Python SDK 可用；
+- 当前插件独立 venv、解释器和依赖指纹有效，宿主 Python SDK 可用；
 - 清单入口可以导入；
 - 入口创建了 `Plugin`；
 - `Plugin` ID 与清单 ID 一致；
@@ -549,9 +549,10 @@ Python 测试应特别覆盖：
 2. 安装版本号已更新的新包。
 3. 确认插件代码和清单被替换。
 4. 确认插件重新变为关闭状态。
-5. 重新启用并确认 `plugin-data/<plugin-id>` 中的配置仍在。
+5. 确认原独立环境已按新清单重建；若新版改为纯前端，原环境应被删除。
+6. 重新启用并确认 `plugin-data/<plugin-id>` 中的配置仍在。
 
-卸载会删除插件代码和 `plugin-data/<plugin-id>`，不能用“卸载再安装”验证保留数据的升级路径。
+卸载会删除插件代码、`plugin-data/<plugin-id>` 和 `plugin-environments/<plugin-id>`，不能用“卸载再安装”验证保留数据的升级路径。
 
 ### 9.3 卸载
 
@@ -560,7 +561,8 @@ Python 测试应特别覆盖：
 1. 停用插件。
 2. 执行卸载。
 3. 确认插件卡片消失。
-4. 确认插件数据也被删除。
+4. 确认插件数据和该插件的独立环境也被删除。
+5. 如果同时安装另一个 Python 插件，确认其环境仍存在且动作可以继续执行。
 
 当前卸载不提供回收站或恢复操作。
 
@@ -583,7 +585,8 @@ Python 动作、钩子或生命周期失败时，页面只会收到错误消息�
 | 启用后立即恢复关闭 | `plugin.py` 是否存在、能否导入、`Plugin` ID 是否一致、`on_enable` 是否报错 |
 | “未注册 Python 动作” | 清单 handler 与 `@plugin.action()` 名称 |
 | “执行超过 30 秒” | 网络请求、模型加载、死循环或长时间同步任务 |
-| 依赖导入失败 | 依赖是否位于包根目录 `vendor/`，是否兼容目标 Python/Windows |
+| 依赖导入失败 | requirements 是否声明完整且安装成功，或兼容包 `vendor/` 是否匹配目标 Python/平台 |
+| 环境缺失或依赖声明变化 | 是否手动改过代码或环境；重新安装最终插件包以重建该插件 venv |
 | 配置重启后丢失 | 修改 `ctx.config` 后是否调用 `ctx.save_config()` |
 
 ## 11. 发布前测试门槛
@@ -598,7 +601,7 @@ Python 动作、钩子或生命周期失败时，页面只会收到错误消息�
 - 最终包满足当前大小限制；
 - 使用最终包完成一次全新安装、启用、动作、停用和卸载；
 - 使用同 ID 新版本完成一次保留数据的替换安装；
-- Python/混合插件人工审查了权限声明、入口和 `vendor/`；
+- Python/混合插件人工审查了权限声明、入口、requirements 和可选 `vendor/`；
 - 已知未覆盖行为写入插件 README。
 
 下一步：[打包、发布与市场](publishing.md)。

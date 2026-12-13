@@ -62,6 +62,12 @@ export interface PluginHostContext {
   plugin: Manifest
   page?: Page
   theme?: string
+  themeVariables?: Record<string, string>
+}
+
+export interface PluginThemeSnapshot {
+  name: string
+  variables: Record<string, string>
 }
 
 export interface HostMessageResult {
@@ -106,6 +112,7 @@ export interface RequestOptions {
 
 export interface PluginHost {
   getContext(): Promise<PluginHostContext>
+  onThemeChange(listener: (snapshot: PluginThemeSnapshot) => void): () => void
   runAction(actionId: string, values?: Record<string, unknown>): Promise<HostMessageResult>
   createWork(payload: CreateWorkPayload): Promise<CreatedWork>
   assetData(path: string): Promise<HostAssetResult>

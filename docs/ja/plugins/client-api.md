@@ -41,7 +41,7 @@ manifest templateを使いませんが、全有効pluginの`before_create`を通
 
 `CreateWorkPayload`は`title`、`model_id`、nullable `source_path`、`params`、`workflow`、任意`vocal_enhancement`、`mode`、`models`、`segments`を持ちます。workflowは`auto_mix`、`auto_then_editor`、`full_manual_editor`、multi専用`auto_vocal_merge` / `manual_vocal_merge`です。
 
-推論fieldは`pitch`、`f0_method`、`index_rate`、`rms_mix`、`uvr_model`、`diffusion_ratio`、`device`、`protect`、`filter_radius`、`rvc_version`、`reference_audio`、`ddsp_infer_steps`、`ddsp_formant_shift`、`speaker`です。modelに不適切な組合せは拒否されます。
+推論fieldは`pitch`、`f0_method`、`index_rate`、`rms_mix`、`uvr_model`、`diffusion_ratio`、`device`、`protect`、`filter_radius`、`rvc_version`、`rvc_formant`、`reference_audio`、`ddsp_infer_steps`、`ddsp_formant_shift`、`speaker`です。modelに不適切な組合せは拒否されます。
 
 美声objectには`enabled`、`level`、`pitch_correction`、`timing_alignment`、`timbre_focus`、`ai_eq`、`ai_compressor`、`ai_exciter`、`stereo_width`、`loudness_envelope`をすべて指定し、強度は0-1です。
 

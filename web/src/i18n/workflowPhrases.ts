@@ -34,7 +34,10 @@ export const workflowEnPhrases: Record<string, string> = {
   '混音合成': 'Mixing',
   '保存': 'Save',
   // 节点描述
-  '整首歌曲源音频': 'Full source song audio',
+  '源音频素材（可省略）': 'Source audio (optional)',
+  '参考人声': 'Reference vocal',
+  '高级层建议把原唱人声接到「参考人声」：没有参考时会跳过宽带频谱匹配与真实细节保护，自然修音也没有对齐目标。':
+    'For the advanced level, connect the original vocal to "Reference vocal": without it, broadband spectrum matching and real-detail protection are skipped, and natural tuning has no alignment target.',
   'UVR / PyMSS 分离人声与伴奏': 'Separate vocals and instrumental with UVR / PyMSS',
   '去除混响 / 回声': 'Remove reverb / echo',
   'DeepFilterNet3 修复伪影': 'Repair artifacts with DeepFilterNet3',
@@ -42,7 +45,7 @@ export const workflowEnPhrases: Record<string, string> = {
   '多路转换人声叠加为合唱': 'Layer multiple converted vocals into a chorus',
   '去除分离 / 转换伪影': 'Remove separation / conversion artifacts',
   '人声与伴奏重新混音': 'Remix vocals with the instrumental',
-  '最终翻唱成品': 'Final cover output',
+  '最终成品（一个工作流仅一个）': 'Final output (one per workflow)',
   // 扩展节点标签
   '多轨混合': 'Multi-track Merge',
   '顺序拼接': 'Sequential Concat',
@@ -217,6 +220,8 @@ export const workflowEnPhrases: Record<string, string> = {
   '运行中': 'Running',
   '运行完成': 'Completed',
   '运行失败': 'Failed',
+  '上次运行失败': 'Last run failed',
+  '工作流已就绪，可以运行': 'Workflow is ready to run',
   '运行工作流': 'Run Workflow',
   '当前：': 'Current: ',
   // 头部动作
@@ -249,8 +254,46 @@ export const workflowEnPhrases: Record<string, string> = {
     "Layer multiple converted vocals into a chorus. Multiple upstream nodes can connect to this node's Audio input dot.",
   '人声与伴奏重新混音；无伴奏时仅输出人声。':
     'Remix vocals with the instrumental; vocals only when there is no instrumental.',
-  '使用工作台已上传的歌曲作为源音频。': 'Use the song uploaded in the workbench as the source audio.',
-  '最终翻唱成品输出。': 'Final cover output.',
+  '源文件选在本节点上，一个工作流可以有多个「输入音频」节点各用各的文件。该节点可选：不需要翻唱源歌曲的工作流（如未来的 SVS 生成式工作流）可以删除它。':
+    'The source file belongs to this node: one workflow can have several Audio Input nodes, each with its own file. The node is optional — workflows that do not need a cover source song (such as future SVS generative workflows) can omit it.',
+  '未选择音频': 'No audio selected',
+  '选择文件': 'Choose file',
+  '素材库': 'Library',
+  '可把音频文件直接拖到这里选择': 'You can also drag an audio file here',
+  '最终成品输出。一个工作流只能有一个保存节点，多路音轨请接到同一个保存节点上。':
+    'Final output. A workflow may only have one save node — connect multiple tracks to that single save node.',
+  // 运行就绪判定（utils/workflowReadiness）
+  '工作流还没有任何节点': 'The workflow has no nodes yet',
+  '工作流缺少起点节点：请添加「输入音频」节点':
+    'The workflow has no starting node: add an "Audio Input" node',
+  '有「输入音频」节点还没选择音频文件': 'An "Audio Input" node has no audio file selected yet',
+  '有「VST3 插件」节点还没选择插件': 'A "VST3 plugin" node has no plugin selected yet',
+  // VST3 插件节点
+  'VST3 插件': 'VST3 plugin',
+  '本机第三方效果器（如 Pro-Q）': 'A third-party effect from this machine (for example Pro-Q)',
+  '插件': 'Plugin',
+  '选择 VST3 插件': 'Choose a VST3 plugin',
+  '未发现 VST3 插件': 'No VST3 plugins found',
+  '浏览…': 'Browse…',
+  '刷新插件列表': 'Rescan plugins',
+  '插件用默认参数，点节点右上角 ⚙ 可调参。':
+    'The plugin runs with its own defaults; open ⚙ on the node to tweak parameters.',
+  '先选择插件，再调参数。': 'Choose a plugin first, then adjust its parameters.',
+  '用本机 VST3 效果器离线处理这一路音频。可以点「打开插件界面」用插件自己的窗口调参，关掉窗口后参数与插件状态会自动存回节点；下面的滑条是同一份参数的 0~1 归一化值。':
+    'Process this track offline with a local VST3 effect. Click "Open plugin window" to adjust it in the plugin’s own UI; once you close that window the settings and plugin state are saved back to the node. The sliders below are the same parameters as 0–1 normalized values.',
+  '打开插件界面': 'Open plugin window',
+  '关闭插件界面': 'Close plugin window',
+  '打开插件界面失败': 'Could not open the plugin window',
+  '插件界面已打开：调完关掉窗口，参数会自动同步到节点':
+    'Plugin window opened. Close it when done and the settings sync back to the node.',
+  '插件参数已同步到节点': 'Plugin settings synced to the node',
+  '已有插件界面打开，请先关闭它': 'Another plugin window is already open; close it first',
+  '插件状态过大，只同步了参数值': 'Plugin state is too large; only parameter values were synced',
+  '请添加「保存」节点': 'Add a "Save" node',
+  '一个工作流只能有一个「保存」节点': 'A workflow can only have one "Save" node',
+  '请把音轨接入「保存」节点': 'Connect a track to the "Save" node',
+  '有「歌声转换」节点还没选择模型': 'A "Voice Conversion" node still has no model selected',
+  '请先选择歌曲': 'Select a song first',
   '人声 + 伴奏': 'Vocals + instrumental',
   '多路合唱': 'Layered chorus',
   '点击断开与保存节点的连线': 'Click to disconnect from the save node',
@@ -441,7 +484,10 @@ export const workflowJaPhrases: Record<string, string> = {
   '歌声增强': '歌声強化',
   '混音合成': 'ミックス',
   '保存': '保存',
-  '整首歌曲源音频': '楽曲全体の元音声',
+  '源音频素材（可省略）': 'ソース音声（省略可能）',
+  '参考人声': '参照ボーカル',
+  '高级层建议把原唱人声接到「参考人声」：没有参考时会跳过宽带频谱匹配与真实细节保护，自然修音也没有对齐目标。':
+    '上級レベルでは元の歌声を「参照ボーカル」に接続してください。参照がないと広帯域スペクトル合わせと実ディテール保護がスキップされ、自然な音程補正も合わせ先を持ちません。',
   'UVR / PyMSS 分离人声与伴奏': 'UVR / PyMSS でボーカルと伴奏を分離',
   '去除混响 / 回声': '残響 / エコーを除去',
   'DeepFilterNet3 修复伪影': 'DeepFilterNet3 でアーティファクトを修復',
@@ -449,7 +495,7 @@ export const workflowJaPhrases: Record<string, string> = {
   '多路转换人声叠加为合唱': '複数の変換ボーカルを重ねてコーラスに',
   '去除分离 / 转换伪影': '分離 / 変換のアーティファクトを除去',
   '人声与伴奏重新混音': 'ボーカルと伴奏を再ミックス',
-  '最终翻唱成品': 'カバー完成音源',
+  '最终成品（一个工作流仅一个）': '最終出力（1ワークフローにつき1つ）',
   '多轨混合': 'マルチトラック合成',
   '顺序拼接': '順次連結',
   '音频效果': 'オーディオエフェクト',
@@ -614,6 +660,8 @@ export const workflowJaPhrases: Record<string, string> = {
   '运行中': '実行中',
   '运行完成': '完了',
   '运行失败': '失敗',
+  '上次运行失败': '前回の実行に失敗',
+  '工作流已就绪，可以运行': 'ワークフローの準備ができました。実行できます',
   '运行工作流': 'ワークフローを実行',
   '当前：': '現在：',
   '上移': '上へ',
@@ -643,8 +691,46 @@ export const workflowJaPhrases: Record<string, string> = {
     '複数の変換ボーカルを重ねてコーラスにします。複数の上流ノードをこのノードの「音声」入力ドットに接続できます。',
   '人声与伴奏重新混音；无伴奏时仅输出人声。':
     'ボーカルと伴奏を再ミックスします。伴奏がない場合はボーカルのみ出力します。',
-  '使用工作台已上传的歌曲作为源音频。': 'ワークベンチでアップロードした曲を元音声として使用します。',
-  '最终翻唱成品输出。': 'カバー完成音源の出力。',
+  '源文件选在本节点上，一个工作流可以有多个「输入音频」节点各用各的文件。该节点可选：不需要翻唱源歌曲的工作流（如未来的 SVS 生成式工作流）可以删除它。':
+    'ソースファイルはこのノードに紐づきます。1つのワークフローに「入力音声」ノードを複数置き、それぞれ別のファイルを使えます。このノードは任意です：カバー元曲を必要としないワークフロー（将来の SVS 生成系ワークフローなど）では削除できます。',
+  '未选择音频': '音声未選択',
+  '选择文件': 'ファイルを選択',
+  '素材库': '素材ライブラリ',
+  '可把音频文件直接拖到这里选择': 'ここに音声ファイルをドラッグしても選択できます',
+  '最终成品输出。一个工作流只能有一个保存节点，多路音轨请接到同一个保存节点上。':
+    '最終出力です。1つのワークフローに保存ノードは1つだけです。複数の音声は同じ保存ノードに接続してください。',
+  // 実行可否の判定（utils/workflowReadiness）
+  '工作流还没有任何节点': 'ワークフローにノードがありません',
+  '工作流缺少起点节点：请添加「输入音频」节点':
+    'ワークフローに起点ノードがありません：「入力音声」ノードを追加してください',
+  '有「输入音频」节点还没选择音频文件': '「入力音声」ノードで音声ファイルが未選択です',
+  '有「VST3 插件」节点还没选择插件': '「VST3 プラグイン」ノードでプラグインが未選択です',
+  // VST3 プラグインノード
+  'VST3 插件': 'VST3 プラグイン',
+  '本机第三方效果器（如 Pro-Q）': '本機のサードパーティ製エフェクト（Pro-Q など）',
+  '插件': 'プラグイン',
+  '选择 VST3 插件': 'VST3 プラグインを選択',
+  '未发现 VST3 插件': 'VST3 プラグインが見つかりません',
+  '浏览…': '参照…',
+  '刷新插件列表': 'プラグイン一覧を更新',
+  '插件用默认参数，点节点右上角 ⚙ 可调参。':
+    'プラグインは既定のパラメータで動作します。ノード右上の ⚙ から調整できます。',
+  '先选择插件，再调参数。': '先にプラグインを選択し、その後にパラメータを調整してください。',
+  '打开插件界面': 'プラグイン画面を開く',
+  '关闭插件界面': 'プラグイン画面を閉じる',
+  '打开插件界面失败': 'プラグイン画面を開けませんでした',
+  '插件界面已打开：调完关掉窗口，参数会自动同步到节点':
+    'プラグイン画面を開きました。調整後に閉じると設定がノードに同期されます。',
+  '插件参数已同步到节点': 'プラグイン設定をノードに同期しました',
+  '已有插件界面打开，请先关闭它': '別のプラグイン画面が開いています。先に閉じてください',
+  '插件状态过大，只同步了参数值': 'プラグイン状態が大きすぎるため、パラメータ値のみ同期しました',
+  '用本机 VST3 效果器离线处理这一路音频。可以点「打开插件界面」用插件自己的窗口调参，关掉窗口后参数与插件状态会自动存回节点；下面的滑条是同一份参数的 0~1 归一化值。':
+    'この音声を本機の VST3 エフェクトでオフライン処理します。「プラグイン画面を開く」からプラグイン自身の画面で調整でき、閉じると設定とプラグイン状態がノードに保存されます。下のスライダーは同じパラメータの 0〜1 正規化値です。',
+  '请添加「保存」节点': '「保存」ノードを追加してください',
+  '一个工作流只能有一个「保存」节点': '「保存」ノードは1つのワークフローに1つだけです',
+  '请把音轨接入「保存」节点': '音声を「保存」ノードに接続してください',
+  '有「歌声转换」节点还没选择模型': '「歌声変換」ノードでモデルが未選択です',
+  '请先选择歌曲': '先に曲を選択してください',
   '人声 + 伴奏': 'ボーカル + 伴奏',
   '多路合唱': 'コーラス重ね',
   '点击断开与保存节点的连线': 'クリックで保存ノードとの接続を切断',

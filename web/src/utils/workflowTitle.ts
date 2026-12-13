@@ -18,6 +18,8 @@ const TYPE_LABELS: Record<string, string> = {
   blend: '合唱叠加',
   enhance: '歌声增强',
   mix: '混音合成',
+  effect: '音频效果',
+  vst3: 'VST3 插件',
   output: '保存',
 }
 
@@ -59,6 +61,38 @@ function nodeById(graph: WorkflowGraph, id: string): GraphNode | undefined {
   return (graph.nodes || []).find((n) => n.id === id)
 }
 
+/**
+ * 沿连线向上追溯最近的「输入音频」节点，返回它选的源文件名。
+ *
+ * 一个工作流可以有多个输入节点（人声 / 伴奏、男女声各一段），`%song%` 应该取
+ * 该音轨自己那条支路上的源文件，而不是某个全局歌曲名。
+ */
+export function sourceNameOf(graph: WorkflowGraph, nodeId: string | undefined): string {
+  const start = String(nodeId || '')
+  if (!start) return ''
+  const nodes = graph.nodes || []
+  const edges = graph.edges || []
+  const seen = new Set<string>()
+  const queue: string[] = [start]
+  while (queue.length) {
+    const current = queue.shift() as string
+    if (seen.has(current)) continue
+    seen.add(current)
+    const node = nodeById(graph, current)
+    if (!node) continue
+    if (node.type === 'input') {
+      const params = (node.params || {}) as { source_name?: string; source_path?: string }
+      const name = String(params.source_name || params.source_path || '').trim()
+      if (name) return baseName(name)
+      continue
+    }
+    for (const edge of edges) {
+      if (edge.to.node === current) queue.push(edge.from.node)
+    }
+  }
+  return ''
+}
+
 /** 找到工作流中的「保存」节点：优先返回已接入音轨的那个。 */
 export function saveNodeOf(graph: WorkflowGraph) {
   const outputs = (graph.nodes || []).filter((n) => n.type === 'output')
@@ -74,7 +108,12 @@ export function edgeContext(
   songName: string,
   models: NamedModel[] = [],
 ): TemplateContext {
-  const song = baseName(songName).replace(/\.[^.]+$/, '') || '歌曲'
+  // 优先用这条支路自己那个「输入音频」节点的源文件名，其次才是外部传入的歌曲名。
+  // 节点源名取文件名即可；外部传入的值可能是带路径的字符串，这里只去掉扩展名，
+  // 非法字符（含路径分隔符）交给最终文件名统一 sanitize。
+  const nodeSource = edge ? sourceNameOf(graph, edge.from.node) : ''
+  const song = String(nodeSource ? baseName(nodeSource) : songName)
+    .replace(/\.[^.]+$/, '') || '歌曲'
   const date = new Date().toISOString().slice(0, 10).replace(/-/g, '')
   const from = edge ? nodeById(graph, edge.from.node) : undefined
   const filename = from ? TYPE_LABELS[from.type] || from.type : 'input'

@@ -49,6 +49,9 @@ MODELHUB_ASSET_MIMES = {
     ".aac": "audio/aac",
 }
 MODELHUB_PREVIEW_AUDIO_MAX_BYTES = 1024 * 1024 * 1024
+# 传输中心只保留最近这么多条已结束任务：列表不能随使用时长无限增长，
+# 否则每次全局轮询都要传输 / 重渲染整段历史。
+_MODELHUB_MAX_FINISHED_JOBS = 40
 
 # 搜索时补充的框架别名：用户常在模型名后加「模型」或写 sovits / ddsp。
 _MODELHUB_FRAMEWORK_ALIASES: dict[str, tuple[str, ...]] = {
@@ -557,6 +560,20 @@ class ModelHubService:
             job = self._jobs.get(key) or {"key": key}
             job.update(fields)
             self._jobs[key] = job
+            self._prune_finished_jobs_locked()
+
+    def _prune_finished_jobs_locked(self) -> None:
+        """已结束任务只保留最近 N 条（调用方已持有 ``_progress_lock``）。"""
+        finished = [
+            job for job in self._jobs.values() if job.get("status") != "running"
+        ]
+        if len(finished) <= _MODELHUB_MAX_FINISHED_JOBS:
+            return
+        finished.sort(key=lambda item: str(item.get("created_at") or ""))
+        for job in finished[: len(finished) - _MODELHUB_MAX_FINISHED_JOBS]:
+            key = str(job.get("key") or "")
+            self._jobs.pop(key, None)
+            self._progress.pop(key, None)
 
     def _finish_job(self, key: str, ok: bool, res: Any) -> None:
         err = None

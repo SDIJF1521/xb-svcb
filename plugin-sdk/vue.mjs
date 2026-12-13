@@ -1,4 +1,4 @@
-import { computed, onMounted, readonly, ref } from 'vue'
+import { computed, getCurrentInstance, onMounted, onScopeDispose, readonly, ref } from 'vue'
 
 import { host, isHosted } from './client.mjs'
 
@@ -9,9 +9,12 @@ function errorValue(value) {
 export function usePluginHost(options = {}) {
   const hosted = ref(isHosted())
   const context = ref(null)
+  const theme = ref('')
+  const themeVariables = ref({})
   const loading = ref(false)
   const error = ref(null)
   let activeRequests = 0
+  let stopTheme = () => {}
 
   async function invoke(task) {
     activeRequests += 1
@@ -33,6 +36,8 @@ export function usePluginHost(options = {}) {
     if (!hosted.value) return undefined
     const value = await invoke(() => host.getContext())
     context.value = value
+    theme.value = value.theme || ''
+    themeVariables.value = value.themeVariables || {}
     return value
   }
 
@@ -49,8 +54,22 @@ export function usePluginHost(options = {}) {
   const openYaohuPlayer = url => invoke(() => host.openYaohuPlayer(url))
   const clearError = () => { error.value = null }
 
-  if (options.loadContext !== false) {
-    onMounted(() => { void refreshContext().catch(() => undefined) })
+  if (getCurrentInstance()) {
+    onMounted(() => {
+      stopTheme = host.onThemeChange(snapshot => {
+        theme.value = snapshot.name
+        themeVariables.value = snapshot.variables
+        if (context.value) {
+          context.value = {
+            ...context.value,
+            theme: snapshot.name,
+            themeVariables: snapshot.variables,
+          }
+        }
+      })
+      if (options.loadContext !== false) void refreshContext().catch(() => undefined)
+    })
+    onScopeDispose(() => stopTheme())
   }
 
   return {
@@ -58,7 +77,8 @@ export function usePluginHost(options = {}) {
     context: readonly(context),
     plugin: computed(() => context.value?.plugin),
     page: computed(() => context.value?.page),
-    theme: computed(() => context.value?.theme || ''),
+    theme: computed(() => theme.value),
+    themeVariables: computed(() => themeVariables.value),
     loading: readonly(loading),
     error: readonly(error),
     refreshContext,

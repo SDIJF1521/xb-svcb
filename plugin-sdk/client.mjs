@@ -1,5 +1,6 @@
 let sequence = 0
 const pending = new Map()
+const themeListeners = new Set()
 const defaultTimeoutMs = 30_000
 
 function runtimeConfig() {
@@ -18,9 +19,18 @@ if (typeof globalThis.addEventListener === 'function') {
   globalThis.addEventListener('message', event => {
     if (event.source !== globalThis.parent) return
     const data = event.data
-    if (!data || data.channel !== 'xb-svcb-plugin' || data.type !== 'response') return
+    if (!data || data.channel !== 'xb-svcb-plugin') return
     const config = runtimeConfig()
     if (data.token !== config.token) return
+    if (data.type === 'event' && data.name === 'themeChanged') {
+      const snapshot = {
+        name: String(data.payload?.name || ''),
+        variables: { ...(data.payload?.variables || {}) },
+      }
+      if (snapshot.name) for (const listener of [...themeListeners]) listener(snapshot)
+      return
+    }
+    if (data.type !== 'response') return
     const waiter = pending.get(data.id)
     if (!waiter) return
     pending.delete(data.id)
@@ -49,6 +59,10 @@ export function request(method, payload = {}, options = {}) {
 
 export const host = {
   getContext: () => request('getContext'),
+  onThemeChange(listener) {
+    themeListeners.add(listener)
+    return () => themeListeners.delete(listener)
+  },
   runAction: (actionId, values = {}) => request('runAction', { actionId, values }),
   createWork: payload => request('createWork', { payload }),
   assetData: path => request('assetData', { path }),

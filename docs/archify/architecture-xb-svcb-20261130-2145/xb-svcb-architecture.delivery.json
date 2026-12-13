@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "8100f526-c322-4ac2-b430-1924241defc8",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "C:\\Users\\Lkpap\\Desktop\\porject\\翻唱工具\\.archify\\architecture-xb-svcb-20261130-2145\\candidate.json",
+  "output": "C:\\Users\\Lkpap\\Desktop\\porject\\翻唱工具\\.archify\\architecture-xb-svcb-20261130-2145\\xb-svcb-architecture.html",
+  "specification": {
+    "sha256": "df55c0cada11c505f8b6b6f59e19307f518b4946cda7ab01f57c0919b59164fa",
+    "bytes": 12955
+  },
+  "artifact": {
+    "sha256": "aa7728c5008c619aa3aa9e57c037a151275340c46d07443b5fda1db0a908433e",
+    "bytes": 885829
+  }
+}

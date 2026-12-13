@@ -119,6 +119,16 @@ class SystemService:
         if self._rvc is not None:
             rvc_available = bool(self._rvc.available)
             rvc_ok, rvc_status = runtime_status("rvc", rvc_available)
+            # 独立环境可能少了 faiss/numpy（典型：升级程序后没重装 RVC 环境）。
+            # 状态页提前暴露问题，用户不必跑完整个分离流程才发现推理失败。
+            readiness = getattr(self._rvc, "readiness_issue", None)
+            if rvc_ok and callable(readiness):
+                try:
+                    issue = readiness("auto")
+                except Exception:  # noqa: BLE001 - 状态接口不能被探测异常拖垮
+                    issue = ""
+                if issue:
+                    rvc_ok, rvc_status = False, issue
             tools.append(
                 {
                     "key": "rvc",

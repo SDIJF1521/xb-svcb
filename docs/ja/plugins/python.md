@@ -4,7 +4,7 @@
 
 ## 実行model
 
-専用CPython 3.12 workerで動きます。lifecycle、action、hookごとに新workerを起動し、entryをimportし、1 requestを実行・JSON化して終了します。crashを分離しますがglobal stateを保持せず、権限sandboxでもありません。現在user権限で実行します。
+Python/hybrid pluginごとに専用CPython 3.12 venvを使い、hostや他pluginと依存を共有しません。lifecycle、action、hookごとにそのvenvの新workerを起動し、entryをimportし、1 requestを実行・JSON化して終了します。crashと依存を分離しますがglobal stateを保持せず、権限sandboxでもありません。現在user権限で実行します。
 
 custom pageなしのaction/hookは`python`、Vueから呼ぶ場合は`hybrid`を使います。どちらも`python.execute`を自動宣言します。
 
@@ -85,7 +85,7 @@ unknown fieldを保持し、idempotentにします。静的manifest patchの後�
 
 ## Context、設定、file
 
-`PluginContext`は`plugin_id`、`plugin_dir`、`data_dir`、mutable `config`、`save_config()`を提供します。
+`PluginContext`は`plugin_id`、`plugin_dir`、`data_dir`、mutable `config`、`save_config()`を提供します。本pluginのvenvでPython subprocessを起動するための`environment_dir`、`python_executable`も利用できます。同ID更新でvenvを再構築するため、永続dataはvenvへ保存しないでください。
 
 ```python
 ctx.config["schema_version"] = 2
@@ -95,7 +95,7 @@ output.write_text('{"ok": true}', encoding="utf-8")
 template = ctx.plugin_dir / "assets" / "preset.json"
 ```
 
-mutable fileは`data_dir`、同梱read-only resourceは`plugin_dir`です。導入codeを変更しません。configは`save_config()`まで永続化されません。同ID置換でdataを保持し、uninstallで削除します。
+mutable fileは`data_dir`、同梱read-only resourceは`plugin_dir`です。導入codeとvenvを変更しません。configは`save_config()`まで永続化されません。同ID置換でdataを保持し、環境を再構築します。uninstallはcode、data、対象plugin環境を削除します。frontendのみのpluginはvenvを作成しません。
 
 ## Package entryとimport
 
@@ -107,7 +107,9 @@ mutable fileは`data_dir`、同梱read-only resourceは`plugin_dir`です。導�
 httpx==0.28.1
 ```
 
-`requirements.txt`へ固定し、`npm run pack`がPython 3.12で`vendor/`へ導入します。hostは`vendor/`を`sys.path`先頭へ置き、online installしません。`.venv`全体をvendor化せず、license、compiled wheel互換性、20 MB/50 MB制限を確認します。
+新規pluginは既定で`python.environment: "isolated"`です。`requirements.txt`へ依存を固定し、package時にはpipを実行しません。userが導入すると、hostが`plugin-environments/<plugin-id>/venv`に専用venvを作成し、requirementsを導入して`pip check`を実行します。networkと現在userのpip index設定を使う場合があります。hostや他pluginのthird-party packageは利用できません。
+
+offline配布・旧host向けには`environment: "bundled"`を明示します。この場合、package時にPython 3.12で`vendor/`へ導入します。現在のhostも専用venvを作成し、そのworkerのimport pathへ`vendor/`を追加します。明示`vendor`または既定`vendor/`を持つ旧manifestもこの互換modeです。`.venv`全体をvendor化せず、license、compiled wheel互換性、20 MB/50 MB制限を確認します。
 
 ## Test
 
@@ -129,7 +131,7 @@ exceptionはaction/hook失敗として返るためPlugin Centerとapp logを確�
 - workerはsandboxではありません。無関係file/env credentialを避け、subprocess引数を検証し、HTTPSと送信dataを説明します。
 - code directoryは置換対象、data directoryはuninstallまで永続です。
 
-よくある問題は、module decorator前の`Plugin(id)`不足、manifest ID不一致、handler mapping不一致、entry/vendor不足、relative import誤り、`save_config()`忘れ、`before_create`のreturn忘れ、timeout、process間global依存です。
+よくある問題は、module decorator前の`Plugin(id)`不足、manifest ID不一致、handler mapping不一致、entry/requirements不足、環境構築や互換`vendor/`の失敗、relative import誤り、`save_config()`忘れ、`before_create`のreturn忘れ、timeout、process間global依存です。
 
 ## SDK概要
 

@@ -58,6 +58,21 @@ def test_plugin_effect_detection_covers_alias_names() -> None:
     for effect_type in ("plugin", "VST", "vst3", "external_plugin", "juce_vst3"):
         assert is_plugin_effect({"type": effect_type}) is True
     assert is_plugin_effect({"type": "reverb"}) is False
+
+
+def test_clean_project_normalizes_role_and_track_volume() -> None:
+    cleaned = clean_project(
+        {
+            "roles": [
+                {"id": "r1", "volume": 9},
+                {"id": "r2", "volume": "bad"},
+                {"id": "r3"},
+            ],
+            "tracks": [{"id": "t1", "volume": -2, "clips": []}],
+        }
+    )
+    assert [role["volume"] for role in cleaned["roles"]] == [2.0, 1.0, 1.0]
+    assert cleaned["tracks"][0]["volume"] == 0.0
     assert is_plugin_effect({}) is False
 
 

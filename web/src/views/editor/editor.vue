@@ -1,5 +1,5 @@
 <template>
-  <div class="editor-page">
+  <div class="editor-page" @keydown.enter="onEditorEnter">
     <audio
       ref="audioPrimaryEl"
       hidden
@@ -68,7 +68,7 @@
       :error="midiError"
       :analysis="midiAnalysis"
       :pitch-curve="midiPitchCurve"
-      :playhead="clipPlaybackClipId === midiTargetId ? clipPreviewPosition : -1"
+      :playhead="midiDialogOpen && clipPlaybackClipId === midiTargetId ? clipPreviewPosition : -1"
       :playing="playing && clipPlaybackClipId === midiTargetId"
       :compose-session="composeSession"
       :compose-duration="composeDuration"
@@ -94,73 +94,111 @@
       @import-session="importComposeSession"
     />
 
-    <div class="editor-head" data-guide="editor-toolbar">
-      <div>
+    <div class="editor-head" data-guide="editor-toolbar" :data-locale="locale">
+      <div class="editor-heading">
         <p class="eyebrow">// Audio Editor Lite</p>
         <h1>音频编辑工作台</h1>
       </div>
       <div class="head-actions">
-        <el-button round class="ghost-btn" @click="importAudio">
-          <el-icon class="el-icon--left"><FolderAdd /></el-icon>导入音频
-        </el-button>
-        <el-button :disabled="!project" round class="ghost-btn" @click="addEmptyTrack">
-          <el-icon class="el-icon--left"><FolderAdd /></el-icon>新音轨
-        </el-button>
-        <el-button :disabled="!project" round class="ghost-btn" @click="importAudioToSelectedTrack">
-          <el-icon class="el-icon--left"><FolderAdd /></el-icon>导入到音轨
-        </el-button>
-        <el-button :disabled="!project || pastingAudio" :loading="pastingAudio" round class="ghost-btn" @click="pasteAudioToSelectedTrack">
-          <el-icon class="el-icon--left"><CopyDocument /></el-icon>粘贴音频
-        </el-button>
-        <el-button :disabled="!project" round class="ghost-btn" @click="undo">
-          <el-icon class="el-icon--left"><RefreshLeft /></el-icon>撤销
-        </el-button>
-        <el-button :disabled="!project" round class="ghost-btn" @click="redo">
-          <el-icon class="el-icon--left"><RefreshRight /></el-icon>重做
-        </el-button>
-        <el-button :disabled="!project || (previewing && !playing)" round class="cta-btn editor-play-btn" @click="playMix">
-          <el-icon class="el-icon--left" :class="{ spin: playbackBuffering }"><component :is="playbackBuffering ? Loading : playing ? VideoPause : VideoPlay" /></el-icon>
-          {{ playing ? (playbackBuffering ? '缓冲中' : '暂停') : '播放' }}
-        </el-button>
-        <el-button
-          :disabled="!project"
-          :loading="savingToWorks"
-          round
-          class="ghost-btn"
-          title="把当前成品渲染并保存到我的作品"
-          @click="saveToWorks"
-        >
-          <el-icon class="el-icon--left"><Files /></el-icon>保存到作品
-        </el-button>
-        <el-dropdown :disabled="!project" trigger="click" @command="(cmd: string | number | object) => handleExportCommand(String(cmd))">
-          <el-button :disabled="!project" round class="ghost-btn">
-            <el-icon class="el-icon--left"><Download /></el-icon>{{ exportLabel }}
+        <div class="action-group">
+          <el-button round class="ghost-btn" @click="importAudio">
+            <el-icon class="el-icon--left"><FolderAdd /></el-icon>导入音频
           </el-button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item command="wav">WAV</el-dropdown-item>
-              <el-dropdown-item command="mp3">MP3</el-dropdown-item>
-              <el-dropdown-item command="flac">FLAC</el-dropdown-item>
-              <el-dropdown-item command="project" divided>工程文件 (.xbproject)</el-dropdown-item>
-              <el-dropdown-item command="track-wav" divided :disabled="!canExportTrack">
-                导出选中音轨 WAV
-              </el-dropdown-item>
-              <el-dropdown-item command="track-mp3" :disabled="!canExportTrack">导出选中音轨 MP3</el-dropdown-item>
-              <el-dropdown-item command="track-flac" :disabled="!canExportTrack">导出选中音轨 FLAC</el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
-        <el-button round class="ghost-btn" @click="exitEditor">
-          <el-icon class="el-icon--left"><Close /></el-icon>退出
-        </el-button>
-        <el-button :disabled="!project" round class="danger-btn" @click="discardProject">
-          <el-icon class="el-icon--left"><Delete /></el-icon>放弃工程
-        </el-button>
+          <el-button :disabled="!project" round class="ghost-btn" @click="addEmptyTrack">
+            <el-icon class="el-icon--left"><FolderAdd /></el-icon>新音轨
+          </el-button>
+          <el-button :disabled="!project" round class="ghost-btn" @click="importAudioToSelectedTrack">
+            <el-icon class="el-icon--left"><FolderAdd /></el-icon>导入到音轨
+          </el-button>
+          <el-button :disabled="!project || pastingAudio" :loading="pastingAudio" round class="ghost-btn" @click="pasteAudioToSelectedTrack">
+            <el-icon class="el-icon--left"><CopyDocument /></el-icon>粘贴音频
+          </el-button>
+        </div>
+        <div class="action-group">
+          <el-tooltip :content="translateUiText('撤销')" placement="bottom">
+            <el-button :disabled="!project" round class="ghost-btn icon-action" :aria-label="translateUiText('撤销')" @click="undo">
+              <el-icon class="action-icon"><RefreshLeft /></el-icon>
+              <span class="action-label">{{ translateUiText('撤销') }}</span>
+            </el-button>
+          </el-tooltip>
+          <el-tooltip :content="translateUiText('重做')" placement="bottom">
+            <el-button :disabled="!project" round class="ghost-btn icon-action" :aria-label="translateUiText('重做')" @click="redo">
+              <el-icon class="action-icon"><RefreshRight /></el-icon>
+              <span class="action-label">{{ translateUiText('重做') }}</span>
+            </el-button>
+          </el-tooltip>
+        </div>
+        <div class="action-group">
+          <el-button
+            :disabled="!project"
+            round
+            class="ghost-btn inspector-entry-btn"
+            :class="{ active: inspectorDrawerOpen }"
+            @click="inspectorDrawerOpen = !inspectorDrawerOpen"
+          >
+            <el-icon class="el-icon--left"><Operation /></el-icon>{{ translateUiText('工程与角色') }}
+          </el-button>
+          <el-button :disabled="!project" round class="ghost-btn ai-entry-btn" @click="toggleAiPanel">
+            <el-icon class="el-icon--left"><MagicStick /></el-icon>{{ translateUiText('AI 助手') }}
+          </el-button>
+        </div>
+        <div class="action-group">
+          <el-button :disabled="!project || (previewing && !playing)" round class="cta-btn editor-play-btn" @click="playMix">
+            <el-icon class="el-icon--left" :class="{ spin: playbackBuffering }"><component :is="playbackBuffering ? Loading : playing ? VideoPause : VideoPlay" /></el-icon>
+            {{ playing ? (playbackBuffering ? '缓冲中' : '暂停') : '播放' }}
+          </el-button>
+        </div>
+        <div class="action-group action-group-output">
+          <el-dropdown :disabled="!project" trigger="click" @command="(cmd: string | number | object) => handleExportCommand(String(cmd))">
+            <el-button :disabled="!project" round class="ghost-btn">
+              <el-icon class="el-icon--left"><Download /></el-icon>{{ exportLabel }}
+            </el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="wav">WAV</el-dropdown-item>
+                <el-dropdown-item command="mp3">MP3</el-dropdown-item>
+                <el-dropdown-item command="flac">FLAC</el-dropdown-item>
+                <el-dropdown-item command="project" divided>工程文件 (.xbproject)</el-dropdown-item>
+                <el-dropdown-item command="track-wav" divided :disabled="!canExportTrack">
+                  导出选中音轨 WAV
+                </el-dropdown-item>
+                <el-dropdown-item command="track-mp3" :disabled="!canExportTrack">导出选中音轨 MP3</el-dropdown-item>
+                <el-dropdown-item command="track-flac" :disabled="!canExportTrack">导出选中音轨 FLAC</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+          <el-dropdown trigger="click" @command="handleMoreCommand">
+            <el-button round class="ghost-btn">
+              <el-icon class="el-icon--left"><MoreFilled /></el-icon>{{ translateUiText('更多') }}
+            </el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="save" :disabled="!project">
+                  <el-icon><Files /></el-icon>{{ translateUiText('保存到作品') }}
+                </el-dropdown-item>
+                <el-dropdown-item command="exit" divided>
+                  <el-icon><Close /></el-icon>{{ translateUiText('退出') }}
+                </el-dropdown-item>
+                <el-dropdown-item command="discard" :disabled="!project" divided>
+                  <el-icon><Delete /></el-icon>{{ translateUiText('放弃工程') }}
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
       </div>
     </div>
 
-    <div v-if="project" class="editor-shell">
+    <div class="editor-body" :class="{ 'ai-maximized': aiPanelMaximized }">
+      <div class="editor-main">
+        <div v-if="project" class="editor-shell" :class="{ 'inspector-closed': !inspectorDrawerOpen }">
       <aside class="inspector glass" data-guide="editor-inspector">
+        <div class="inspector-drawer-head">
+          <span>{{ translateUiText('工程与角色') }}</span>
+          <button class="inspector-close" :title="translateUiText('关闭')" @click="inspectorDrawerOpen = false">
+            <el-icon><Close /></el-icon>
+          </button>
+        </div>
         <div class="project-block">
           <label>工程</label>
           <input v-model="project.title" class="title-input" @change="saveProject" />
@@ -247,6 +285,23 @@
               </button>
             </div>
           </div>
+          <div v-if="selectedTrack" class="slider-row track-volume-row">
+            <span>音轨音量</span>
+            <div class="volume-control">
+              <el-slider
+                :model-value="selectedTrack.volume ?? 1"
+                :disabled="!!selectedTrack.locked"
+                :min="0"
+                :max="2"
+                :step="0.01"
+                @pointerdown="pushHistory"
+                @update:model-value="setTrackVolumeLive"
+                @input="queueLiveControlSave"
+                @change="flushLiveControlSave"
+              />
+              <b>{{ Number(selectedTrack.volume ?? 1).toFixed(2) }}x</b>
+            </div>
+          </div>
           <div class="inspector-tabs">
             <button
               type="button"
@@ -274,8 +329,8 @@
             <button
               type="button"
               :class="{ active: activeInspectorPanel === 'rerun' }"
-              :disabled="!selectedClip"
-              @click="activeInspectorPanel = 'rerun'"
+              :disabled="!selectedClip && !selectedTrack"
+              @click="openRerunPanel"
             >
               {{ translateUiText('重推理') }}
             </button>
@@ -376,7 +431,7 @@
             <button title="与时间线中的下一片段合并" :disabled="!canMergeNextClip || mergingAudio" @click="mergeSelectedClipWithNext">
               <el-icon><Connection /></el-icon>
             </button>
-            <button title="删除片段" class="danger" :disabled="!selectedClipEditable" @click="deleteSelectedClip">
+            <button :title="translateUiText('删除片段（Delete / Backspace）')" class="danger" :disabled="!selectedClipEditable" @click="deleteSelectedClip">
               <el-icon><Delete /></el-icon>
             </button>
           </div>
@@ -544,12 +599,44 @@
                       <el-icon><FolderAdd /></el-icon>
                     </button>
                   </div>
-                  <input
-                    :value="pluginParamJson(effect)"
-                    :disabled="!effectScopeEditable"
-                    placeholder='{"gain":0.5}'
-                    @change="setPluginParamJson(effect, $event)"
-                  />
+                  <div class="plugin-parameters">
+                    <div class="plugin-parameters-head">
+                      <span>{{ translateUiText('参数') }}</span>
+                      <span v-if="pluginParametersLoading(effect)" class="plugin-parameters-status">{{ translateUiText('读取中…') }}</span>
+                      <button :disabled="!effectScopeEditable" @click="togglePluginRawJson(effect.id)">
+                        {{ pluginRawJsonOpen[effect.id] ? translateUiText('隐藏 JSON') : translateUiText('原始 JSON') }}
+                      </button>
+                    </div>
+                    <div v-if="pluginParameters(effect).length" class="plugin-parameter-list">
+                      <div v-for="param in pluginParameters(effect)" :key="param.id || param.index" class="plugin-parameter-row">
+                        <div class="plugin-parameter-label">
+                          <span>{{ param.name || param.id }}</span>
+                          <b>{{ pluginParameterText(effect, param) }}</b>
+                        </div>
+                        <input
+                          type="range"
+                          min="0"
+                          max="1"
+                          step="0.0001"
+                          :value="pluginParameterValue(effect, param)"
+                          :disabled="!effectScopeEditable || !effect.enabled"
+                          @pointerdown="pushHistory"
+                          @input="onPluginParameterInput(effect, param, $event)"
+                          @change="flushLiveControlSave"
+                        />
+                      </div>
+                    </div>
+                    <div v-else class="plugin-parameters-empty">
+                      {{ pluginParametersLoading(effect) ? translateUiText('读取中…') : (pluginParameterError(effect) || translateUiText('暂无参数信息')) }}
+                    </div>
+                    <input
+                      v-if="pluginRawJsonOpen[effect.id]"
+                      :value="pluginParamJson(effect)"
+                      :disabled="!effectScopeEditable"
+                      placeholder='{"gain":0.5}'
+                      @change="setPluginParamJson(effect, $event)"
+                    />
+                  </div>
                   <button
                     class="effect-add-wide"
                     :disabled="!effect.params.path || openingPluginEffectId === effect.id"
@@ -759,6 +846,34 @@
 
           <div v-if="activeInspectorPanel === 'rerun'" class="rerun-box" data-guide="editor-rerun">
             <label>局部重推理</label>
+            <div class="rerun-target-row">
+              <span>目标</span>
+              <el-select v-model="rerunTarget" class="rerun-target-select" size="small">
+                <el-option :label="translateUiText('当前片段')" value="clip" :disabled="!selectedClip" />
+                <el-option
+                  :label="translateUiText(`整条音轨（${selectedTrack?.clips?.length || 0} 段）`)"
+                  value="track"
+                  :disabled="!selectedTrack"
+                />
+                <el-option :label="translateUiText('指定角色')" value="role" :disabled="!projectRoles.length" />
+              </el-select>
+              <el-select
+                v-if="rerunTarget === 'role'"
+                v-model="rerunRoleId"
+                class="rerun-role-select"
+                size="small"
+              >
+                <el-option
+                  v-for="role in projectRoles"
+                  :key="role.id"
+                  :label="translateUiText(role.name)"
+                  :value="role.id"
+                />
+              </el-select>
+            </div>
+            <p class="rerun-scope-note">
+              {{ translateUiText('整轨/角色会按片段逐个重推理；片段之间的空白不会送入模型，静音片段和首尾空白会自动跳过。') }}
+            </p>
             <select v-model="rerunModelId">
               <option value="">选择模型</option>
               <option v-for="m in models" :key="m.id" :value="m.id">
@@ -973,13 +1088,22 @@
             </div>
             <span v-if="rerunGuardText" class="rerun-hint">{{ rerunGuardText }}</span>
             <el-button
-              :disabled="!rerunModelId || rerunning || !canRerunSelectedClip"
+              :disabled="!rerunModelId || rerunning || !canRerunTarget"
               :loading="rerunning"
               round
               class="cta-btn mini"
-              @click="rerunClip"
+              @click="startRerun"
             >
-              <el-icon class="el-icon--left"><Cpu /></el-icon>替换片段
+              <el-icon class="el-icon--left"><Cpu /></el-icon>
+              {{
+                translateUiText(
+                  rerunTarget === 'clip'
+                    ? '替换片段'
+                    : rerunTarget === 'track'
+                      ? `重推理整轨（${rerunScopeCount} 段）`
+                      : `重推理角色（${rerunScopeCount} 段）`,
+                )
+              }}
             </el-button>
             <div v-if="rerunJobId" class="rerun-progress" aria-live="polite">
               <div class="rerun-progress-head"><span>{{ translateUiText(rerunMessage || '正在处理') }}</span><b>{{ rerunProgress }}%</b></div>
@@ -1011,7 +1135,7 @@
               >
                 <el-icon><Aim /></el-icon>
               </button>
-              <span>{{ fmtTime(playhead) }}</span>
+              <span ref="playheadLabelEl" class="transport-clock">0:00</span>
             </div>
             <div class="edit-tools">
               <button
@@ -1086,7 +1210,8 @@
             >
               {{ fmtTick(tick) }}
             </span>
-            <i class="playhead" :style="{ left: playhead * zoom + 'px' }"></i>
+            <!-- 播放线位置用 transform 直接写 DOM，避免每帧触发整个时间轴重新渲染。 -->
+            <i ref="playheadEl" class="playhead" aria-hidden="true"></i>
           </div>
 
           <div class="tracks" data-guide="editor-tracks" :style="{ width: timelineWidth + 'px' }">
@@ -1155,7 +1280,7 @@
                   class="track-fx-btn"
                   :class="{ active: selectedTrack?.id === track.id && effectScope === 'track' }"
                   :title="translateUiText(`管理 ${track.name} 的整轨效果`)"
-                  @click.stop="selectTrack(track.id)"
+                  @click.stop="selectTrack(track.id, { forceEffects: true })"
                 >
                   <span>FX</span><b>{{ track.effects?.length || 0 }}</b>
                 </button>
@@ -1187,18 +1312,14 @@
                 >
                   <button class="handle left" @pointerdown.stop="startDrag($event, track, clip, 'start')"></button>
                   <div class="wave">
-                    <i
-                      v-for="(p, i) in waveformPeaks(clip)"
-                      :key="i"
-                      :style="waveBarStyle(p)"
-                    ></i>
+                    <ClipWaveform :peaks="waveformPeaks(clip)" />
                   </div>
                   <span v-if="clip.fade_in > 0" class="fade-guide fade-in" :style="fadeStyle(clip.fade_in, clip)"></span>
                   <span v-if="clip.fade_out > 0" class="fade-guide fade-out" :style="fadeStyle(clip.fade_out, clip)"></span>
                   <i
                     v-if="playbackMode === 'clip' && clipPlaybackClipId === clip.id"
+                    :ref="setClipPreviewPlayhead"
                     class="clip-preview-playhead"
-                    :style="clipPreviewPlayheadStyle(clip)"
                     aria-hidden="true"
                   ></i>
                   <span v-if="clipChannel(clip) !== 'stereo'" class="channel-pill">{{ channelLabel(clipChannel(clip)) }}</span>
@@ -1259,11 +1380,28 @@
         <el-icon class="el-icon--left"><FolderAdd /></el-icon>导入音频
       </el-button>
     </div>
+      </div>
+      <aside v-if="project" class="ai-dock" :class="{ closed: !aiPanelOpen, maximized: aiPanelMaximized }">
+        <AiEditorPanel
+          v-model="aiPanelOpen"
+          :maximized="aiPanelMaximized"
+          :project="project"
+          :selection="aiSelectionContext"
+          :get-playhead="currentPlayhead"
+          :time-range="aiTimeRange"
+          :ensure-saved="flushProjectSaves"
+          @close="aiPanelOpen = false"
+          @toggle-maximize="toggleAiMaximized"
+          @started="onAiStarted"
+          @applied="onAiProjectApplied"
+        />
+      </aside>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Component } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, onUpdated, reactive, ref, shallowRef, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import {
@@ -1283,6 +1421,7 @@ import {
   MagicStick,
   Mouse,
   Mute,
+  MoreFilled,
   Operation,
   Plus,
   RefreshLeft,
@@ -1296,17 +1435,22 @@ import {
 } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
 import EditorImportTrackDialog from '@/components/editor/EditorImportTrackDialog.vue'
+import ClipWaveform from '@/components/editor/ClipWaveform.vue'
 import EditorPluginDialog from '@/components/editor/EditorPluginDialog.vue'
 import EditorRoleManager from '@/components/editor/EditorRoleManager.vue'
+import AiEditorPanel from '@/components/editor/AiEditorPanel.vue'
 import MidiEditorDialog from '@/components/editor/MidiEditorDialog.vue'
 import TimelineTemplatePanel from '@/components/editor/TimelineTemplatePanel.vue'
 import { api } from '@/api'
-import { translateLogText, translatePymssCategory, translatePymssTargetStem, translateUiText } from '@/i18n'
+import { translateLogText, translatePymssCategory, translatePymssTargetStem, translateUiText, useI18n } from '@/i18n'
 import { useModelsStore } from '@/stores/models'
 import { useSystemStore } from '@/stores/system'
 import { f0MethodsForFramework, normalizeF0Method } from '@/utils/f0'
+import { isDeleteShortcut, isTextEditingTarget } from '@/utils/keyboard'
+import { createFrameTask } from '@/utils/frame'
 import type { MidiNote } from '@/utils/midi'
 import type {
+  AiEditorSelectionContext,
   EditorClip,
   EditorClipChannel,
   EditorClipEffect,
@@ -1418,6 +1562,7 @@ interface EffectDefinition {
 
 const router = useRouter()
 const route = useRoute()
+const { locale } = useI18n()
 const modelsStore = useModelsStore()
 const systemStore = useSystemStore()
 const { models } = storeToRefs(modelsStore)
@@ -1427,7 +1572,9 @@ const initialLoading = ref(true)
 const initialLoadingText = ref('正在打开编辑工程')
 const selected = ref<Selection | null>(null)
 const effectRoleId = ref('')
-const waveformMap = ref<Record<string, number[]>>({})
+// 峰值数组只整体替换、从不原地修改，用 shallowRef 避免把几千个采样点
+// 逐个包成响应式代理（波形加载后要遍历它们生成 SVG path）。
+const waveformMap = shallowRef<Record<string, number[]>>({})
 const zoom = ref(64)
 const snapEnabled = ref(true)
 const cutCrossfade = ref(0.08)
@@ -1472,10 +1619,38 @@ const lyricHasTimestamps = computed(() => /\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]/.
 const importTrackDialogOpen = ref(false)
 const importTargetTrackId = ref('')
 const pluginDialogOpen = ref(false)
+const aiPanelOpen = ref(false)
+const aiPanelMaximized = ref(false)
+watch(aiPanelOpen, (open) => {
+  if (!open) aiPanelMaximized.value = false
+})
+// 本地编辑序号：AI 请求开始时记下，AI 结果返回时若已变化，就说明人和 AI 同时改了工程。
+let localEditSeq = 0
+let aiBaseLocalSeq = 0
+const inspectorDrawerOpen = ref(localStorage.getItem('xb-editor-inspector-open') !== '0')
+watch(inspectorDrawerOpen, (open) => {
+  localStorage.setItem('xb-editor-inspector-open', open ? '1' : '0')
+})
 const activePluginEffectId = ref('')
 const pluginHostStatus = ref<EditorPluginHostStatus | null>(null)
 const pluginInspectResult = ref<EditorPluginInspectResult | null>(null)
 const pluginHostLoading = ref(false)
+interface EditorPluginParameterInfo {
+  id?: string
+  index?: number
+  name?: string
+  value?: number
+  default?: number
+  text?: string
+  discrete?: boolean
+  boolean?: boolean
+  samples?: Array<{ value?: number; text?: string }>
+}
+const pluginParametersByPath = ref<Record<string, EditorPluginParameterInfo[]>>({})
+const pluginParameterLoading = reactive<Record<string, boolean>>({})
+const pluginParameterErrors = reactive<Record<string, string>>({})
+const pluginRawJsonOpen = reactive<Record<string, boolean>>({})
+const pluginInspectPromises = new Map<string, Promise<void>>()
 const pluginWindowSessionId = ref('')
 const openingPluginEffectId = ref('')
 const vst3Plugins = ref<Array<{ name: string; path: string; collection: string }>>([])
@@ -1497,6 +1672,8 @@ const contextMenu = ref<ContextMenuState>({
 const activeInspectorPanel = ref<InspectorPanel>('clip')
 const effectScope = ref<EffectScope>('clip')
 const rerunModelId = ref('')
+const rerunTarget = ref<'clip' | 'track' | 'role'>('clip')
+const rerunRoleId = ref('')
 const renamingTrackId = ref('')
 const renamingTrackName = ref('')
 const renderedPath = ref('')
@@ -1512,6 +1689,9 @@ const nativeRealtimeReady = computed(() => {
 })
 const scrollEl = ref<HTMLElement | null>(null)
 const rulerEl = ref<HTMLElement | null>(null)
+const playheadEl = ref<HTMLElement | null>(null)
+const playheadLabelEl = ref<HTMLElement | null>(null)
+const clipPreviewPlayheadEl = ref<HTMLElement | null>(null)
 const history = ref<EditorProject[]>([])
 const future = ref<EditorProject[]>([])
 const drag = ref<DragState | null>(null)
@@ -1836,6 +2016,41 @@ const selectedClipRoleId = computed(() =>
 )
 const selectedTrackRoleId = computed(() => roleIdFromMetadata(selectedTrack.value?.metadata))
 const selectedEffectRole = computed(() => roleById(effectRoleId.value || selectedClipRoleId.value))
+const aiSelectionContext = computed<AiEditorSelectionContext>(() => {
+  const clip = selectedClip.value
+  const track = selectedTrack.value
+  const roleId = (effectScope.value === 'role' ? effectRoleId.value : '') || selectedClipRoleId.value
+  const roleName = roleId ? roleById(roleId)?.name : ''
+  if (clip && track) {
+    return {
+      kind: 'clip',
+      track_id: track.id,
+      track_name: track.name,
+      clip_id: clip.id,
+      clip_name: clip.name,
+      ...(roleId ? { role_id: roleId, role_name: roleName } : {}),
+    }
+  }
+  if (track) {
+    return {
+      kind: 'track',
+      track_id: track.id,
+      track_name: track.name,
+      ...(roleId ? { role_id: roleId, role_name: roleName } : {}),
+    }
+  }
+  if (roleId) return { role_id: roleId, role_name: roleName }
+  return {}
+})
+const aiTimeRange = computed(() => {
+  const clip = selectedClip.value
+  if (!clip) return undefined
+  return { start: clip.start, end: clip.end }
+})
+// 播放头每帧变化；用函数按需读取，避免把 playhead 作为 prop 让父组件按帧渲染。
+function currentPlayhead() {
+  return playhead.value
+}
 const activeEffects = computed(() => {
   if (effectScope.value === 'track') return selectedTrack.value?.effects || []
   if (effectScope.value === 'role') return selectedEffectRole.value?.effects || []
@@ -1967,14 +2182,62 @@ const signedRerunFormantShift = computed(() => {
 const canSplitBySilence = computed(() => {
   return selectedClipEditable.value && selectedClipDuration.value >= silenceMinClipSeconds.value * 2
 })
+const rerunRole = computed(() => roleById(rerunRoleId.value) || selectedEffectRole.value)
+const rerunTargetId = computed(() => {
+  if (rerunTarget.value === 'track') return selectedTrack.value?.id || ''
+  if (rerunTarget.value === 'role') return rerunRole.value?.id || ''
+  return selectedClip.value?.id || ''
+})
+const rerunScopeCount = computed(() => {
+  if (rerunTarget.value === 'track') return selectedTrack.value?.clips?.length || 0
+  if (rerunTarget.value === 'role') {
+    const roleId = rerunRole.value?.id
+    if (!roleId) return 0
+    let count = 0
+    for (const track of project.value?.tracks || []) {
+      const trackRole = roleIdFromMetadata(track.metadata)
+      for (const clip of track.clips || []) {
+        if ((roleIdFromMetadata(clip.metadata) || trackRole) === roleId) count += 1
+      }
+    }
+    return count
+  }
+  return selectedClip.value ? 1 : 0
+})
+const canRerunTarget = computed(() => {
+  if (!rerunModelId.value || rerunScopeCount.value <= 0) return false
+  if (isSeedVcRerunModel.value && !rerunReferenceAudio.value) return false
+  if (rerunTarget.value === 'clip') return canRerunSelectedClip.value
+  if (selectedTrack.value?.locked) return false
+  return true
+})
 const rerunGuardText = computed(() => {
-  if (!selectedClip.value) return ''
-  if (selectedTrack.value?.locked || selectedClip.value.locked) return '片段已锁定，不能重推理'
-  if (selectedClipDuration.value < MIN_RERUN_CLIP_SECONDS) {
-    return `片段 ${selectedClipDuration.value.toFixed(2)}s，至少 ${MIN_RERUN_CLIP_SECONDS.toFixed(2)}s 才能重推理`
+  if (rerunTarget.value === 'track' && !selectedTrack.value) return '请先选择一条音轨'
+  if (rerunTarget.value === 'role' && !rerunRole.value) return '请先选择角色'
+  if (rerunScopeCount.value <= 0) return '目标下没有可重推理的片段'
+  if (rerunTarget.value === 'clip') {
+    if (!selectedClip.value) return ''
+    if (selectedTrack.value?.locked || selectedClip.value.locked) return '片段已锁定，不能重推理'
+    if (selectedClipDuration.value < MIN_RERUN_CLIP_SECONDS) {
+      return `片段 ${selectedClipDuration.value.toFixed(2)}s，至少 ${MIN_RERUN_CLIP_SECONDS.toFixed(2)}s 才能重推理`
+    }
   }
   if (isSeedVcRerunModel.value && !rerunReferenceAudio.value) return '请先选择 SeedVC 参考音频'
   return ''
+})
+watch(rerunTarget, (target) => {
+  if (target === 'role') {
+    rerunRoleId.value = rerunRoleId.value || selectedClipRoleId.value || projectRoles.value[0]?.id || ''
+    const role = roleById(rerunRoleId.value)
+    if (role?.model_id && !rerunModelId.value) rerunModelId.value = role.model_id
+  } else if (target === 'track') {
+    const role = roleById(selectedTrackRoleId.value)
+    if (role?.model_id && !rerunModelId.value) rerunModelId.value = role.model_id
+  }
+})
+watch(rerunRoleId, (id) => {
+  const role = roleById(id)
+  if (role?.model_id) rerunModelId.value = role.model_id
 })
 const timelineWidth = computed(() => Math.max(980, (project.value?.duration || 60) * zoom.value + 240))
 const tickStep = computed(() => (zoom.value < 34 ? 10 : zoom.value < 72 ? 5 : zoom.value < 130 ? 2 : 1))
@@ -1998,7 +2261,7 @@ const contextMenuItems = computed<ContextMenuItem[]>(() => {
       { id: 'merge', label: mergingAudio.value ? '正在合并' : '与下一片段合并', icon: Connection, disabled: !canMergeNextClip.value || mergingAudio.value, run: mergeSelectedClipWithNext },
       { id: 'mute-clip', label: clip?.mute ? '取消片段静音' : '静音片段', icon: Mute, separatorBefore: true, disabled: !clip || !!clip.locked || !!track?.locked, run: toggleClipMute },
       { id: 'lock-clip', label: clip?.locked ? '解除片段锁定' : '锁定片段', icon: Lock, disabled: !clip || !!track?.locked, run: toggleClipLock },
-      { id: 'delete-clip', label: '删除片段', icon: Delete, shortcut: 'Delete', danger: true, separatorBefore: true, disabled: !selectedClipEditable.value, run: deleteSelectedClip },
+      { id: 'delete-clip', label: '删除片段', icon: Delete, shortcut: 'Delete / Backspace', danger: true, separatorBefore: true, disabled: !selectedClipEditable.value, run: deleteSelectedClip },
     ]
   }
   if (state.kind === 'track') {
@@ -2010,7 +2273,7 @@ const contextMenuItems = computed<ContextMenuItem[]>(() => {
       { id: 'copy-track', label: '复制整轨音频', icon: CopyDocument, disabled: !track?.clips.length || copyingAudio.value, run: copySelectedTrackAudio },
       { id: 'export-track', label: '导出该音轨音频 (WAV)', icon: Download, disabled: !track?.clips.length, run: () => exportTrackAudio(track, 'wav') },
       { id: 'rename-track', label: '重命名音轨', icon: Operation, separatorBefore: true, disabled: !track || !!track.locked, run: () => { if (track) startRenameTrack(track) } },
-      { id: 'track-effects', label: '管理整轨效果', icon: Operation, disabled: !track, run: () => { if (track) selectTrack(track.id) } },
+      { id: 'track-effects', label: '管理整轨效果', icon: Operation, disabled: !track, run: () => { if (track) selectTrack(track.id, { forceEffects: true }) } },
       { id: 'mute-track', label: track?.mute ? '取消音轨静音' : '静音音轨', icon: Mute, disabled: !track, run: () => { if (track) toggleTrackMute(track) } },
       { id: 'lock-track', label: track?.locked ? '解除音轨锁定' : '锁定音轨', icon: Lock, disabled: !track, run: () => { if (track) toggleTrackLock(track) } },
       { id: 'delete-track', label: '删除音轨', icon: Delete, danger: true, separatorBefore: true, disabled: !track || !!track.locked, run: () => track ? deleteTrack(track) : undefined },
@@ -2122,15 +2385,29 @@ async function pickEditorEnhanceReference() {
   if (path) editorEnhanceReference.value = path
 }
 
-function snapshot(): EditorProject | null {
-  return project.value ? JSON.parse(JSON.stringify(project.value)) as EditorProject : null
+function snapshot(options: { withWaveformCache?: boolean } = {}): EditorProject | null {
+  if (!project.value) return null
+  // waveform_cache 是每个片段、每个缩放档位的峰值数组，动辄几百 KB 到几 MB。
+  // 撤销栈只用来还原编辑操作，不需要为每个历史点各存一份峰值；
+  // 保存到后端时仍然要带上，否则后端会丢掉已有的波形缓存。
+  const withWaveformCache = options.withWaveformCache !== false
+  const raw = withWaveformCache
+    ? JSON.stringify(project.value)
+    : JSON.stringify(project.value, (key, value) => (key === 'waveform_cache' ? undefined : value))
+  return JSON.parse(raw) as EditorProject
 }
 function pushHistory() {
-  const snap = snapshot()
+  localEditSeq += 1
+  const snap = snapshot({ withWaveformCache: false })
   if (!snap) return
   history.value.push(snap)
   if (history.value.length > 80) history.value.shift()
   future.value = []
+}
+// 从撤销栈还原时把当前工程的波形缓存接回去，避免保存后把后端缓存清空、
+// 让所有片段重新解码算峰值。
+function restoreHistoryProject(next: EditorProject) {
+  if (project.value?.waveform_cache) next.waveform_cache = project.value.waveform_cache
 }
 function applyProject(next: EditorProject | null) {
   if (!next) return
@@ -2153,6 +2430,91 @@ function applyProject(next: EditorProject | null) {
     void loadWaveforms()
   })
   requestLiveMixRefresh()
+}
+
+function mergePluginProjectState(next: EditorProject) {
+  const current = project.value
+  if (!current || current.id !== next.id) {
+    applyProject(next)
+    return
+  }
+  const updateEffects = (target: { effects?: EditorClipEffect[] } | undefined, source: { effects?: EditorClipEffect[] } | undefined) => {
+    if (!target || !source) return
+    const byId = new Map((target.effects || []).map((effect) => [effect.id, effect]))
+    for (const effect of source.effects || []) {
+      const currentEffect = byId.get(effect.id)
+      if (currentEffect) {
+        currentEffect.params = { ...(effect.params || {}) }
+      }
+    }
+  }
+  for (const track of next.tracks || []) {
+    const currentTrack = current.tracks.find((item) => item.id === track.id)
+    if (!currentTrack) continue
+    updateEffects(currentTrack, track)
+    for (const clip of track.clips || []) {
+      const currentClip = currentTrack.clips.find((item) => item.id === clip.id)
+      if (currentClip) updateEffects(currentClip, clip)
+    }
+  }
+  for (const role of next.roles || []) {
+    const currentRole = (current.roles || []).find((item) => item.id === role.id)
+    if (currentRole) updateEffects(currentRole, role)
+  }
+  current.updated_at = next.updated_at
+  renderedPath.value = ''
+  requestLiveMixRefresh()
+}
+
+function onAiStarted() {
+  aiBaseLocalSeq = localEditSeq
+}
+
+function toggleAiPanel() {
+  if (aiPanelOpen.value) {
+    aiPanelMaximized.value = false
+    aiPanelOpen.value = false
+    return
+  }
+  aiPanelOpen.value = true
+}
+
+function toggleAiMaximized() {
+  if (!aiPanelOpen.value) return
+  aiPanelMaximized.value = !aiPanelMaximized.value
+}
+
+async function onAiProjectApplied(next: EditorProject) {
+  if (!next) return
+  if (project.value && next.id !== project.value.id) return
+  if (localEditSeq !== aiBaseLocalSeq) {
+    try {
+      await ElMessageBox.confirm(
+        translateUiText('AI 工作期间你手动修改了工程。应用 AI 结果会覆盖这些手动修改；保留修改则本轮 AI 结果不应用。'),
+        translateUiText('检测到同时修改'),
+        {
+          confirmButtonText: translateUiText('应用 AI 结果'),
+          cancelButtonText: translateUiText('保留我的修改'),
+          type: 'warning',
+          showClose: false,
+        },
+      )
+    } catch {
+      ElMessage.info(translateUiText('已保留你的手动修改，AI 本轮结果未应用'))
+      return
+    }
+    // 用户在确认框打开期间又改了工程，不能再覆盖第二次。
+    if (localEditSeq !== aiBaseLocalSeq) {
+      ElMessage.warning(translateUiText('确认期间工程又被修改，AI 结果未应用'))
+      return
+    }
+  }
+  stopPlayback()
+  // AI 的一整轮修改在本地历史里只占一个撤销点；用户之后仍可正常手动编辑。
+  pushHistory()
+  renderedPath.value = ''
+  applyProject(next)
+  ElMessage.success(translateUiText('AI 修改已应用，可用「撤销」恢复或继续手动调整'))
 }
 
 function syncSeparationPrefsFromProject(next: EditorProject) {
@@ -2256,6 +2618,7 @@ function createRole(name = '新角色', color = DEFAULT_ROLE_COLOR): EditorRole 
     effects: [],
     model_id: models.value[0]?.id,
     pitch: 0,
+    volume: 1,
     notes: '',
   }
 }
@@ -2307,6 +2670,7 @@ async function updateRole(id: string, patch: Partial<EditorRole>) {
   next.name = (next.name || '角色').trim().slice(0, 18)
   next.color = isHexColor(next.color) ? next.color : rolePaletteColor(index)
   next.pitch = typeof next.pitch === 'number' && Number.isFinite(next.pitch) ? clamp(Math.round(next.pitch), -24, 24) : 0
+  next.volume = typeof next.volume === 'number' && Number.isFinite(next.volume) ? clamp(next.volume, 0, 2) : 1
   next.notes = typeof next.notes === 'string' ? next.notes.slice(0, 40) : ''
   project.value.roles = roles.map((role) => role.id === id ? next : role)
   await saveProject()
@@ -2314,19 +2678,20 @@ async function updateRole(id: string, patch: Partial<EditorRole>) {
 
 async function removeRole(id: string) {
   if (!project.value || projectRoles.value.length <= 1) {
-    ElMessage.info('至少保留一个角色')
+    ElMessage.info(translateUiText('至少保留一个角色'))
     return
   }
   const role = roleById(id)
   if (!role) return
   try {
     await ElMessageBox.confirm(
-      `删除角色「${role.name}」后，已分配给它的片段会变为未分配。`,
-      '删除角色？',
+      translateUiText(`删除角色「${role.name}」后，已分配给它的片段会变为未分配。`),
+      translateUiText('删除角色？'),
       {
-        confirmButtonText: '删除角色',
-        cancelButtonText: '取消',
+        confirmButtonText: translateUiText('删除角色'),
+        cancelButtonText: translateUiText('取消'),
         type: 'warning',
+        showClose: false,
       },
     )
   } catch {
@@ -2689,6 +3054,7 @@ async function pasteAudioToTrack(trackId?: string | null) {
 
 function queueLiveControlSave() {
   renderedPath.value = ''
+  localEditSeq += 1
   if (liveControlSaveTimer) clearTimeout(liveControlSaveTimer)
   liveControlSaveTimer = setTimeout(() => {
     liveControlSaveTimer = null
@@ -2709,6 +3075,7 @@ async function flushLiveControlSave() {
 }
 
 function saveProject(): Promise<void> {
+  localEditSeq += 1
   projectSaveChain = projectSaveChain
     .catch(() => undefined)
     .then(async () => {
@@ -2725,12 +3092,23 @@ function saveProject(): Promise<void> {
   return projectSaveChain
 }
 
+async function flushProjectSaves() {
+  try {
+    if (liveControlSaveTimer) await flushLiveControlSave()
+    await projectSaveChain
+  } catch {
+    // 保存失败由 saveProject 自己的提示负责；这里只负责让 AI 从已落盘状态开始。
+  }
+}
+
 async function undo() {
   if (!project.value) return
+  localEditSeq += 1
   const prev = history.value.pop()
   if (prev) {
-    const cur = snapshot()
+    const cur = snapshot({ withWaveformCache: false })
     if (cur) future.value.push(cur)
+    restoreHistoryProject(prev)
     project.value = prev
     waveformMap.value = {}
     await api.saveEditorProject(prev)
@@ -2743,10 +3121,12 @@ async function undo() {
 
 async function redo() {
   if (!project.value) return
+  localEditSeq += 1
   const next = future.value.pop()
   if (next) {
-    const cur = snapshot()
+    const cur = snapshot({ withWaveformCache: false })
     if (cur) history.value.push(cur)
+    restoreHistoryProject(next)
     project.value = next
     waveformMap.value = {}
     await api.saveEditorProject(next)
@@ -2760,16 +3140,27 @@ async function redo() {
 function selectClip(trackId: string, clipId: string) {
   selected.value = { trackId, clipId }
   effectRoleId.value = ''
+  // 选中片段后，效果面板默认回到「片段」，不要在整轨作用域里改错对象。
+  effectScope.value = 'clip'
   const track = project.value?.tracks.find((t) => t.id === trackId)
   const clip = track?.clips.find((c) => c.id === clipId)
   if (clip) loadWaveform(clip)
 }
 
-function selectTrack(trackId: string) {
+function selectTrack(
+  trackId: string,
+  options: { openEffects?: boolean; forceEffects?: boolean } = {},
+) {
   selected.value = { trackId, clipId: '' }
   effectRoleId.value = ''
   effectScope.value = 'track'
-  activeInspectorPanel.value = 'effects'
+  // 选中音轨只改变选择与效果作用范围，不自动切标签页；只有明确点
+  // 「FX / 管理整轨效果」才进入效果面板，避免打断重推理/片段面板。
+  if (options.forceEffects) {
+    activeInspectorPanel.value = 'effects'
+  } else if (options.openEffects === true && activeInspectorPanel.value !== 'rerun') {
+    activeInspectorPanel.value = 'effects'
+  }
 }
 
 function setEffectScope(scope: EffectScope) {
@@ -2787,7 +3178,8 @@ function clearClipSelection() {
   if (!selected.value?.clipId) return false
   selected.value = { trackId: selected.value.trackId, clipId: '' }
   effectScope.value = 'track'
-  activeInspectorPanel.value = 'effects'
+  // 重推理面板打开时只切换目标（片段 → 整轨），不要把人踢回效果页。
+  if (activeInspectorPanel.value !== 'rerun') activeInspectorPanel.value = 'effects'
   return true
 }
 
@@ -2795,6 +3187,9 @@ function clearEditorSelection() {
   selected.value = null
   effectRoleId.value = ''
 }
+
+// 指针事件可能比屏幕刷新还密集（高回报率鼠标 / 高刷屏），合并到每帧一次。
+const dragMoveTask = createFrameTask((clientX: number, clientY: number) => applyDragMove(clientX, clientY))
 
 function startDrag(e: PointerEvent, track: EditorTrack, clip: EditorClip, mode: DragMode) {
   if (e.button !== 0) return
@@ -2810,15 +3205,20 @@ function startDrag(e: PointerEvent, track: EditorTrack, clip: EditorClip, mode: 
     original: { ...clip },
     originalTrackIndex: project.value.tracks.findIndex((t) => t.id === track.id),
   }
+  dragMoveTask.cancel()
   window.addEventListener('pointermove', onDragMove)
   window.addEventListener('pointerup', stopDrag, { once: true })
 }
 
 function onDragMove(e: PointerEvent) {
+  dragMoveTask.schedule(e.clientX, e.clientY)
+}
+
+function applyDragMove(clientX: number, clientY: number) {
   if (!project.value || !drag.value) return
   const d = drag.value
-  const dt = (e.clientX - d.startX) / zoom.value
-  const rowShift = Math.round((e.clientY - d.startY) / 72)
+  const dt = (clientX - d.startX) / zoom.value
+  const rowShift = Math.round((clientY - d.startY) / 72)
   const sourceTrack = project.value.tracks.find((t) => t.id === selected.value?.trackId)
   if (!sourceTrack) return
   const clip = sourceTrack.clips.find((c) => c.id === d.clipId)
@@ -2853,12 +3253,17 @@ function onDragMove(e: PointerEvent) {
 }
 
 async function stopDrag() {
+  // 松手前把最后一帧的指针位置补上，否则最终位置会停在上一次 rAF 的位置。
+  dragMoveTask.flush()
   window.removeEventListener('pointermove', onDragMove)
   const clip = selected.value?.clipId ? findClipById(selected.value.clipId) : null
   drag.value = null
   await saveProject()
   if (clip) loadWaveform(clip)
 }
+
+// 拖动播放头时同样每帧只处理一次指针位置。
+const seekMoveTask = createFrameTask((clientX: number) => setPlayheadFromPointer({ clientX }))
 
 function onTimelinePointer(e: PointerEvent) {
   if (e.button !== 0) return
@@ -2867,8 +3272,11 @@ function onTimelinePointer(e: PointerEvent) {
   if (shouldIgnoreTimelinePointer(e, el)) return
   const target = e.target instanceof Element ? e.target : null
   const lane = target?.closest<HTMLElement>('.track-lane')
-  if (lane?.dataset.trackId && !target?.closest('.clip')) selectTrack(lane.dataset.trackId)
+  if (lane?.dataset.trackId && !target?.closest('.clip')) {
+    selectTrack(lane.dataset.trackId, { openEffects: false })
+  }
   timelineSeeking.value = true
+  seekMoveTask.cancel()
   setPlayheadFromPointer(e)
   window.addEventListener('pointermove', onTimelinePointerMove)
   window.addEventListener('pointerup', stopTimelinePointer)
@@ -2911,7 +3319,7 @@ function openTimelineContext(event: MouseEvent) {
 
 function openTrackContext(event: MouseEvent, track: EditorTrack, movePlayhead: boolean) {
   if (movePlayhead) setContextPlayhead(event.clientX)
-  selectTrack(track.id)
+  selectTrack(track.id, { openEffects: false })
   openContextMenu(event, 'track', track.id)
 }
 
@@ -2945,10 +3353,12 @@ function shouldIgnoreTimelinePointer(e: PointerEvent, el: HTMLElement) {
 
 function onTimelinePointerMove(e: PointerEvent) {
   if (!timelineSeeking.value) return
-  setPlayheadFromPointer(e)
+  seekMoveTask.schedule(e.clientX)
 }
 
 function stopTimelinePointer() {
+  // 松手先补最后一帧，避免播放线停在上一次 rAF 的位置。
+  seekMoveTask.flush()
   const wasSeeking = timelineSeeking.value
   window.removeEventListener('pointermove', onTimelinePointerMove)
   window.removeEventListener('pointerup', stopTimelinePointer)
@@ -3034,6 +3444,11 @@ async function onTimelineWheel(event: WheelEvent) {
   })
 }
 
+// 播放时每帧都会问一次「要不要跟随滚动」。真正需要滚动只在播放线快出屏时发生，
+// 因此按时间节流，避免每帧都读写滚动容器并触发 scroll 事件。
+const FOLLOW_PLAYHEAD_THROTTLE_MS = 200
+let lastFollowPlayheadAt = 0
+
 function followPlayheadIntoView(force = false) {
   const el = scrollEl.value
   if (!el || !followPlayhead.value || timelineSeeking.value) return
@@ -3042,6 +3457,9 @@ function followPlayheadIntoView(force = false) {
   const visibleEnd = el.scrollLeft + el.clientWidth
   const margin = Math.min(120, Math.max(48, (el.clientWidth - TRACK_LABEL_WIDTH) * 0.18))
   if (!force && playheadX >= visibleStart + margin && playheadX <= visibleEnd - margin) return
+  const now = performance.now()
+  if (!force && now - lastFollowPlayheadAt < FOLLOW_PLAYHEAD_THROTTLE_MS) return
+  lastFollowPlayheadAt = now
 
   const laneWidth = Math.max(1, el.clientWidth - TRACK_LABEL_WIDTH)
   const target = clamp(playheadX - TRACK_LABEL_WIDTH - laneWidth * 0.5, 0, Math.max(0, el.scrollWidth - el.clientWidth))
@@ -3053,6 +3471,63 @@ function followPlayheadIntoView(force = false) {
     programmaticScrollFrame = 0
   })
 }
+
+// ---- 播放线视觉同步：不进入响应式渲染 ----
+// 播放线每帧都在动。如果把它绑在模板上，整棵时间轴（每个片段的样式、波形、
+// 角色、淡入淡出标记）都会跟着每帧重新渲染，播放和拖拽时主线程被占满。
+// 现在 playhead 变化只做一次 transform / textContent 写入，组件本身完全不重渲染。
+let playheadVisualX = Number.NaN
+let playheadVisualText = ''
+let syncedPlayheadEl: HTMLElement | null = null
+let syncedPlayheadLabelEl: HTMLElement | null = null
+
+function syncPlayheadVisual(force = false) {
+  const el = playheadEl.value
+  const labelEl = playheadLabelEl.value
+  const x = Math.round(playhead.value * zoom.value * 1000) / 1000
+  const label = fmtTime(playhead.value)
+  const dirty = force
+    || el !== syncedPlayheadEl
+    || labelEl !== syncedPlayheadLabelEl
+    || x !== playheadVisualX
+    || label !== playheadVisualText
+  if (!dirty) return
+  playheadVisualX = x
+  playheadVisualText = label
+  if (el) {
+    el.style.transform = `translate3d(${x}px, 0, 0)`
+    syncedPlayheadEl = el
+  }
+  if (labelEl) {
+    labelEl.textContent = label
+    syncedPlayheadLabelEl = labelEl
+  }
+}
+
+// 片段试听播放线同理：只有正在试听的片段有这根线，用函数 ref 直接拿节点。
+function setClipPreviewPlayhead(el: unknown) {
+  clipPreviewPlayheadEl.value = el instanceof HTMLElement ? el : null
+  syncClipPreviewPlayhead()
+}
+
+function syncClipPreviewPlayhead() {
+  const el = clipPreviewPlayheadEl.value
+  if (!el) return
+  const clip = clipPlaybackClipId ? findClipById(clipPlaybackClipId) : null
+  const duration = clip ? clipDuration(clip) : 0
+  const progress = duration > 0 ? clamp(clipPreviewPosition.value / duration, 0, 1) : 0
+  el.style.left = `${Math.round(progress * 10000) / 100}%`
+}
+
+// zoom 变化会重建整个时间轴，flush: 'post' 保证在新节点上重新写一次位置。
+watch([playhead, zoom], () => syncPlayheadVisual(), { flush: 'post' })
+watch(clipPreviewPosition, () => syncClipPreviewPlayhead(), { flush: 'post' })
+// 节点被重建（切换工程、v-if 重新挂载）时兜底：onUpdated 里按需补一次写入。
+onMounted(() => syncPlayheadVisual())
+onUpdated(() => {
+  syncPlayheadVisual()
+  syncClipPreviewPlayhead()
+})
 
 function clipStyle(clip: EditorClip) {
   const left = Math.max(0, clip.start * zoom.value)
@@ -3074,40 +3549,74 @@ function clipPixelWidth(clip: EditorClip) {
   return Math.max(30, clipDuration(clip) * zoom.value)
 }
 
-function clipPreviewPlayheadStyle(clip: EditorClip) {
-  const progress = clamp(clipPreviewPosition.value / clipDuration(clip), 0, 1)
-  return { left: `${progress * 100}%` }
-}
-
 function waveformBins(clip: EditorClip) {
   const drawable = Math.max(12, clipPixelWidth(clip))
   return Math.max(32, Math.min(4096, Math.round(drawable / 2)))
 }
 
+// waveformKey 在每次渲染里对每个片段都要算一次（两次 toFixed + join）。片段内容
+// 不变时直接把上一次的结果还回去，避免渲染时的字符串分配。
+const waveformKeyMemo = new WeakMap<EditorClip, {
+  file: string
+  start: number
+  end: number
+  offset: number
+  stretch: number
+  bins: number
+  key: string
+}>()
+
 function waveformKey(clip: EditorClip) {
-  const duration = clipDuration(clip).toFixed(3)
-  const offset = Number(clip.offset || 0).toFixed(3)
-  const stretch = Number(clip.time_stretch || 1).toFixed(3)
-  return [clip.id, clip.file || '', offset, duration, stretch, waveformBins(clip)].join('|')
+  const file = clip.file || ''
+  const start = Number(clip.start || 0)
+  const end = Number(clip.end || 0)
+  const offset = Number(clip.offset || 0)
+  const stretch = Number(clip.time_stretch || 1)
+  const bins = waveformBins(clip)
+  const memo = waveformKeyMemo.get(clip)
+  if (memo
+    && memo.file === file
+    && memo.start === start
+    && memo.end === end
+    && memo.offset === offset
+    && memo.stretch === stretch
+    && memo.bins === bins) {
+    return memo.key
+  }
+  const key = [
+    clip.id,
+    file,
+    offset.toFixed(3),
+    Math.max(0.05, end - start).toFixed(3),
+    stretch.toFixed(3),
+    bins,
+  ].join('|')
+  waveformKeyMemo.set(clip, { file, start, end, offset, stretch, bins, key })
+  return key
 }
+
+// 波形还没加载好时用固定占位波形。同一个柱数只生成一次，返回稳定引用：
+// 每次渲染新建数组会让 SVG path 缓存失效，也会给 GC 添不必要的压力。
+const fallbackWaveformCache = new Map<number, number[]>()
+const FALLBACK_WAVEFORM_CACHE_LIMIT = 64
 
 function fallbackWaveform(clip: EditorClip) {
   const count = waveformBins(clip)
-  return Array.from({ length: count }, (_, i) => fallbackPeaks[i % fallbackPeaks.length] || 0.18)
+  const cached = fallbackWaveformCache.get(count)
+  if (cached) return cached
+  const next = Array.from({ length: count }, (_, i) => fallbackPeaks[i % fallbackPeaks.length] || 0.18)
+  if (fallbackWaveformCache.size >= FALLBACK_WAVEFORM_CACHE_LIMIT) {
+    const oldest = fallbackWaveformCache.keys().next()
+    if (!oldest.done) fallbackWaveformCache.delete(oldest.value)
+  }
+  fallbackWaveformCache.set(count, next)
+  return next
 }
 
 function waveformPeaks(clip: EditorClip) {
   const key = waveformKey(clip)
   const peaks = waveformMap.value[key]
   return peaks?.length ? peaks : fallbackWaveform(clip)
-}
-
-function waveBarStyle(peak: number) {
-  const value = Math.max(0, Math.min(1, Number(peak || 0)))
-  return {
-    height: `${Math.max(2, value * 42)}px`,
-    opacity: value < 0.01 ? 0.28 : 1,
-  }
 }
 
 function findClipById(clipId: string) {
@@ -3145,6 +3654,15 @@ function toggleTrackMute(track: EditorTrack) {
   track.mute = !track.mute
   saveProject()
 }
+
+function setTrackVolumeLive(value: number | number[]) {
+  const track = selectedTrack.value
+  if (!track) return
+  const raw = Array.isArray(value) ? value[0] : value
+  const next = Number(raw)
+  track.volume = Number.isFinite(next) ? clamp(next, 0, 2) : 1
+  renderedPath.value = ''
+}
 function toggleTrackLock(track: EditorTrack) {
   track.locked = !track.locked
   saveProject()
@@ -3172,12 +3690,13 @@ async function deleteTrack(track: EditorTrack) {
   if (!project.value || track.locked) return
   try {
     await ElMessageBox.confirm(
-      `删除音轨「${track.name}」会从当前工程移除该轨道上的所有片段，但不会删除原始音频文件。`,
-      '删除音轨',
+      translateUiText(`删除音轨「${track.name}」会从当前工程移除该轨道上的所有片段，但不会删除原始音频文件。`),
+      translateUiText('删除音轨'),
       {
-        confirmButtonText: '删除音轨',
-        cancelButtonText: '取消',
+        confirmButtonText: translateUiText('删除音轨'),
+        cancelButtonText: translateUiText('取消'),
         type: 'warning',
+        showClose: false,
       },
     )
   } catch {
@@ -3186,7 +3705,7 @@ async function deleteTrack(track: EditorTrack) {
   stopPlayback()
   const res = await api.deleteEditorTrack(project.value.id, track.id)
   if (!res.ok || !res.project) {
-    ElMessage.error(res.error || '删除音轨失败')
+    ElMessage.error(res.error ? translateUiText(res.error) : translateUiText('删除音轨失败'))
     return
   }
   history.value = []
@@ -3194,7 +3713,7 @@ async function deleteTrack(track: EditorTrack) {
   renderedPath.value = ''
   if (selected.value?.trackId === track.id) selected.value = null
   applyProject(res.project)
-  ElMessage.success('已删除音轨')
+  ElMessage.success(translateUiText('已删除音轨'))
 }
 function toggleClipMute() {
   if (!selectedClip.value) return
@@ -3209,11 +3728,25 @@ function toggleClipLock() {
   saveProject()
 }
 function deleteSelectedClip() {
-  if (!project.value || !selected.value) return
+  if (!project.value) return
   const track = selectedTrack.value
-  if (!track || !selectedClipEditable.value) return
+  const clip = selectedClip.value
+  if (!selected.value || !clip || !track) {
+    // 快捷键没有可删对象时给一句提示，避免「按了 Delete 却毫无反应」。
+    // grouping 让长按 Delete 时提示合并计数，而不是弹出一串相同消息。
+    ElMessage.info({ message: translateUiText('选中片段后按 Delete 或 Backspace 删除'), grouping: true })
+    return
+  }
+  if (!selectedClipEditable.value) {
+    ElMessage.info({
+      message: translateUiText(clip.locked ? '片段已锁定，不能删除' : '音轨已锁定，不能删除片段'),
+      grouping: true,
+    })
+    return
+  }
   pushHistory()
-  track.clips = track.clips.filter((c) => c.id !== selected.value?.clipId)
+  const clipId = clip.id
+  track.clips = track.clips.filter((c) => c.id !== clipId)
   selected.value = null
   saveProject()
 }
@@ -3410,6 +3943,128 @@ function pluginParamJson(effect: EditorClipEffect) {
   }
 }
 
+function pluginPath(effect: EditorClipEffect) {
+  return String(effect.params?.path || '')
+}
+
+function pluginParameters(effect: EditorClipEffect): EditorPluginParameterInfo[] {
+  return pluginParametersByPath.value[pluginPath(effect)] || []
+}
+
+function pluginParametersLoading(effect: EditorClipEffect) {
+  return !!pluginParameterLoading[pluginPath(effect)]
+}
+
+function pluginParameterError(effect: EditorClipEffect) {
+  return pluginParameterErrors[pluginPath(effect)] || ''
+}
+
+function togglePluginRawJson(effectId: string) {
+  pluginRawJsonOpen[effectId] = !pluginRawJsonOpen[effectId]
+}
+
+let pluginParameterQueue: Promise<void> = Promise.resolve()
+const pluginParameterQueued = new Set<string>()
+
+function ensurePluginParameters(path: string) {
+  if (!path || pluginParametersByPath.value[path] || pluginParameterLoading[path]) return Promise.resolve()
+  const existing = pluginInspectPromises.get(path)
+  if (existing) return existing
+  if (pluginParameterQueued.has(path)) return Promise.resolve()
+  pluginParameterQueued.add(path)
+  const job = pluginParameterQueue.then(() => inspectPluginParameters(path))
+  pluginParameterQueue = job.catch(() => undefined)
+  pluginInspectPromises.set(path, job)
+  void job.finally(() => {
+    pluginParameterQueued.delete(path)
+    pluginInspectPromises.delete(path)
+  })
+  return job
+}
+
+async function inspectPluginParameters(path: string) {
+  pluginParameterLoading[path] = true
+  pluginParameterErrors[path] = ''
+  try {
+    const res = await api.inspectEditorEffectPlugin(path)
+    if (!res.ok) {
+      pluginParameterErrors[path] = res.error || '插件参数读取失败'
+      return
+    }
+    const raw = res.plugin?.parameters
+    const parameters = Array.isArray(raw)
+      ? raw.filter((item): item is EditorPluginParameterInfo => !!item && typeof item === 'object')
+      : []
+    pluginParametersByPath.value = { ...pluginParametersByPath.value, [path]: parameters }
+    if (!parameters.length) pluginParameterErrors[path] = '插件没有返回可编辑参数'
+  } catch (error) {
+    pluginParameterErrors[path] = error instanceof Error ? error.message : '插件参数读取失败'
+  } finally {
+    pluginParameterLoading[path] = false
+  }
+}
+
+function pluginParameterValue(effect: EditorClipEffect, param: EditorPluginParameterInfo) {
+  const parameters = effect.params?.parameters
+  const parameterId = param.id || (param.index != null ? String(param.index) : '')
+  const raw = parameters && typeof parameters === 'object' && parameterId
+    ? (parameters as Record<string, unknown>)[parameterId]
+    : undefined
+  const value = Number(raw ?? param.value ?? param.default ?? 0)
+  return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0
+}
+
+function pluginParameterText(effect: EditorClipEffect, param: EditorPluginParameterInfo) {
+  const value = pluginParameterValue(effect, param)
+  const samples = Array.isArray(param.samples) ? param.samples : []
+  let closest = ''
+  let distance = Number.POSITIVE_INFINITY
+  for (const sample of samples) {
+    const sampleValue = Number(sample?.value)
+    if (!Number.isFinite(sampleValue)) continue
+    const nextDistance = Math.abs(sampleValue - value)
+    if (nextDistance < distance) {
+      distance = nextDistance
+      closest = String(sample?.text || '')
+    }
+  }
+  if (closest) return closest
+  return param.text || value.toFixed(3)
+}
+
+function onPluginParameterInput(effect: EditorClipEffect, param: EditorPluginParameterInfo, event: Event) {
+  if (!effectScopeEditable.value) return
+  const parameterId = param.id || (param.index != null ? String(param.index) : '')
+  if (!parameterId) return
+  const raw = Number((event.target as HTMLInputElement).value)
+  if (!Number.isFinite(raw)) return
+  const parameters = effect.params?.parameters
+  effect.params = {
+    ...(effect.params || {}),
+    parameters: {
+      ...(parameters && typeof parameters === 'object' ? parameters : {}),
+      [parameterId]: Math.min(1, Math.max(0, raw)),
+    },
+  }
+  renderedPath.value = ''
+}
+
+const activePluginPathsKey = computed(() => {
+  const paths = activeEffects.value
+    .filter((effect) => effect.type === 'plugin')
+    .map((effect) => pluginPath(effect))
+    .filter(Boolean)
+  return [...new Set(paths)].join('\n')
+})
+
+watch(
+  activePluginPathsKey,
+  (key) => {
+    for (const path of key.split('\n').filter(Boolean)) void ensurePluginParameters(path)
+  },
+  { immediate: true },
+)
+
 async function setPluginParamJson(effect: EditorClipEffect, e: Event) {
   if (!effectScopeEditable.value) return
   const text = (e.target as HTMLInputElement).value.trim() || '{}'
@@ -3438,7 +4093,22 @@ async function openPluginDialog(effect: EditorClipEffect) {
 }
 
 async function openPluginDirect(effect: EditorClipEffect) {
-  if (!effect.params.path || pluginHostLoading.value || openingPluginEffectId.value) return
+  if (!effect.params.path) {
+    ElMessage.warning('请先选择 VST3 插件')
+    return
+  }
+  if (openingPluginEffectId.value) return
+  if (pluginHostLoading.value) {
+    ElMessage.info('插件状态正在刷新，请稍后再试')
+    return
+  }
+  if (pluginWindowSessionId.value) {
+    await syncPluginNativeEditor()
+    if (pluginWindowSessionId.value) {
+      ElMessage.warning('已有插件窗口打开，请先关闭当前插件窗口')
+      return
+    }
+  }
   openingPluginEffectId.value = effect.id
   activePluginEffectId.value = effect.id
   pluginInspectResult.value = null
@@ -3493,8 +4163,18 @@ async function inspectActivePlugin() {
 }
 
 async function openPluginNativeEditor() {
-  if (!project.value || !activePluginEffect.value || pluginWindowSessionId.value) return
-  if (effectScope.value !== 'role' && !selected.value) return
+  if (!project.value || !activePluginEffect.value) {
+    ElMessage.warning('插件效果不存在，请重新选择效果器')
+    return
+  }
+  if (effectScope.value !== 'role' && !selected.value) {
+    ElMessage.warning('请先选中片段或音轨')
+    return
+  }
+  if (pluginWindowSessionId.value) {
+    ElMessage.warning('已有插件窗口打开，请先关闭当前插件窗口')
+    return
+  }
   pluginHostLoading.value = true
   try {
     const res = await api.openEditorEffectPlugin(
@@ -3624,8 +4304,9 @@ async function syncPluginNativeEditor() {
       }
     }
     if (res.project) {
+      if (res.project.updated_at !== project.value?.updated_at) localEditSeq += 1
       renderedPath.value = ''
-      applyProject(res.project)
+      mergePluginProjectState(res.project)
     }
     if (res.closed) {
       if (wasNativeRealtime && playbackMode.value === 'mix') {
@@ -3657,7 +4338,7 @@ async function closePluginNativeEditor() {
   pluginHostStatus.value = res
   if (res.project) {
     renderedPath.value = ''
-    applyProject(res.project)
+    mergePluginProjectState(res.project)
   }
 }
 
@@ -4729,6 +5410,13 @@ async function handleExportCommand(command: string) {
   await exportMix(command)
 }
 
+function handleMoreCommand(command: string | number | object) {
+  const action = String(command)
+  if (action === 'save') void saveToWorks()
+  else if (action === 'exit') void exitEditor()
+  else if (action === 'discard') void discardProject()
+}
+
 /** 导出指定音轨的音频文件（只渲染该轨的片段与整轨效果）。 */
 async function exportTrackAudio(track: EditorTrack | null | undefined, fmt = 'wav') {
   if (!project.value || !track) return
@@ -4788,12 +5476,13 @@ async function discardProject() {
   if (!current) return
   try {
     await ElMessageBox.confirm(
-      '放弃后会删除当前编辑工程和导入到工程里的编辑素材，原始歌曲与翻唱作品不会删除。',
-      '放弃这个工程？',
+      translateUiText('放弃后会删除当前编辑工程和导入到工程里的编辑素材，原始歌曲与翻唱作品不会删除。'),
+      translateUiText('放弃这个工程？'),
       {
-        confirmButtonText: '放弃工程',
-        cancelButtonText: '继续编辑',
+        confirmButtonText: translateUiText('放弃工程'),
+        cancelButtonText: translateUiText('继续编辑'),
         type: 'warning',
+        showClose: false,
       },
     )
   } catch {
@@ -4802,7 +5491,7 @@ async function discardProject() {
   stopPlayback()
   const ok = await api.deleteEditorProject(current.id)
   if (!ok) {
-    ElMessage.error('放弃工程失败')
+    ElMessage.error(translateUiText('放弃工程失败'))
     return
   }
   project.value = null
@@ -4810,14 +5499,71 @@ async function discardProject() {
   history.value = []
   future.value = []
   renderedPath.value = ''
-  ElMessage.success('已放弃编辑工程')
+  ElMessage.success(translateUiText('已放弃编辑工程'))
   await router.push('/editor/projects')
 }
 
-async function rerunClip() {
-  if (!project.value || !selected.value || !rerunModelId.value) return
-  if (!canRerunSelectedClip.value) {
-    ElMessage.warning(rerunGuardText.value || '当前片段不能重推理')
+function smartRerunTarget(): 'clip' | 'track' | 'role' {
+  // 最具体的上下文优先：正在改角色效果 → 角色；选中了片段 → 片段；只有音轨 → 整轨。
+  if (effectScope.value === 'role' && (effectRoleId.value || selectedClipRoleId.value)) return 'role'
+  if (selectedClip.value) return 'clip'
+  if (selectedTrack.value) return 'track'
+  return 'clip'
+}
+
+function applySmartRerunTarget() {
+  const target = smartRerunTarget()
+  rerunTarget.value = target
+  if (target === 'role') {
+    const roleId = effectRoleId.value || selectedClipRoleId.value || projectRoles.value[0]?.id || ''
+    if (roleId) rerunRoleId.value = roleId
+    const role = roleById(rerunRoleId.value)
+    if (role?.model_id && !rerunModelId.value) rerunModelId.value = role.model_id
+  } else if (target === 'track') {
+    const role = roleById(selectedTrackRoleId.value)
+    if (role?.model_id && !rerunModelId.value) rerunModelId.value = role.model_id
+  } else if (target === 'clip') {
+    // 片段没有单独指定模型时，沿用所属角色的关联模型。
+    const role = roleById(selectedClipRoleId.value)
+    if (role?.model_id && !rerunModelId.value) rerunModelId.value = role.model_id
+  }
+}
+
+function ensureRerunTargetAvailable() {
+  if (activeInspectorPanel.value !== 'rerun') return
+  if (rerunTarget.value === 'clip' && !selectedClip.value) {
+    rerunTarget.value = selectedTrack.value ? 'track' : 'clip'
+  } else if (rerunTarget.value === 'track' && !selectedTrack.value) {
+    rerunTarget.value = selectedClip.value ? 'clip' : 'track'
+  } else if (rerunTarget.value === 'role' && !rerunRole.value) {
+    rerunTarget.value = selectedClip.value ? 'clip' : selectedTrack.value ? 'track' : 'clip'
+  }
+}
+
+function openRerunPanel() {
+  activeInspectorPanel.value = 'rerun'
+  // 每次打开都按当前选择重新给默认值，避免沿用上一次的「整轨」。
+  applySmartRerunTarget()
+}
+
+watch([selectedClip, selectedTrack, effectScope], () => {
+  ensureRerunTargetAvailable()
+})
+
+watch(selectedClip, (clip) => {
+  if (!clip) return
+  // 粘贴 / 切分 / 复制等路径也会直接改 selected，统一保证效果默认落在片段上。
+  if (effectScope.value === 'track') effectScope.value = 'clip'
+  if (activeInspectorPanel.value !== 'rerun') return
+  // 重新选中片段时，默认回到最具体的片段重推理。
+  rerunTarget.value = 'clip'
+  rerunRoleId.value = ''
+})
+
+async function startRerun() {
+  if (!project.value || !rerunModelId.value) return
+  if (!canRerunTarget.value) {
+    ElMessage.warning(rerunGuardText.value || '当前目标不能重推理')
     return
   }
   rerunning.value = true
@@ -4825,28 +5571,39 @@ async function rerunClip() {
   rerunProgress.value = 0
   rerunMessage.value = '正在提交重推理任务'
   rerunLog.value = ''
-  const res = await api.rerunEditorClip(
-    project.value.id,
-    selected.value.trackId,
-    selected.value.clipId,
-    rerunModelId.value,
-    currentRerunParams(),
-    rerunEnhanceEnabled.value
-      ? {
-          enabled: true,
-          level: rerunEnhanceLevel.value,
-          device: rerunDevice.value,
-          pitch_correction: Number(rerunPitchCorrection.value.toFixed(2)),
-          timing_alignment: Number(rerunTimingAlignment.value.toFixed(2)),
-          timbre_focus: Number(rerunTimbreFocus.value.toFixed(2)),
-          ai_eq: Number(rerunAiEq.value.toFixed(2)),
-          ai_compressor: Number(rerunAiCompressor.value.toFixed(2)),
-          ai_exciter: Number(rerunAiExciter.value.toFixed(2)),
-          stereo_width: Number(rerunStereoWidth.value.toFixed(2)),
-          loudness_envelope: Number(rerunLoudnessEnvelope.value.toFixed(2)),
-        }
-      : { enabled: false },
-  )
+  const params = currentRerunParams()
+  const enhancePayload = rerunEnhanceEnabled.value
+    ? {
+        enabled: true,
+        level: rerunEnhanceLevel.value,
+        device: rerunDevice.value,
+        pitch_correction: Number(rerunPitchCorrection.value.toFixed(2)),
+        timing_alignment: Number(rerunTimingAlignment.value.toFixed(2)),
+        timbre_focus: Number(rerunTimbreFocus.value.toFixed(2)),
+        ai_eq: Number(rerunAiEq.value.toFixed(2)),
+        ai_compressor: Number(rerunAiCompressor.value.toFixed(2)),
+        ai_exciter: Number(rerunAiExciter.value.toFixed(2)),
+        stereo_width: Number(rerunStereoWidth.value.toFixed(2)),
+        loudness_envelope: Number(rerunLoudnessEnvelope.value.toFixed(2)),
+      }
+    : { enabled: false }
+  const res = rerunTarget.value === 'clip' && selected.value
+    ? await api.rerunEditorClip(
+        project.value.id,
+        selected.value.trackId,
+        selected.value.clipId,
+        rerunModelId.value,
+        params,
+        enhancePayload,
+      )
+    : await api.rerunEditorScope(
+        project.value.id,
+        rerunTarget.value === 'role' ? 'role' : 'track',
+        rerunTargetId.value,
+        rerunModelId.value,
+        params,
+        enhancePayload,
+      )
   if (!res.ok || !res.job_id) {
     rerunning.value = false
     ElMessage.error(translateUiText(res.error || '局部重推理失败'))
@@ -4872,11 +5629,28 @@ async function pollRerun(jobId: string) {
       if (rerunPollTimer) clearInterval(rerunPollTimer)
       rerunPollTimer = null
       rerunning.value = false
-      if (status.status === 'failed' || !status.project) {
+      if (status.status === 'failed') {
         ElMessage.error(translateUiText(status.error || '局部重推理失败'))
         return true
       }
+      const skippedList = Array.isArray(status.skipped) ? status.skipped : []
+      const skippedCount = typeof status.skipped === 'boolean'
+        ? (status.skipped ? 1 : 0)
+        : skippedList.length
+      if (!status.project) {
+        ElMessage.warning(translateUiText(status.reason || status.message || '片段位于空白时间段，已跳过'))
+        return true
+      }
       applyProject(status.project)
+      const successClips = Array.isArray(status.clips) ? status.clips : []
+      if (successClips.length > 0) {
+        const failedCount = Array.isArray(status.failed) ? status.failed.length : 0
+        let msg = `已完成 ${successClips.length} 段重推理`
+        if (skippedCount > 0) msg += `，跳过 ${skippedCount} 段（空白/静音/锁定）`
+        if (failedCount > 0) msg += `，${failedCount} 段失败`
+        ElMessage.success(translateUiText(msg))
+        return true
+      }
       const removed = status.clip?.metadata?.rerun_removed_plugin_effects
       const enhanceErr = status.clip?.metadata?.rerun_enhance_error
       const enhanced = status.clip?.metadata?.rerun_enhanced
@@ -5538,16 +6312,19 @@ function waveformCacheForProject(value: EditorProject) {
     bins?: number
     peaks?: number[]
   }>
+  // 工程里的波形缓存是「片段 × 柱数」的二维组合，直接对片段线性 find 是
+  // O(片段数 × 缓存条数)。先按 clip_id|bins 建索引，再逐片段 O(1) 命中。
+  const byClipBins = new Map<string, number[]>()
+  for (const item of cached) {
+    if (!item || typeof item.clip_id !== 'string') continue
+    if (!Array.isArray(item.peaks) || item.peaks.length === 0) continue
+    const cacheKey = `${item.clip_id}|${Number(item.bins)}`
+    if (!byClipBins.has(cacheKey)) byClipBins.set(cacheKey, item.peaks)
+  }
   for (const track of value.tracks || []) {
     for (const clip of track.clips || []) {
-      const bins = waveformBins(clip)
-      const hit = cached.find((item) => (
-        item?.clip_id === clip.id
-        && Number(item.bins) === bins
-        && Array.isArray(item.peaks)
-        && item.peaks.length > 0
-      ))
-      if (hit?.peaks) result[waveformKey(clip)] = hit.peaks
+      const peaks = byClipBins.get(`${clip.id}|${waveformBins(clip)}`)
+      if (peaks) result[waveformKey(clip)] = peaks
     }
   }
   return result
@@ -5737,12 +6514,8 @@ function fadeStyle(seconds: number | undefined, clip: EditorClip) {
   const width = Math.min(clipWidth / 2, Math.max(0, Number(seconds || 0) * zoom.value))
   return { width: `${width}px` }
 }
-function isTypingTarget(target: EventTarget | null) {
-  const el = target instanceof HTMLElement ? target : null
-  return !!el?.closest('input, textarea, select, [contenteditable="true"]')
-}
 function onKey(e: KeyboardEvent) {
-  if (!project.value || isTypingTarget(e.target)) return
+  if (!project.value || isTextEditingTarget(e.target)) return
   // MIDI 子编辑器打开时，全局快捷键（尤其是空格）交给它自己处理，避免主编辑器也同时播放。
   if (midiDialogOpen.value) return
   const key = e.key.toLowerCase()
@@ -5763,7 +6536,9 @@ function onKey(e: KeyboardEvent) {
   } else if (!command && e.code === 'Space') {
     e.preventDefault()
     void playMix()
-  } else if (!command && key === 'delete') {
+  } else if (!e.isComposing && isDeleteShortcut(e)) {
+    // Delete 与 Backspace 都删除选中片段：两个键都不会误伤文本输入框
+    // （文本框内的删除在上面 isTextEditingTarget 已经提前返回）。
     e.preventDefault()
     deleteSelectedClip()
   } else if (command && key === 'z' && e.shiftKey) {
@@ -5786,6 +6561,17 @@ function onKey(e: KeyboardEvent) {
     e.preventDefault()
     void pasteAudioToSelectedTrack()
   }
+}
+
+/**
+ * 数值输入框里按 Enter 视为「提交」：主动失焦，把键盘还给时间轴。
+ * 否则改完片段起止/偏移后焦点还在 input 里，紧接着按 Delete 只会删数字，
+ * 表现得就像删除片段的快捷键失效。
+ */
+function onEditorEnter(event: KeyboardEvent) {
+  const target = event.target
+  if (!(target instanceof HTMLInputElement) || target.type !== 'number') return
+  target.blur()
 }
 
 watch(
@@ -5846,9 +6632,14 @@ onUnmounted(() => {
 .editor-head {
   display: flex;
   justify-content: space-between;
-  align-items: flex-end;
+  align-items: center;
   gap: 18px;
   margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+.editor-heading {
+  flex: 0 0 auto;
+  min-width: max-content;
 }
 .eyebrow {
   margin: 0 0 8px;
@@ -5858,15 +6649,54 @@ onUnmounted(() => {
 }
 .editor-head h1 {
   margin: 0;
-  font-size: 30px;
+  font-size: clamp(26px, 2.2vw, 32px);
   font-weight: 800;
+  line-height: 1.15;
+  white-space: nowrap;
 }
 .head-actions {
   display: flex;
+  flex: 1 1 900px;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
   justify-content: flex-end;
+  min-width: 0;
+}
+.action-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.action-group + .action-group {
+  padding-left: 10px;
+  border-left: 1px solid var(--xb-border);
+}
+.head-actions :deep(.el-button) {
+  height: 34px;
+  padding: 7px 12px;
+  font-size: 12px;
+}
+.head-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+.head-actions :deep(.icon-action) {
+  width: 34px;
+  padding: 0;
+}
+.action-label {
+  display: none;
+}
+:global(html[data-locale='zh-CN'] .editor-head .icon-action),
+:global(html[data-locale='en-US'] .editor-head .icon-action) {
+  width: auto;
+  padding: 0 12px;
+}
+:global(html[data-locale='zh-CN'] .editor-head .icon-action .action-label),
+:global(html[data-locale='en-US'] .editor-head .icon-action .action-label) {
+  display: inline;
+  margin-left: 5px;
 }
 .glass {
   background: var(--xb-panel);
@@ -5901,20 +6731,69 @@ onUnmounted(() => {
   font-weight: 700;
 }
 .editor-shell {
-  display: grid;
-  grid-template-columns: clamp(340px, 27vw, 400px) minmax(0, 1fr);
+  display: flex;
+  align-items: flex-start;
   gap: 14px;
-  align-items: start;
 }
 .inspector {
-  border-radius: 6px;
-  padding: 18px;
-  container-type: inline-size;
+  flex: 0 0 auto;
   position: sticky;
   top: 18px;
+  width: clamp(340px, 27vw, 400px);
+  min-width: 0;
   max-height: calc(100vh - 36px);
+  border-radius: 8px;
+  padding: 18px;
+  container-type: inline-size;
   overflow: auto;
   scrollbar-gutter: stable;
+  transition: width 0.24s ease, padding 0.24s ease, opacity 0.18s ease, border-width 0.18s ease;
+  will-change: width;
+}
+.editor-shell.inspector-closed {
+  gap: 0;
+}
+.editor-shell.inspector-closed .inspector {
+  width: 0;
+  padding-left: 0;
+  padding-right: 0;
+  border-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  scrollbar-gutter: auto;
+}
+.timeline {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.inspector-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: -2px 0 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--xb-border);
+  color: var(--xb-text);
+  font-size: 12px;
+  font-weight: 800;
+}
+.inspector-close {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--xb-border);
+  border-radius: 8px;
+  background: rgba(var(--xb-fill-rgb), 0.04);
+  color: var(--xb-text);
+  cursor: pointer;
+}
+.inspector-close:hover {
+  border-color: rgba(var(--xb-primary-rgb), 0.5);
+  color: var(--xb-primary);
 }
 .project-block label,
 .stem-box label,
@@ -5947,6 +6826,48 @@ onUnmounted(() => {
 .lyric-input:focus,
 .rerun-box select:focus {
   border-color: var(--xb-primary);
+}
+.rerun-box select {
+  color-scheme: dark;
+}
+.rerun-box select option {
+  background-color: var(--xb-bg-2);
+  color: var(--xb-text);
+}
+.rerun-target-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.rerun-target-row > span {
+  flex: 0 0 40px;
+  color: var(--xb-muted);
+  font-size: 12px;
+}
+.rerun-target-row :deep(.el-select) {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.rerun-target-row :deep(.el-select__wrapper) {
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: rgba(var(--xb-fill-rgb), 0.06);
+  box-shadow: 0 0 0 1px var(--xb-border) inset;
+  font-size: 12px;
+}
+.rerun-target-row :deep(.el-select__wrapper.is-focused) {
+  box-shadow: 0 0 0 1px var(--xb-primary) inset;
+}
+.rerun-target-row :deep(.el-select__placeholder) {
+  color: var(--xb-text);
+}
+.rerun-scope-note {
+  margin: 0 0 10px;
+  color: var(--xb-muted);
+  font-size: 11px;
+  line-height: 1.5;
 }
 .project-meta {
   display: flex;
@@ -5981,16 +6902,22 @@ onUnmounted(() => {
   color: var(--xb-muted);
   font-size: 13px;
 }
-.stretch-control {
+.stretch-control,
+.volume-control {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 44px;
   align-items: center;
   gap: 8px;
 }
-.stretch-control b {
+.stretch-control b,
+.volume-control b {
   color: var(--xb-primary);
   font-size: 11px;
   text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.track-volume-row {
+  margin: 2px 0 10px;
 }
 .channel-row,
 .role-row {
@@ -6543,6 +7470,85 @@ onUnmounted(() => {
   display: grid;
   gap: 8px;
 }
+.plugin-parameters {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--xb-border);
+  border-radius: 8px;
+  background: rgba(var(--xb-fill-rgb), 0.025);
+}
+.plugin-parameters-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--xb-muted);
+  font-size: 11px;
+}
+.plugin-parameters-head > span:first-child {
+  color: var(--xb-text);
+  font-weight: 600;
+}
+.plugin-parameters-status {
+  margin-left: auto;
+  font-size: 10px;
+}
+.plugin-parameters-head button {
+  margin-left: auto;
+  padding: 2px 6px;
+  border: 1px solid var(--xb-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--xb-muted);
+  font-size: 10px;
+  cursor: pointer;
+}
+.plugin-parameters-head button:hover {
+  color: var(--xb-text);
+}
+.plugin-parameter-list {
+  display: grid;
+  gap: 7px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding-right: 3px;
+  scrollbar-width: thin;
+}
+.plugin-parameter-row {
+  display: grid;
+  gap: 3px;
+}
+.plugin-parameter-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  color: var(--xb-muted);
+  font-size: 11px;
+}
+.plugin-parameter-label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plugin-parameter-label b {
+  flex: 0 0 auto;
+  color: var(--xb-text);
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  font-size: 11px;
+  font-weight: 500;
+}
+.plugin-parameter-row input[type='range'] {
+  width: 100%;
+  margin: 0;
+}
+.plugin-parameters-empty {
+  padding: 4px 0;
+  color: var(--xb-muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
 .plugin-library-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 30px;
@@ -6984,6 +7990,7 @@ onUnmounted(() => {
   min-width: 48px;
   color: var(--xb-primary);
   font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  font-variant-numeric: tabular-nums;
 }
 .editor-head .spin,
 .transport .spin { animation: editor-spin 0.9s linear infinite; }
@@ -7034,8 +8041,32 @@ onUnmounted(() => {
 }
 .timeline-scroll {
   position: relative;
-  overflow: auto;
-  max-height: 720px;
+  overflow-x: auto;
+  overflow-y: auto;
+  max-height: min(720px, calc(100vh - 250px));
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--xb-primary-rgb), 0.38) transparent;
+}
+.timeline-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.timeline-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.timeline-scroll::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: rgba(var(--xb-primary-rgb), 0.38);
+  background-clip: padding-box;
+}
+.timeline-scroll:hover::-webkit-scrollbar-thumb {
+  background: rgba(var(--xb-primary-rgb), 0.62);
+  background-clip: padding-box;
+}
+.timeline-scroll::-webkit-scrollbar-corner {
+  background: transparent;
 }
 .editor-context-menu {
   position: fixed;
@@ -7117,11 +8148,13 @@ onUnmounted(() => {
 .playhead {
   position: absolute;
   top: 0;
+  left: 0;
   bottom: -900px;
   width: 2px;
   background: var(--xb-accent);
   box-shadow: 0 0 10px rgba(var(--xb-accent-rgb), 0.7);
   pointer-events: none;
+  will-change: transform;
 }
 .tracks {
   position: relative;
@@ -7317,18 +8350,9 @@ onUnmounted(() => {
 .wave {
   position: absolute;
   inset: 5px 0;
-  display: flex;
-  align-items: center;
-  gap: 1px;
   opacity: 0.72;
   z-index: 1;
-}
-.wave i {
-  flex: 1 1 0;
-  min-width: 1px;
-  min-height: 2px;
-  border-radius: 2px;
-  background: currentColor;
+  pointer-events: none;
 }
 .fade-guide {
   position: absolute;
@@ -7434,8 +8458,20 @@ onUnmounted(() => {
 }
 @media (max-width: 1080px) {
   .editor-head {
-    align-items: flex-start;
+    align-items: stretch;
     flex-direction: column;
+  }
+  .head-actions {
+    flex-basis: auto;
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .action-group {
+    flex-wrap: wrap;
+  }
+  .action-group + .action-group {
+    padding-left: 0;
+    border-left: 0;
   }
   .editor-shell {
     grid-template-columns: 1fr;
@@ -7450,8 +8486,24 @@ onUnmounted(() => {
   .editor-page {
     padding-inline: 10px;
   }
+  .editor-shell {
+    display: block;
+  }
   .inspector {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 35;
+    width: min(400px, 100vw);
+    max-height: none;
+    border-radius: 0;
     padding: 14px;
+  }
+  .editor-shell.inspector-closed .inspector {
+    width: 0;
+    padding-left: 0;
+    padding-right: 0;
   }
   .inspector-tabs button {
     font-size: 11px;
@@ -7468,6 +8520,91 @@ onUnmounted(() => {
   }
   .timeline-main-tools {
     gap: 10px;
+  }
+}
+.ai-entry-btn {
+  border-color: rgba(var(--xb-primary-rgb), 0.45) !important;
+  color: var(--xb-primary) !important;
+}
+.ai-entry-btn :deep(svg) {
+  color: var(--xb-primary);
+}
+.inspector-entry-btn.active {
+  border-color: rgba(var(--xb-primary-rgb), 0.45) !important;
+  color: var(--xb-primary) !important;
+}
+.editor-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 0;
+}
+.editor-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ai-dock {
+  flex: 0 0 440px;
+  width: 440px;
+  margin-left: 14px;
+  height: calc(100vh - 190px);
+  min-height: 520px;
+  max-height: 920px;
+  position: sticky;
+  top: 18px;
+  overflow: hidden;
+  border: 1px solid var(--xb-border);
+  border-radius: 8px;
+  background: linear-gradient(160deg, rgba(var(--xb-bg-rgb), 0.98), rgba(var(--xb-bg-rgb), 0.9));
+  backdrop-filter: blur(18px);
+  box-shadow: 0 18px 55px rgba(0, 0, 0, 0.18);
+  transition: flex-basis 0.24s ease, width 0.24s ease, opacity 0.18s ease, border-width 0.18s ease;
+}
+.ai-dock.closed {
+  flex-basis: 0;
+  width: 0;
+  margin-left: 0;
+  opacity: 0;
+  pointer-events: none;
+  border-width: 0;
+}
+.editor-body.ai-maximized .editor-main {
+  display: none;
+}
+.ai-dock.maximized {
+  flex: 1 1 100%;
+  width: 100%;
+  max-width: 100%;
+  height: calc(100vh - 190px);
+  max-height: none;
+  margin-left: 0;
+}
+.ai-dock .ai-panel {
+  height: 100%;
+}
+@media (max-width: 1280px) {
+  .editor-body {
+    display: block;
+  }
+  .ai-dock {
+    position: fixed;
+    right: 0;
+    top: 64px;
+    bottom: 0;
+    z-index: 2000;
+    width: min(440px, 100vw);
+    height: auto;
+    min-height: 0;
+    max-height: none;
+    margin-left: 0;
+    border-radius: 0;
+  }
+  .ai-dock.maximized {
+    top: 64px;
+    width: 100vw;
+    height: calc(100vh - 64px);
+  }
+  .ai-dock.closed {
+    width: 0;
   }
 }
 </style>

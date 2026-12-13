@@ -1,8 +1,8 @@
 """用户扩展插件服务。
 
 插件包是 zip（扩展名可为 .xbplugin），清单中的页面使用受限声明式组件渲染。
-前端插件不会执行包内 JavaScript；Python 和混合插件则由独立 Worker 运行可信的
-Python 入口，并继承当前用户权限。Worker 只提供崩溃隔离，不是安全沙箱。
+前端插件不会执行包内 JavaScript；Python 和混合插件由独立 venv 中的 Worker
+运行可信的 Python 入口，并继承当前用户权限。进程和依赖隔离不是安全沙箱。
 """
 
 from __future__ import annotations
@@ -16,22 +16,29 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
+import uuid
 import zipfile
+from datetime import datetime
 from pathlib import Path
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
 import config
 from .plugin_market import (
     is_github_url,
+    is_trusted_url,
     is_valid_id,
     market_records,
+    mirror_candidates,
     normalise_market_item,
     parse_market_payload,
 )
-from .ports import SettingsRepository
+from .adapters import plugin_environments
+from .ports import PluginEnvironmentPort, SettingsRepository
 
 
 _MANIFEST_NAME = "xb-svcb-plugin.json"
@@ -41,6 +48,7 @@ _MAX_UNPACKED_BYTES = 50 * 1024 * 1024
 _MAX_FRONTEND_ENTRY_BYTES = 2 * 1024 * 1024
 _MAX_FRONTEND_ASSET_BYTES = 10 * 1024 * 1024
 _MAX_PYTHON_ENTRY_BYTES = 2 * 1024 * 1024
+_MAX_REQUIREMENTS_BYTES = 128 * 1024
 _ALLOWED_COMPONENTS = {"text", "number", "select", "switch", "textarea"}
 _ALLOWED_ACTIONS = {"message", "create_work", "python"}
 _ALLOWED_RUNTIMES = {"frontend", "python", "hybrid"}
@@ -50,27 +58,129 @@ _ALLOWED_PERMISSIONS = {
 }
 _ALLOWED_PARAMS = {
     "pitch", "f0_method", "index_rate", "rms_mix", "uvr_model", "diffusion_ratio",
-    "device", "protect", "filter_radius", "rvc_version", "ddsp_infer_steps",
+    "device", "protect", "filter_radius", "rvc_version", "rvc_formant",
+    "ddsp_infer_steps",
     "ddsp_formant_shift", "speaker",
     "auto_high_pitch_guard", "high_pitch_guard_rounds", "high_pitch_threshold", "f0_filter_threshold",
     "manual_params_enabled",
 }
 
+# 安装阶段名（前端按这些 key 显示「创建虚拟环境 / 安装依赖」等文案）。
+_STAGE_DOWNLOAD = "download"
+_STAGE_PREPARE = "prepare"
+_STAGE_VENV = "venv"
+_STAGE_DEPENDENCIES = "dependencies"
+_STAGE_VERIFY = "verify"
+_STAGE_ENVIRONMENT = "environment"
+_STAGE_DONE = "done"
+# 阶段开始时进度条至少推进到的最小百分比（下载本身占 0-70）。
+_STAGE_FLOOR = {
+    _STAGE_DOWNLOAD: 0,
+    _STAGE_PREPARE: 72,
+    _STAGE_VENV: 78,
+    _STAGE_DEPENDENCIES: 86,
+    _STAGE_VERIFY: 97,
+    _STAGE_ENVIRONMENT: 99,
+    _STAGE_DONE: 100,
+}
+_DOWNLOAD_PCT_CEILING = 70
+_DEPENDENCIES_PCT_CEILING = 96
+# 已结束任务只保留最近这么多条：传输中心列表不能随使用时长无限增长。
+_MAX_FINISHED_DOWNLOAD_JOBS = 40
+# 后台任务超过这个时间没有进度更新就判定为卡死，释放卡片上的下载按钮。
+_JOB_STALL_SECONDS = 45 * 60
+
+StageCallback = Callable[[str, str], None]
+
+
+
+class _BundleTooLarge(Exception):
+    """下载中途就超过 20 MB：立刻停手，不把整包读进内存。"""
+
+
+def _content_length(response: Any) -> int:
+    """响应头里的总大小（拿不到时返回 0，进度退化为「已下载多少」）。"""
+    try:
+        return max(0, int(response.headers.get("content-length") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _size_label(value: int) -> str:
+    if value >= 1024 * 1024:
+        return f"{value / (1024 * 1024):.1f} MB"
+    if value >= 1024:
+        return f"{value / 1024:.0f} KB"
+    return f"{value} B"
+
 
 class PluginService:
     """安装、配置和执行可审计的声明式插件。"""
 
-    def __init__(self, settings: SettingsRepository) -> None:
+    def __init__(
+        self,
+        settings: SettingsRepository,
+        environments: PluginEnvironmentPort | None = None,
+    ) -> None:
         self._settings = settings
+        self._environments = environments or plugin_environments()
+        self._lock = threading.RLock()
+        # 单个插件的安装 / 卸载 / 启用停用 / Python 动作串行执行；不同插件互不阻塞。
+        # 用 RLock 是因为 set_enabled 会先拿到插件锁再调用 _run_python。
+        self._operation_locks: dict[str, threading.RLock] = {}
+        # 商城插件包下载任务（后台线程 + 进度），供插件页与传输中心展示。
+        self._jobs_lock = threading.RLock()
+        self._download_jobs: dict[str, dict[str, Any]] = {}
         config.PLUGINS_DIR.mkdir(parents=True, exist_ok=True)
         config.PLUGIN_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
+    def _operation_lock(self, plugin_id: str) -> threading.RLock:
+        """取某个插件的操作锁（同一插件串行，不同插件并行）。"""
+        with self._lock:
+            lock = self._operation_locks.get(plugin_id)
+            if lock is None:
+                lock = threading.RLock()
+                self._operation_locks[plugin_id] = lock
+            return lock
+
+    @staticmethod
+    def _notify_stage(on_stage: StageCallback | None, stage: str, message: str) -> None:
+        """转发安装阶段进度；回调异常不能打断真正的安装流程。"""
+        if on_stage is None:
+            return
+        try:
+            on_stage(stage, message)
+        except Exception:  # noqa: BLE001 - 进度展示失败与安装无关
+            pass
+
+    @staticmethod
+    def _is_internal_dir(folder: Path) -> bool:
+        """插件目录下的隐藏目录是安装暂存 / 备份，不是已安装插件。"""
+        return folder.name.startswith(".")
+
+    def _staging_parent(self) -> Path:
+        parent = config.PLUGINS_DIR / ".staging"
+        parent.mkdir(parents=True, exist_ok=True)
+        return parent
+
+    def _backup_parent(self) -> Path:
+        parent = config.PLUGINS_DIR / ".backup"
+        parent.mkdir(parents=True, exist_ok=True)
+        return parent
+
     def status(self) -> dict[str, Any]:
+        saved = str(self._settings.get("plugin_market_url", "") or "").strip()
+        default = str(config.PLUGIN_MARKET_DEFAULT_URL or "").strip()
         return {
             "enabled": bool(self._settings.get("plugins_enabled", False)),
-            "market_url": str(self._settings.get("plugin_market_url", "") or ""),
+            # 留空即用默认商城；market_custom 让界面区分「自定义」与「默认」。
+            "market_url": saved or default,
+            "market_default": default,
+            "market_custom": bool(saved and saved != default),
+            "mirrors": [prefix for prefix in config.plugin_mirror_prefixes() if prefix],
             "development_dir": str(config.PLUGINS_DIR),
-            "security": "前端插件页面在沙箱 iframe 中运行，只能通过宿主通信 API 使用受控能力；Python/混合插件会以当前用户权限执行代码，仅应启用可信来源。",
+            "environment_dir": str(config.PLUGIN_ENVS_DIR),
+            "security": "前端插件页面在沙箱 iframe 中运行；Python/混合插件使用各自的独立虚拟环境，但仍以当前用户权限执行代码，仅应安装和启用可信来源。",
         }
 
     def configure(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -78,76 +188,104 @@ class PluginService:
             self._settings.set("plugins_enabled", bool(payload.get("enabled")))
         if "market_url" in payload:
             raw = str(payload.get("market_url") or "").strip()
-            if raw and not is_github_url(raw):
-                return {"ok": False, "error": "插件市场仅支持 GitHub HTTPS raw 或 API 地址。", **self.status()}
+            if raw and not is_trusted_url(raw):
+                return {
+                    "ok": False,
+                    "error": "插件市场仅支持 GitHub HTTPS 地址或受信任镜像。",
+                    **self.status(),
+                }
             self._settings.set("plugin_market_url", raw)
         return {"ok": True, **self.status()}
 
     def list(self) -> list[dict[str, Any]]:
-        states = self._states()
-        result: list[dict[str, Any]] = []
-        try:
-            folders = sorted(config.PLUGINS_DIR.iterdir(), key=lambda item: item.name)
-        except OSError:
+        with self._lock:
+            states = self._states()
+            result: list[dict[str, Any]] = []
+            try:
+                folders = sorted(config.PLUGINS_DIR.iterdir(), key=lambda item: item.name)
+            except OSError:
+                return result
+            for folder in folders:
+                if not folder.is_dir() or self._is_internal_dir(folder):
+                    continue
+                manifest = self._read_manifest(folder / _MANIFEST_NAME)
+                if not manifest:
+                    continue
+                plugin_id = manifest["id"]
+                state = states.get(plugin_id, {})
+                result.append({
+                    **manifest,
+                    "installed": True,
+                    "enabled": bool(state.get("enabled", False)),
+                    "runtime_status": self._runtime_status(folder, manifest),
+                    "last_error": str(state.get("last_error") or ""),
+                    "path": str(folder),
+                })
             return result
-        for folder in folders:
-            if not folder.is_dir():
-                continue
-            manifest = self._read_manifest(folder / _MANIFEST_NAME)
-            if not manifest:
-                continue
-            plugin_id = manifest["id"]
-            state = states.get(plugin_id, {})
-            result.append({
-                **manifest,
-                "installed": True,
-                "enabled": bool(state.get("enabled", False)),
-                "runtime_status": self._runtime_status(folder, manifest),
-                "last_error": str(state.get("last_error") or ""),
-                "path": str(folder),
-            })
-        return result
 
     def set_enabled(self, plugin_id: str, enabled: bool) -> bool:
-        plugin = self._plugin(plugin_id)
-        if not plugin:
-            return False
-        states = self._states()
-        was_enabled = bool(states.get(plugin_id, {}).get("enabled", False))
-        if (
-            enabled
-            and not was_enabled
-            and plugin.get("runtime") in {"python", "hybrid"}
-        ):
-            lifecycle = self._run_python(plugin, "lifecycle", "on_enable")
-            if not lifecycle.get("ok"):
+        with self._operation_lock(plugin_id):
+            with self._lock:
+                plugin = self._plugin(plugin_id)
+                if not plugin:
+                    return False
+                states = self._states()
+                was_enabled = bool(states.get(plugin_id, {}).get("enabled", False))
+                runtime_status = plugin.get("runtime_status") or {}
+                if enabled and not runtime_status.get("ready", False):
+                    states[plugin_id] = {
+                        **states.get(plugin_id, {}),
+                        "enabled": False,
+                        "last_error": str(runtime_status.get("error") or "插件运行环境未就绪"),
+                    }
+                    self._settings.set("plugin_states", states)
+                    return False
+                is_python = plugin.get("runtime") in {"python", "hybrid"}
+                enable_lifecycle = bool(enabled and not was_enabled and is_python)
+                disable_lifecycle = bool(not enabled and was_enabled and is_python)
+            # 生命周期回调可能执行任意 Python（耗时不可控）：放在服务锁外，
+            # 否则插件列表 / 其它插件操作会被一起卡住。
+            if enable_lifecycle:
+                lifecycle = self._run_python(plugin, "lifecycle", "on_enable")
+                if not lifecycle.get("ok"):
+                    with self._lock:
+                        states = self._states()
+                        states[plugin_id] = {
+                            **states.get(plugin_id, {}),
+                            "enabled": False,
+                            "last_error": str(lifecycle.get("error") or "Python 插件启用失败"),
+                        }
+                        self._settings.set("plugin_states", states)
+                    return False
+            with self._lock:
+                states = self._states()
                 states[plugin_id] = {
                     **states.get(plugin_id, {}),
-                    "enabled": False,
-                    "last_error": str(lifecycle.get("error") or "Python 插件启用失败"),
+                    "enabled": enabled,
+                    "last_error": "",
                 }
                 self._settings.set("plugin_states", states)
-                return False
-        states[plugin_id] = {
-            **states.get(plugin_id, {}),
-            "enabled": enabled,
-            "last_error": "",
-        }
-        self._settings.set("plugin_states", states)
-        if (
-            not enabled
-            and was_enabled
-            and plugin.get("runtime") in {"python", "hybrid"}
-        ):
-            self._run_python(plugin, "lifecycle", "on_disable")
-        return True
+            if disable_lifecycle:
+                self._run_python(plugin, "lifecycle", "on_disable")
+            return True
 
-    def install_bundle(self, path: str) -> dict[str, Any]:
+    def install_bundle(
+        self,
+        path: str,
+        *,
+        on_stage: StageCallback | None = None,
+    ) -> dict[str, Any]:
         source = Path(str(path or "")).expanduser()
         if not source.exists() or not source.is_file():
             return {"ok": False, "error": "插件包不存在。"}
         if source.stat().st_size > _MAX_BUNDLE_BYTES:
             return {"ok": False, "error": "插件包超过 20 MB 限制。"}
+        staging: Path | None = None
+        backup: Path | None = None
+        target: Path | None = None
+        manifest: dict[str, Any] | None = None
+        environment_token = ""
+        files_replaced = False
         try:
             with zipfile.ZipFile(source) as archive:
                 if sum(member.file_size for member in archive.infolist()) > _MAX_UNPACKED_BYTES:
@@ -155,80 +293,117 @@ class PluginService:
                 manifest_member = self._manifest_member(archive)
                 if not manifest_member:
                     return {"ok": False, "error": "插件包缺少 xb-svcb-plugin.json。"}
-                raw = archive.read(manifest_member)
-                manifest = self._parse_manifest(raw)
+                manifest = self._parse_manifest(archive.read(manifest_member))
                 if not manifest:
                     return {"ok": False, "error": "插件清单格式无效。"}
                 target = config.PLUGINS_DIR / manifest["id"]
-                staging = Path(tempfile.mkdtemp(prefix="xb-plugin-", dir=config.PLUGINS_DIR))
-                backup: Path | None = None
-                try:
-                    # 当前规范只读取清单，仍安全解压文档等资源以保留包的可检查性。
-                    for member in archive.infolist():
-                        member_name = str(member.filename or "").replace("\\", "/")
-                        destination = (staging / member_name).resolve()
-                        if staging.resolve() not in destination.parents and destination != staging.resolve():
-                            raise ValueError("插件包包含非法路径")
-                        if member.is_dir():
-                            continue
-                        destination.parent.mkdir(parents=True, exist_ok=True)
-                        with archive.open(member) as src, destination.open("wb") as dst:
-                            shutil.copyfileobj(src, dst)
-                    normalized_manifest_member = manifest_member.replace("\\", "/")
-                    manifest_path = staging / normalized_manifest_member
-                    if manifest_path.parent != staging:
-                        # 支持单一顶级目录，安装时将其内容规范化到插件根目录。
-                        normalized = Path(tempfile.mkdtemp(prefix="xb-plugin-", dir=config.PLUGINS_DIR))
-                        shutil.copytree(manifest_path.parent, normalized, dirs_exist_ok=True)
-                        shutil.rmtree(staging, ignore_errors=True)
-                        staging = normalized
-                    frontend_entry = str(((manifest.get("frontend") or {}).get("entry") or "")).strip()
-                    if frontend_entry:
-                        frontend_path = self._safe_plugin_file(staging, frontend_entry, {".html", ".htm"})
-                        if not frontend_path:
-                            raise ValueError("插件前端入口不存在或路径非法")
-                        if frontend_path.stat().st_size > _MAX_FRONTEND_ENTRY_BYTES:
-                            raise ValueError("插件前端入口超过 2 MB 限制")
-                    python_entry = str(((manifest.get("python") or {}).get("entry") or "")).strip()
-                    if python_entry:
-                        python_path = self._safe_plugin_file(staging, python_entry, {".py"})
-                        if not python_path:
-                            raise ValueError("Python 插件入口不存在或路径非法")
-                        if python_path.stat().st_size > _MAX_PYTHON_ENTRY_BYTES:
-                            raise ValueError("Python 插件入口超过 2 MB 限制")
-                    requirements = str(((manifest.get("python") or {}).get("requirements") or "")).strip()
-                    if requirements and not self._safe_plugin_file(staging, requirements, {".txt"}):
+                staging = Path(tempfile.mkdtemp(prefix="install-", dir=self._staging_parent()))
+                for member in archive.infolist():
+                    member_name = str(member.filename or "").replace("\\", "/")
+                    destination = (staging / member_name).resolve()
+                    if staging.resolve() not in destination.parents and destination != staging.resolve():
+                        raise ValueError("插件包包含非法路径")
+                    if member.is_dir():
+                        continue
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    with archive.open(member) as src, destination.open("wb") as dst:
+                        shutil.copyfileobj(src, dst)
+                normalized_manifest_member = manifest_member.replace("\\", "/")
+                manifest_path = staging / normalized_manifest_member
+                if manifest_path.parent != staging:
+                    normalized = Path(tempfile.mkdtemp(prefix="install-", dir=self._staging_parent()))
+                    shutil.copytree(manifest_path.parent, normalized, dirs_exist_ok=True)
+                    shutil.rmtree(staging, ignore_errors=True)
+                    staging = normalized
+                frontend_entry = str(((manifest.get("frontend") or {}).get("entry") or "")).strip()
+                if frontend_entry:
+                    frontend_path = self._safe_plugin_file(staging, frontend_entry, {".html", ".htm"})
+                    if not frontend_path:
+                        raise ValueError("插件前端入口不存在或路径非法")
+                    if frontend_path.stat().st_size > _MAX_FRONTEND_ENTRY_BYTES:
+                        raise ValueError("插件前端入口超过 2 MB 限制")
+                python_entry = str(((manifest.get("python") or {}).get("entry") or "")).strip()
+                if python_entry:
+                    python_path = self._safe_plugin_file(staging, python_entry, {".py"})
+                    if not python_path:
+                        raise ValueError("Python 插件入口不存在或路径非法")
+                    if python_path.stat().st_size > _MAX_PYTHON_ENTRY_BYTES:
+                        raise ValueError("Python 插件入口超过 2 MB 限制")
+                requirements = str(((manifest.get("python") or {}).get("requirements") or "")).strip()
+                if requirements:
+                    requirements_path = self._safe_plugin_file(staging, requirements, {".txt"})
+                    if not requirements_path:
                         raise ValueError("Python 插件 requirements 文件不存在或路径非法")
+                    if requirements_path.stat().st_size > _MAX_REQUIREMENTS_BYTES:
+                        raise ValueError("Python 插件 requirements 文件超过 128 KB 限制")
+            plugin_id = str(manifest["id"])
+            self._notify_stage(on_stage, _STAGE_PREPARE, "校验插件包完成，准备运行环境…")
+            # 同一插件的安装串行执行；不同插件可以并行，安装期间列表 / 其它插件操作不被阻塞。
+            with self._operation_lock(plugin_id):
+                prepared = self._environments.prepare(
+                    plugin_id, staging, manifest, on_stage=on_stage
+                )
+                if not prepared.get("ok"):
+                    raise ValueError(str(prepared.get("error") or "插件环境配置失败"))
+                environment_token = str(prepared.get("transaction") or "")
+                if not environment_token:
+                    raise ValueError("插件环境事务无效")
+                with self._lock:
                     if target.exists():
-                        backup = Path(tempfile.mkdtemp(prefix="xb-plugin-backup-", dir=config.PLUGINS_DIR))
+                        backup = Path(
+                            tempfile.mkdtemp(prefix=f"{plugin_id}-", dir=self._backup_parent())
+                        )
                         backup.rmdir()
                         target.replace(backup)
                     staging.replace(target)
-                except Exception:
-                    if backup and backup.exists() and not target.exists():
-                        backup.replace(target)
-                    shutil.rmtree(staging, ignore_errors=True)
-                    raise
-                if backup:
-                    shutil.rmtree(backup, ignore_errors=True)
+                    files_replaced = True
+                # 提交会删除旧环境的备份目录，耗时可能较长：放在服务锁外执行。
+                committed = self._environments.commit(plugin_id, environment_token)
+                if not committed.get("ok"):
+                    raise ValueError(str(committed.get("error") or "插件环境提交失败"))
+                environment_token = ""
+                with self._lock:
+                    states = self._states()
+                    states[plugin_id] = {
+                        **states.get(plugin_id, {}),
+                        "enabled": False,
+                        "last_error": "",
+                    }
+                    self._settings.set("plugin_states", states)
         except (OSError, ValueError, zipfile.BadZipFile) as exc:
-            return {"ok": False, "error": f"无法安装插件：{exc}"}
-        states = self._states()
-        states[manifest["id"]] = {**states.get(manifest["id"], {}), "enabled": False, "last_error": ""}
-        self._settings.set("plugin_states", states)
-        installed = self._plugin(manifest["id"])
-        return {
-            "ok": True,
-            "plugin": installed,
-            "message": f"插件已安装到：{installed.get('path') if installed else target}",
-        }
+            detail = str(exc)
+            if environment_token and target is not None:
+                rolled_back = self._environments.rollback(target.name, environment_token)
+                if not rolled_back.get("ok"):
+                    detail += f"；{rolled_back.get('error')}"
+            if files_replaced and target is not None:
+                shutil.rmtree(target, ignore_errors=True)
+            if backup and backup.exists() and target is not None and not target.exists():
+                try:
+                    backup.replace(target)
+                except OSError as restore_error:
+                    detail += f"；恢复旧插件文件失败：{restore_error}"
+            if staging is not None:
+                shutil.rmtree(staging, ignore_errors=True)
+            return {"ok": False, "error": f"无法安装插件：{detail}"}
+        if staging is not None and staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+        if backup:
+            shutil.rmtree(backup, ignore_errors=True)
+        installed = self._plugin(str(manifest["id"]))
+        environment = (installed or {}).get("runtime_status") or {}
+        message = (
+            f"插件及独立 Python 环境已安装到：{environment.get('path')}"
+            if environment.get("managed")
+            else f"插件已安装到：{installed.get('path') if installed else target}"
+        )
+        return {"ok": True, "plugin": installed, "message": message}
 
-    @staticmethod
-    def _runtime_status(folder: Path, manifest: dict[str, Any]) -> dict[str, Any]:
+    def _runtime_status(self, folder: Path, manifest: dict[str, Any]) -> dict[str, Any]:
         """Return cheap, side-effect-free diagnostics for the plugin list UI."""
         runtime = str(manifest.get("runtime") or "frontend")
         if runtime not in {"python", "hybrid"}:
-            return {"ready": True, "error": ""}
+            return self._environments.status(manifest["id"], folder, manifest)
         raw_python = manifest.get("python")
         python_config = raw_python if isinstance(raw_python, dict) else {}
         entry = str(python_config.get("entry") or "").strip()
@@ -252,9 +427,7 @@ class PluginService:
             return {"ready": False, "error": "Python vendor 不是目录"}
         if not config.PLUGIN_WORKER.is_file() or not config.PLUGIN_SDK_DIR.is_dir():
             return {"ready": False, "error": "宿主 Python Worker 或 SDK 缺失"}
-        if not config.PLUGIN_PYTHON or not config.PLUGIN_PYTHON.is_file():
-            return {"ready": False, "error": "未找到 Python 3.12.x 运行环境"}
-        return {"ready": True, "error": ""}
+        return self._environments.status(manifest["id"], folder, manifest)
 
     def install_bundle_bytes(self, name: str, data: bytes) -> dict[str, Any]:
         if not data:
@@ -270,62 +443,325 @@ class PluginService:
         finally:
             Path(temporary.name).unlink(missing_ok=True)
 
-    def install_from_market(self, url: str) -> dict[str, Any]:
+    def install_from_market(
+        self,
+        url: str,
+        *,
+        on_progress: Any = None,
+        on_stage: StageCallback | None = None,
+    ) -> dict[str, Any]:
+        """从市场条目下载插件包并安装。
+
+        与索引一样按「直连 → 镜像」依次尝试：GitHub Releases 的资产下载在国内
+        常被 DNS 污染/墙掉，镜像只换传输路径，包内容仍来自同一个 GitHub 地址。
+        ``on_progress(downloaded, total)`` 用于把下载进度反馈给调用方；
+        ``on_stage(stage, message)`` 上报「校验插件包 / 创建虚拟环境 / 安装依赖」
+        等后续阶段，下载完成后进度条不会停在 100% 假装完成。
+        """
         raw = str(url or "").strip()
-        if not is_github_url(raw):
-            return {"ok": False, "error": "仅允许从 GitHub HTTPS 地址安装插件。"}
-        try:
-            with httpx.Client(timeout=30, follow_redirects=True) as client:
-                response = client.get(raw)
-                response.raise_for_status()
-                if not is_github_url(str(response.url)):
-                    return {"ok": False, "error": "GitHub 下载跳转到了不受信任的站点。"}
-                if len(response.content) > _MAX_BUNDLE_BYTES:
-                    return {"ok": False, "error": "插件包超过 20 MB 限制。"}
-                suffix = ".xbplugin"
-                with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as handle:
-                    handle.write(response.content)
-                    temp_path = handle.name
+        if not is_trusted_url(raw):
+            return {"ok": False, "error": "仅允许从 GitHub HTTPS 或受信任镜像安装插件。"}
+        attempts: list[str] = []
+        for candidate in mirror_candidates(raw, config.plugin_mirror_prefixes()):
+            downloaded: Path | None = None
             try:
-                return self.install_bundle(temp_path)
-            finally:
-                Path(temp_path).unlink(missing_ok=True)
-        except httpx.HTTPError as exc:
-            return {"ok": False, "error": f"下载 GitHub 插件失败：{exc}"}
+                self._notify_stage(on_stage, _STAGE_DOWNLOAD, "连接下载地址…")
+                with httpx.Client(timeout=30, follow_redirects=True) as client:
+                    with client.stream("GET", candidate) as response:
+                        response.raise_for_status()
+                        if not is_trusted_url(str(response.url)):
+                            attempts.append(f"{candidate}: 跳转到了不受信任的站点")
+                            continue
+                        total = _content_length(response)
+                        with tempfile.NamedTemporaryFile(
+                            suffix=".xbplugin", delete=False
+                        ) as handle:
+                            downloaded = Path(handle.name)
+                            received = 0
+                            for chunk in response.iter_bytes(64 * 1024):
+                                handle.write(chunk)
+                                received += len(chunk)
+                                if received > _MAX_BUNDLE_BYTES:
+                                    raise _BundleTooLarge
+                                if callable(on_progress):
+                                    on_progress(received, total)
+                if downloaded.read_bytes()[:2] != b"PK":
+                    attempts.append(f"{candidate}: 返回内容不是插件包")
+                    downloaded.unlink(missing_ok=True)
+                    downloaded = None
+                    continue
+                self._notify_stage(on_stage, _STAGE_PREPARE, "下载完成，校验并解压插件包…")
+                try:
+                    return self.install_bundle(str(downloaded), on_stage=on_stage)
+                finally:
+                    downloaded.unlink(missing_ok=True)
+            except _BundleTooLarge:
+                if downloaded is not None:
+                    downloaded.unlink(missing_ok=True)
+                return {"ok": False, "error": "插件包超过 20 MB 限制。"}
+            except httpx.HTTPError as exc:
+                if downloaded is not None:
+                    downloaded.unlink(missing_ok=True)
+                attempts.append(f"{candidate}: {exc}")
+        reason = attempts[-1] if attempts else "未知错误"
+        return {"ok": False, "error": f"下载插件包失败（已尝试 {len(attempts)} 个地址）：{reason}"}
+
+    # ---- 后台下载任务（供插件页内联进度 + 传输中心展示）----
+    def _prune_download_jobs_locked(self, now: float) -> None:
+        """清理卡死任务与过旧记录，保证轮询负载不会随使用时长增长。
+
+        调用方必须已持有 ``_jobs_lock``。卡死判定只看「多久没有进度更新」，
+        因此长时间安装依赖（pip 仍在输出）不会被误杀。
+        """
+        for job in self._download_jobs.values():
+            if job.get("status") != "running":
+                continue
+            updated = float(job.get("updated_at") or 0)
+            if updated and now - updated > _JOB_STALL_SECONDS:
+                job.update(
+                    status="failed",
+                    stage="failed",
+                    error="安装任务长时间无响应，请重试。",
+                    updated_at=now,
+                )
+        finished = [
+            job for job in self._download_jobs.values() if job.get("status") != "running"
+        ]
+        if len(finished) <= _MAX_FINISHED_DOWNLOAD_JOBS:
+            return
+        finished.sort(key=lambda item: (str(item.get("created_at") or ""), str(item.get("key") or "")))
+        for job in finished[: len(finished) - _MAX_FINISHED_DOWNLOAD_JOBS]:
+            self._download_jobs.pop(job["key"], None)
+
+    def start_market_install(self, url: str, title: str = "") -> dict[str, Any]:
+        """后台下载并安装商城插件，立即返回任务 key。"""
+        raw = str(url or "").strip()
+        if not is_trusted_url(raw):
+            return {"ok": False, "error": "仅允许从 GitHub HTTPS 或受信任镜像安装插件。"}
+        key = f"plugin:{uuid.uuid4().hex[:12]}"
+        name = str(title or "").strip() or Path(raw.split("?", 1)[0]).name or "插件包"
+        now = time.time()
+        with self._jobs_lock:
+            self._prune_download_jobs_locked(now)
+            # 同一插件包已经在下载 / 安装：复用那条任务，避免用户连点产生重复下载。
+            for existing in self._download_jobs.values():
+                if existing.get("url") == raw and existing.get("status") == "running":
+                    return {"ok": True, "key": existing["key"], "already": True}
+            self._download_jobs[key] = {
+                "key": key,
+                "url": raw,
+                "title": f"插件 · {name.removesuffix('.xbplugin').removesuffix('.zip')}",
+                "status": "running",
+                "stage": _STAGE_DOWNLOAD,
+                "pct": 0,
+                "msg": "准备下载…",
+                "error": "",
+                "result": None,
+                "created_at": datetime.now().isoformat(timespec="seconds"),
+                "updated_at": now,
+            }
+        threading.Thread(
+            target=self._run_market_install,
+            args=(key, raw),
+            name=f"plugin-download-{key}",
+            daemon=True,
+        ).start()
+        return {"ok": True, "key": key}
+
+    def _run_market_install(self, key: str, url: str) -> None:
+        def _update(mutator: Callable[[dict[str, Any]], None]) -> None:
+            with self._jobs_lock:
+                job = self._download_jobs.get(key)
+                if not job or job.get("status") != "running":
+                    return
+                mutator(job)
+
+        def progress(received: int, total: int) -> None:
+            def apply(job: dict[str, Any]) -> None:
+                # 下载阶段只占进度条的前 70%，后面的校验 / 虚拟环境 / 依赖还有明确阶段。
+                if total > 0:
+                    scaled = int(received * _DOWNLOAD_PCT_CEILING / total)
+                    job["pct"] = max(int(job.get("pct") or 0), min(_DOWNLOAD_PCT_CEILING, scaled))
+                    job["msg"] = f"下载中 {_size_label(received)} / {_size_label(total)}"
+                else:
+                    job["msg"] = f"下载中 {_size_label(received)}"
+                job["stage"] = _STAGE_DOWNLOAD
+                job["updated_at"] = time.time()
+
+            _update(apply)
+
+        def stage(value: str, message: str) -> None:
+            def apply(job: dict[str, Any]) -> None:
+                job["stage"] = value
+                job["msg"] = message
+                job["updated_at"] = time.time()
+                current = int(job.get("pct") or 0)
+                floor = _STAGE_FLOOR.get(value, 0)
+                if value == _STAGE_DEPENDENCIES:
+                    # pip 输出每一行都算一次推进；封顶在 96%，最后的校验再收尾。
+                    job["pct"] = min(_DEPENDENCIES_PCT_CEILING, max(current + 1, floor))
+                else:
+                    job["pct"] = max(current, floor)
+
+            _update(apply)
+
+        try:
+            result = self.install_from_market(url, on_progress=progress, on_stage=stage)
+        except Exception as exc:  # noqa: BLE001 - 后台任务要把异常写进任务里
+            result = {"ok": False, "error": str(exc) or "插件下载失败"}
+        now = time.time()
+        with self._jobs_lock:
+            job = self._download_jobs.get(key)
+            if not job:
+                return
+            if result.get("ok"):
+                job.update(
+                    status="done",
+                    stage=_STAGE_DONE,
+                    pct=100,
+                    msg=str(result.get("message") or "插件已安装"),
+                    error="",
+                    updated_at=now,
+                    result={"plugin_id": (result.get("plugin") or {}).get("id", "")},
+                )
+            else:
+                job.update(
+                    status="failed",
+                    stage="failed",
+                    error=str(result.get("error") or "插件下载失败"),
+                    updated_at=now,
+                )
+
+    def download_jobs(self) -> list[dict[str, Any]]:
+        """传输中心用的任务列表（与其它服务保持一样的字段）。"""
+        with self._jobs_lock:
+            self._prune_download_jobs_locked(time.time())
+            return [
+                {
+                    "key": job["key"],
+                    "kind": "download",
+                    "title": job["title"],
+                    # 带上原始地址，插件页刷新后仍能把任务对回具体商城条目。
+                    "url": job["url"],
+                    "status": job["status"],
+                    "stage": job.get("stage", ""),
+                    "error": job["error"],
+                    "pct": job["pct"],
+                    "msg": job["msg"],
+                    "phase": "plugin-download",
+                    "created_at": job["created_at"],
+                    "updated_at": job.get("updated_at", 0),
+                    "result": job["result"],
+                }
+                for job in self._download_jobs.values()
+            ]
+
+    def download_progress(self, key: str) -> dict[str, Any]:
+        with self._jobs_lock:
+            job = self._download_jobs.get(str(key or ""))
+            return dict(job) if job else {"ok": False, "error": "任务不存在", "key": key}
+
+    def clear_download_job(self, key: str) -> bool:
+        target = str(key or "")
+        with self._jobs_lock:
+            job = self._download_jobs.get(target)
+            if not job or job.get("status") == "running":
+                return False
+            self._download_jobs.pop(target, None)
+            return True
 
     def uninstall(self, plugin_id: str) -> bool:
-        plugin = self._plugin(plugin_id)
-        if not plugin:
-            return False
-        shutil.rmtree(Path(plugin["path"]), ignore_errors=True)
-        shutil.rmtree(config.PLUGIN_DATA_DIR / plugin_id, ignore_errors=True)
-        states = self._states()
-        states.pop(plugin_id, None)
-        self._settings.set("plugin_states", states)
-        return True
+        with self._operation_lock(plugin_id):
+            with self._lock:
+                plugin = self._plugin(plugin_id)
+                if not plugin:
+                    return False
+            # 删除独立环境（可能包含上百 MB 的 venv）不占用服务锁，避免列表卡住。
+            removed = self._environments.remove(plugin_id)
+            if not removed.get("ok"):
+                with self._lock:
+                    self._set_last_error(
+                        plugin_id, str(removed.get("error") or "插件环境删除失败")
+                    )
+                return False
+            try:
+                shutil.rmtree(Path(plugin["path"]))
+                shutil.rmtree(config.PLUGIN_DATA_DIR / plugin_id, ignore_errors=True)
+            except OSError as exc:
+                with self._lock:
+                    self._set_last_error(plugin_id, f"插件文件删除失败：{exc}")
+                return False
+            with self._lock:
+                states = self._states()
+                states.pop(plugin_id, None)
+                self._settings.set("plugin_states", states)
+            return True
+
+    def _market_url(self) -> str:
+        """当前生效的市场索引地址（设置留空时用默认商城）。"""
+        saved = str(self._settings.get("plugin_market_url", "") or "").strip()
+        return saved or str(config.PLUGIN_MARKET_DEFAULT_URL or "").strip()
 
     def fetch_market(self) -> dict[str, Any]:
-        url = str(self._settings.get("plugin_market_url", "") or "").strip()
+        """拉取并解析插件市场索引。
+
+        直连 ``raw.githubusercontent.com`` 在国内常被 DNS 污染，所以按
+        「直连 → 镜像前缀 → jsDelivr」的顺序逐个尝试；任一候选拿到可解析的索引
+        就返回，并带上实际使用的地址。全部失败时把每次尝试的原因带回去，
+        界面据此给出可操作的提示。
+        """
+        url = self._market_url()
         if not url:
             return {"ok": False, "error": "请先填写插件市场索引地址。", "items": []}
-        if not is_github_url(url):
-            return {"ok": False, "error": "插件市场仅支持 GitHub HTTPS raw 或 API 地址。", "items": []}
-        try:
-            response = httpx.get(url, timeout=20, follow_redirects=True)
-            response.raise_for_status()
-            if not is_github_url(str(response.url)):
-                return {"ok": False, "error": "插件市场跳转到了不受信任的站点。", "items": []}
-            payload = parse_market_payload(response.text)
-        except httpx.HTTPError as exc:
-            return {"ok": False, "error": f"读取插件市场失败：{exc}", "items": []}
-        except ValueError as exc:
-            return {"ok": False, "error": f"插件市场索引格式无效：{exc}", "items": []}
-        items = []
-        for item in market_records(payload):
-            normalized = normalise_market_item(item)
-            if normalized:
-                items.append(normalized)
-        return {"ok": True, "items": items}
+        if not is_trusted_url(url):
+            return {
+                "ok": False,
+                "error": "插件市场仅支持 GitHub HTTPS 地址或受信任镜像。",
+                "items": [],
+            }
+        candidates = mirror_candidates(
+            url, config.plugin_mirror_prefixes(), include_jsdelivr=True
+        )
+        attempts: list[dict[str, str]] = []
+        for candidate in candidates:
+            try:
+                response = httpx.get(candidate, timeout=20, follow_redirects=True)
+                response.raise_for_status()
+                if not is_trusted_url(str(response.url)):
+                    attempts.append({"url": candidate, "error": "跳转到了不受信任的站点"})
+                    continue
+                text = response.text
+                if len(text.encode("utf-8", "ignore")) > config.PLUGIN_MAX_INDEX_BYTES:
+                    attempts.append({"url": candidate, "error": "索引文件过大"})
+                    continue
+                payload = parse_market_payload(text)
+            except httpx.HTTPError as exc:
+                attempts.append({"url": candidate, "error": f"网络错误：{exc}"})
+                continue
+            except ValueError as exc:
+                attempts.append({"url": candidate, "error": f"索引格式无效：{exc}"})
+                continue
+            items: list[dict[str, Any]] = []
+            for record in market_records(payload):
+                normalized = normalise_market_item(record)
+                if normalized:
+                    items.append(normalized)
+            return {
+                "ok": True,
+                "items": items,
+                "total": len(items),
+                "source_url": candidate,
+                "mirrored": candidate != url,
+                "attempts": attempts,
+            }
+        reason = attempts[-1]["error"] if attempts else "未知错误"
+        return {
+            "ok": False,
+            "error": f"读取插件市场失败（已尝试 {len(candidates)} 个地址）：{reason}",
+            "items": [],
+            "attempts": attempts,
+        }
+
     def apply_before_create(self, payload: dict[str, Any]) -> dict[str, Any]:
         """将已启用插件声明的安全参数补丁合并到翻唱创建请求。"""
         if not self.status()["enabled"]:
@@ -427,6 +863,11 @@ class PluginService:
         value = self._settings.get("plugin_states", {})
         return value if isinstance(value, dict) else {}
 
+    def _set_last_error(self, plugin_id: str, message: str) -> None:
+        states = self._states()
+        states[plugin_id] = {**states.get(plugin_id, {}), "last_error": message}
+        self._settings.set("plugin_states", states)
+
     @staticmethod
     def _manifest_member(archive: zipfile.ZipFile) -> str | None:
         matches = []
@@ -483,6 +924,9 @@ class PluginService:
         vendor = str(python_config.get("vendor") or "").strip()
         if vendor and not self._valid_relative_directory(vendor):
             return None
+        environment = str(python_config.get("environment") or "").strip()
+        if environment and environment not in {"isolated", "bundled"}:
+            return None
         if not isinstance(permissions, list) or any(value not in _ALLOWED_PERMISSIONS for value in permissions):
             return None
         if runtime in {"python", "hybrid"} and "python.execute" not in permissions:
@@ -526,8 +970,27 @@ class PluginService:
         values: dict[str, Any] | None = None,
         payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        if not config.PLUGIN_PYTHON or not config.PLUGIN_PYTHON.is_file():
-            return {"ok": False, "error": "未找到 Python 3.12.x 插件运行环境。"}
+        # 只串行同一插件的操作；Python 动作可能跑很久，不能占着服务锁阻塞列表。
+        with self._operation_lock(str(plugin.get("id") or "")):
+            return self._run_python_request(
+                plugin, operation, name, values=values, payload=payload
+            )
+
+    def _run_python_request(
+        self,
+        plugin: dict[str, Any],
+        operation: str,
+        name: str,
+        *,
+        values: dict[str, Any] | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        runtime_status = self._runtime_status(Path(plugin["path"]), plugin)
+        if not runtime_status.get("ready"):
+            return {"ok": False, "error": str(runtime_status.get("error") or "插件环境未就绪")}
+        python = self._environments.python(plugin["id"])
+        if python is None:
+            return {"ok": False, "error": "插件独立虚拟环境缺少 Python 解释器，请重新安装插件。"}
         if not config.PLUGIN_WORKER.is_file() or not config.PLUGIN_SDK_DIR.is_dir():
             return {"ok": False, "error": "Python 插件 Worker 或 SDK 缺失。"}
         plugin_dir = Path(plugin["path"]).resolve()
@@ -559,6 +1022,8 @@ class PluginService:
             "entry": str(entry),
             "vendor_path": str(vendor_path) if vendor_path.is_dir() else "",
             "requirements_path": str(requirements_path) if requirements_path else "",
+            "environment_dir": str(python.parent.parent),
+            "python_executable": str(python),
             "operation": operation,
             "name": name,
             "values": values or {},
@@ -566,19 +1031,22 @@ class PluginService:
         }
         try:
             env = os.environ.copy()
-            # Do not let a user's global site-packages change plugin behaviour
-            # between machines. Dependencies must be bundled in vendor/.
+            # The selected venv owns site-packages. Global Python paths and user
+            # packages stay invisible, while console subprocesses inherit this venv.
+            env.pop("PYTHONHOME", None)
+            env.pop("PYTHONPATH", None)
             env.update({
                 "PYTHONNOUSERSITE": "1",
                 "PYTHONUTF8": "1",
                 "PYTHONIOENCODING": "utf-8",
+                "VIRTUAL_ENV": str(python.parent.parent),
+                "PATH": str(python.parent) + os.pathsep + str(env.get("PATH") or ""),
                 "XB_PLUGIN_ID": str(plugin["id"]),
             })
             completed = subprocess.run(
                 [
-                    str(config.PLUGIN_PYTHON),
+                    str(python),
                     "-I",
-                    "-S",
                     "-X",
                     "utf8",
                     str(config.PLUGIN_WORKER),

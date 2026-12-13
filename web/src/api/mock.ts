@@ -64,6 +64,7 @@ import type {
   EditorPluginWindowResult,
   EditorPluginCloseResult,
   EditorPluginTransport,
+  WorkflowPluginWindowResult,
   EditorProject,
   EditorProjectSummary,
   EditorProjectTransferResult,
@@ -85,6 +86,19 @@ import type {
   EditorLyricSplitOptions,
   EditorLyricSplitResult,
   EditorLyricLine,
+  AiEditorStatus,
+  AiConnection,
+  AiConnectionSavePayload,
+  AiChatPayload,
+  AiChatResult,
+  AiChatHistory,
+  AiChatMessage,
+  AiChatProgress,
+  AiQuota,
+  AiUsage,
+  AiModelListResult,
+  AiConnectionTestResult,
+  AiProviderInfo,
   DataDirSwitchResult,
   DataMigrationResult,
   DataMigrationProgress,
@@ -93,8 +107,10 @@ import type {
   ThemeMediaPickResult,
   PluginStatus,
   PluginInfo,
+  PluginMarketItem,
   PluginMarketResult,
   PluginInstallResult,
+  PluginInstallStartResult,
   PluginActionResult,
   CoverWorkflow,
   WorkflowGraph,
@@ -174,13 +190,50 @@ let mockHttpApi: HttpApiStatus = {
   redoc_url: 'http://127.0.0.1:8760/redoc',
 }
 
+const MOCK_MARKET_DEFAULT =
+  'https://raw.githubusercontent.com/SDIJF1521/xb-svcb-mall-index/master/market.json'
 let mockPluginStatus: PluginStatus = {
   enabled: false,
-  market_url: '',
+  market_url: MOCK_MARKET_DEFAULT,
+  market_default: MOCK_MARKET_DEFAULT,
+  market_custom: false,
+  mirrors: ['https://ghproxy.net/', 'https://gh-proxy.com/', 'https://ghfast.top/'],
   development_dir: 'C:/Users/example/.xb_svcb/plugins',
+  environment_dir: 'C:/Users/example/.xb_svcb/plugin-environments',
   security: '纯前端插件使用受限声明式能力；Python/混合插件会以当前用户权限执行代码，仅应启用可信来源。',
 }
 const mockPlugins: PluginInfo[] = []
+/** 浏览器调试用的假商城：够演示搜索与分页（12 条/页）。 */
+const mockMarketItems: PluginMarketItem[] = [
+  {
+    id: 'com.xbsvcb.xb_dm',
+    name: 'xb_dm',
+    version: '1.0.0',
+    description: '使用妖狐影视 API 搜索动漫、读取剧集并播放。',
+    author: 'SDIJF1521',
+    bundle_url: 'https://github.com/SDIJF1521/xb_dm/releases/download/v1.0.0/xb_dm.xbplugin',
+    homepage: 'https://github.com/SDIJF1521/xb_dm',
+    tags: [{ label: '示例' }],
+  },
+  {
+    id: 'com.xbsvcb.lyrics-extract',
+    name: '歌词提取',
+    version: '1.6.0',
+    description: '从歌曲/人声里识别歌词，输出带时间轴的 LRC、TXT、SRT。',
+    author: '3Xkeji',
+    bundle_url:
+      'https://github.com/3Xkeji/xb-svcb-lyrics-extract/releases/download/v1.6.0/xb-svcb-lyrics-extract.xbplugin',
+    homepage: 'https://github.com/3Xkeji/xb-svcb-lyrics-extract',
+  },
+  ...Array.from({ length: 22 }, (_, index) => ({
+    id: `com.xbsvcb.demo-${index + 1}`,
+    name: `示例插件 ${index + 1}`,
+    version: '1.0.0',
+    description: '浏览器调试模式下的占位商城条目，用于验证搜索与分页。',
+    author: 'Demo Author',
+    bundle_url: `https://github.com/example/demo/releases/download/v1.0.0/demo-${index + 1}.xbplugin`,
+  })),
+]
 
 function updateMockHttpApi(scope: HttpApiScope, port: number, domain = mockHttpApi.domain): HttpApiStatus {
   const local = `http://127.0.0.1:${port}`
@@ -810,6 +863,94 @@ function mockTrackDuration(project: EditorProject, track: EditorProject['tracks'
 const mockEditorHistory: Record<string, EditorProject[]> = {}
 const mockEditorFuture: Record<string, EditorProject[]> = {}
 const mockMinRerunClipSeconds = 1
+// ---- AI 助手（浏览器开发环境）----
+const mockAiProviders: AiProviderInfo[] = [
+  {
+    id: 'deepseek',
+    label: 'DeepSeek 深度求索',
+    protocol: 'openai',
+    base_url: 'https://api.deepseek.com/v1',
+    docs_url: 'https://platform.deepseek.com/api_keys',
+    key_required: true,
+    models: ['deepseek-chat', 'deepseek-reasoner'],
+    balance_supported: true,
+    balance_currency: 'CNY',
+    hint: '余额接口可查；支持工具调用。',
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    protocol: 'openai',
+    base_url: 'https://api.openai.com/v1',
+    docs_url: 'https://platform.openai.com/api-keys',
+    key_required: true,
+    models: ['gpt-4.1', 'gpt-4o', 'o4-mini'],
+    balance_supported: false,
+    balance_currency: '',
+    hint: '官方未提供普通 Key 的余额接口。',
+  },
+  {
+    id: 'anthropic',
+    label: 'Anthropic Claude',
+    protocol: 'anthropic',
+    base_url: 'https://api.anthropic.com/v1',
+    docs_url: 'https://console.anthropic.com/settings/keys',
+    key_required: true,
+    models: ['claude-sonnet-4-5', 'claude-haiku-4-5'],
+    balance_supported: false,
+    balance_currency: '',
+    hint: '官方未提供余额接口。',
+  },
+  {
+    id: 'custom',
+    label: '自定义 / 中转站',
+    protocol: 'openai',
+    base_url: '',
+    docs_url: '',
+    key_required: true,
+    models: [],
+    balance_supported: false,
+    balance_currency: '',
+    hint: '任意 OpenAI 兼容地址。',
+  },
+]
+let mockAiConnections: AiConnection[] = [
+  {
+    id: 'aic_mock',
+    provider: 'deepseek',
+    provider_label: 'DeepSeek 深度求索',
+    label: 'DeepSeek 深度求索',
+    protocol: 'openai',
+    base_url: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+    models: ['deepseek-chat', 'deepseek-reasoner'],
+    models_source: 'api',
+    has_key: true,
+    key_hint: 'sk-d…demo',
+    key_required: true,
+    balance_supported: true,
+  },
+]
+let mockAiActiveId = 'aic_mock'
+let mockAiQuota: AiQuota = {
+  ok: true,
+  supported: true,
+  remaining: 42.5,
+  currency: 'CNY',
+  message: '',
+  fetched_at: now(),
+}
+let mockAiUsage: AiUsage = {
+  input_tokens: 1820,
+  output_tokens: 460,
+  total_tokens: 2280,
+  requests: 3,
+  last_at: now(),
+}
+let mockAiMessages: AiChatMessage[] = []
+let mockAiSessionId = ''
+let mockAiProgress: Record<string, AiChatProgress> = {}
+
 const mockWorkflowKeys: CreateWorkflow[] = [
   'auto_mix',
   'auto_vocal_merge',
@@ -965,7 +1106,18 @@ export const mock = {
   toggleWindowFullscreen: () => ({ ok: true }),
   getPluginStatus: (): PluginStatus => ({ ...mockPluginStatus }),
   configurePlugins: (payload: { enabled?: boolean; market_url?: string }): PluginStatus => {
-    mockPluginStatus = { ...mockPluginStatus, ...payload, ok: true }
+    const nextUrl = typeof payload.market_url === 'string' ? payload.market_url.trim() : undefined
+    mockPluginStatus = {
+      ...mockPluginStatus,
+      ...payload,
+      ...(nextUrl === undefined
+        ? {}
+        : {
+            market_url: nextUrl || MOCK_MARKET_DEFAULT,
+            market_custom: Boolean(nextUrl && nextUrl !== MOCK_MARKET_DEFAULT),
+          }),
+      ok: true,
+    }
     return { ...mockPluginStatus }
   },
   listPlugins: (): PluginInfo[] => mockPlugins.map((item) => ({ ...item })),
@@ -979,13 +1131,41 @@ export const mock = {
   installPluginBundle: (_path: string): PluginInstallResult => ({ ok: false, error: '浏览器预览不支持安装本地插件包。' }),
   installPluginBundleData: (_name: string, _data: string): PluginInstallResult => ({ ok: false, error: '浏览器预览不支持安装本地插件包。' }),
   installPluginFromMarket: (_url: string): PluginInstallResult => ({ ok: false, error: '浏览器预览不支持下载插件包。' }),
+  startPluginMarketInstall: (url: string, title = ''): PluginInstallStartResult => {
+    if (!url) return { ok: false, error: '该商城条目没有提供可安装的插件包' }
+    const key = `plugin:${rid('demo_')}`
+    const name = (title || url.split('/').pop() || '插件包').replace(/\.(xbplugin|zip)$/i, '')
+    mockJobs[key] = {
+      key,
+      kind: 'download',
+      title: `插件 · ${name}`,
+      status: 'running',
+      error: '',
+      result: null,
+      created_at: new Date().toISOString(),
+      pct: 0,
+      msg: '准备下载…',
+      phase: 'plugin-download',
+      stage: 'download',
+      updated_at: Date.now() / 1000,
+    }
+    mockProgress[key] = 0
+    return { ok: true, key }
+  },
   uninstallPlugin: (id: string) => {
     const index = mockPlugins.findIndex((item) => item.id === id)
     if (index < 0) return false
     mockPlugins.splice(index, 1)
     return true
   },
-  fetchPluginMarket: (): PluginMarketResult => ({ ok: true, items: [] }),
+  fetchPluginMarket: (): PluginMarketResult => ({
+    ok: true,
+    items: mockMarketItems.map((item) => ({ ...item })),
+    total: mockMarketItems.length,
+    source_url: mockPluginStatus.market_url,
+    mirrored: false,
+    attempts: [],
+  }),
   runPluginAction: (_pluginId: string, _actionId: string, _values: Record<string, unknown>): PluginActionResult => ({ ok: true, type: 'message', message: '插件动作已完成。' }),
   getPluginFrontendDocument: (_pluginId: string) => ({
     ok: true,
@@ -2066,9 +2246,30 @@ export const mock = {
     for (const key of Object.keys(mockJobs)) {
       const job = mockJobs[key]!
       if (job.status !== 'running') continue
-      const cur = Math.min(100, (mockProgress[key] ?? 0) + 20)
+      // 插件包下载：真实后端按字节回报进度，这里按固定步长模拟。
+      const step = job.phase === 'plugin-download' ? 25 : 20
+      const cur = Math.min(100, (mockProgress[key] ?? 0) + step)
       mockProgress[key] = cur
       job.pct = cur
+      if (job.phase === 'plugin-download') {
+        job.updated_at = Date.now() / 1000
+        if (cur < 70) {
+          job.stage = 'download'
+          job.msg = `下载中 ${cur}%`
+        } else if (cur < 86) {
+          job.stage = 'venv'
+          job.msg = '创建独立虚拟环境…'
+        } else if (cur < 100) {
+          job.stage = 'dependencies'
+          job.msg = '安装依赖：Collecting demo'
+        } else {
+          job.stage = 'done'
+          job.msg = '插件已安装'
+          job.status = 'done'
+          job.result = { plugin_id: job.title }
+        }
+        continue
+      }
       job.msg = cur >= 100 ? '完成' : `处理中 ${cur}%`
       job.phase = cur >= 100 ? 'done' : job.kind
       if (cur >= 100) {
@@ -2270,6 +2471,164 @@ export const mock = {
     delete mockJobs[key]
     delete mockProgress[key]
     return true
+  },
+
+  // ---- AI 音频编辑助手（浏览器开发环境模拟）----
+  getAiEditorStatus(): AiEditorStatus {
+    const active = mockAiConnections.find((item) => item.id === mockAiActiveId) || mockAiConnections[0] || null
+    return {
+      ok: true,
+      ready: mockAiConnections.length > 0,
+      providers: mockAiProviders,
+      connections: mockAiConnections,
+      active: active ? { connection_id: active.id, model: active.model } : null,
+      quota: mockAiQuota,
+      usage: mockAiUsage,
+      secrets: {
+        available: true,
+        scheme: 'mock',
+        message: '浏览器开发环境不会保存真实 API Key',
+      },
+      limits: { max_steps: 16, max_commands: 60, rerun_timeout_seconds: 900 },
+      vst3_host: { ok: false, ready: false, host_path: '', protocol: 1, schema: '', message: '浏览器环境未连接 JUCE Host' },
+    }
+  },
+  saveAiConnection(payload: AiConnectionSavePayload): { ok: boolean; connection: AiConnection } {
+    const provider = mockAiProviders.find((item) => item.id === payload.provider) || mockAiProviders[0]!
+    const existing = payload.id ? mockAiConnections.find((item) => item.id === payload.id) : undefined
+    const next: AiConnection = {
+      id: existing?.id || rid('aic_'),
+      provider: provider.id,
+      provider_label: provider.label,
+      label: payload.label || existing?.label || provider.label,
+      protocol: payload.protocol || provider.protocol,
+      base_url: payload.base_url || existing?.base_url || provider.base_url,
+      model: payload.model || existing?.model || '',
+      models: payload.models?.length ? payload.models : (existing?.models?.length ? existing.models : []),
+      models_source: existing?.models_source || '',
+      balance_url: payload.balance_url || existing?.balance_url,
+      balance_path: payload.balance_path || existing?.balance_path,
+      balance_currency: payload.balance_currency || existing?.balance_currency || provider.balance_currency,
+      has_key: payload.clear_key ? false : (!!payload.api_key || !!existing?.has_key),
+      key_hint: payload.api_key ? `${payload.api_key.slice(0, 4)}…${payload.api_key.slice(-4)}` : (existing?.key_hint || ''),
+      key_required: provider.key_required,
+      balance_supported: provider.balance_supported,
+    }
+    if (existing) {
+      mockAiConnections = mockAiConnections.map((item) => (item.id === next.id ? next : item))
+    } else {
+      mockAiConnections = [...mockAiConnections, next]
+    }
+    if (payload.activate || !mockAiActiveId) mockAiActiveId = next.id
+    if (mockAiActiveId === next.id) mockAiQuota = { ...mockAiQuota, fetched_at: now() }
+    return { ok: true, connection: next }
+  },
+  deleteAiConnection(connectionId: string): { ok: boolean; status: AiEditorStatus } {
+    mockAiConnections = mockAiConnections.filter((item) => item.id !== connectionId)
+    if (mockAiActiveId === connectionId) mockAiActiveId = mockAiConnections[0]?.id || ''
+    return { ok: true, status: this.getAiEditorStatus() }
+  },
+  setActiveAiConnection(connectionId: string, model = ''): { ok: boolean; status: AiEditorStatus } {
+    mockAiActiveId = connectionId
+    mockAiConnections = mockAiConnections.map((item) =>
+      item.id === connectionId ? { ...item, model: model || item.model } : item,
+    )
+    return { ok: true, status: this.getAiEditorStatus() }
+  },
+  listAiModels(connectionId = '', _payload: Record<string, unknown> = {}): AiModelListResult {
+    const connection = mockAiConnections.find((item) => item.id === (connectionId || mockAiActiveId))
+    const provider = mockAiProviders.find((item) => item.id === connection?.provider)
+    const models = (provider?.models || []).map((id) => ({ id, label: id }))
+    if (connection) {
+      connection.models = models.map((item) => item.id)
+      connection.models_source = 'api'
+      if (!connection.models.includes(connection.model)) connection.model = connection.models[0] || ''
+    }
+    return { ok: true, models, connection }
+  },
+  testAiConnection(connectionId = '', _payload: Record<string, unknown> = {}): AiConnectionTestResult {
+    const connection = mockAiConnections.find((item) => item.id === (connectionId || mockAiActiveId))
+    return {
+      ok: true,
+      latency_ms: 320,
+      message: '连接成功（浏览器模拟）',
+      models: (connection?.models || []).map((id) => ({ id, label: id })),
+      connection,
+    }
+  },
+  refreshAiQuota(_connectionId = ''): AiQuota {
+    mockAiQuota = { ...mockAiQuota, remaining: Math.max(0, Number(mockAiQuota.remaining || 0) - 0.02), fetched_at: now() }
+    return mockAiQuota
+  },
+  aiEditorChat(payload: AiChatPayload): AiChatResult {
+    const text = String(payload.message || '').trim()
+    if (!text) return { ok: false, error: '请输入指令', code: 'empty_message' }
+    if (!mockAiSessionId) mockAiSessionId = rid('ais_')
+    const turnId = String(payload.turn_id || rid('turn_'))
+    mockAiProgress[turnId] = {
+      turn_id: turnId,
+      phase: 'done',
+      tasks: [
+        { id: 'task_1', title: '理解需求', status: 'done' },
+        { id: 'task_2', title: '规划编辑', status: 'done' },
+        { id: 'task_3', title: '整理回复', status: 'done' },
+      ],
+      text: '这是浏览器开发环境的模拟回复。桌面版会读取工程、调用编辑命令，并在完成后把工程回传。',
+      updated_at: now(),
+    }
+    mockAiMessages = [
+      ...mockAiMessages,
+      { role: 'user', content: text, at: now() },
+      {
+        role: 'assistant',
+        content: '这是浏览器开发环境的模拟回复。桌面版会读取工程、调用编辑命令，并在完成后把工程回传。',
+        actions: [
+          {
+            tool: 'get_editor_state',
+            ok: true,
+            summary: '读取工程状态',
+            at: now(),
+          },
+        ],
+        at: now(),
+      },
+    ]
+    mockAiUsage = {
+      ...mockAiUsage,
+      input_tokens: Number(mockAiUsage.input_tokens || 0) + 120,
+      output_tokens: Number(mockAiUsage.output_tokens || 0) + 40,
+      total_tokens: Number(mockAiUsage.total_tokens || 0) + 160,
+      requests: Number(mockAiUsage.requests || 0) + 1,
+      last_at: now(),
+    }
+    return {
+      ok: true,
+      session_id: mockAiSessionId,
+      message: mockAiMessages[mockAiMessages.length - 1]?.content,
+      actions: mockAiMessages[mockAiMessages.length - 1]?.actions,
+      usage: { input_tokens: 120, output_tokens: 40, total_tokens: 160 },
+      quota: mockAiQuota,
+      turn_id: turnId,
+    }
+  },
+  getAiChatProgress(turnId: string): AiChatProgress | null {
+    return mockAiProgress[turnId] || null
+  },
+  getAiChatHistory(_projectId = '', sessionId = ''): AiChatHistory {
+    return {
+      ok: true,
+      session_id: sessionId || mockAiSessionId,
+      messages: [...mockAiMessages],
+    }
+  },
+  resetAiChat(_projectId = '', _sessionId = ''): AiChatHistory {
+    mockAiMessages = []
+    mockAiSessionId = ''
+    mockAiProgress = {}
+    return { ok: true, session_id: '', messages: [] }
+  },
+  cancelAiChat(_sessionId: string): { ok: boolean } {
+    return { ok: true }
   },
 
   // ---- 音频编辑器（浏览器开发环境模拟）----
@@ -2659,6 +3018,32 @@ export const mock = {
         block_size: 128,
         latency_ms: 5.8,
       },
+    }
+  },
+  openWorkflowPluginWindow(params: Record<string, unknown>, parentWindow = ''): WorkflowPluginWindowResult {
+    console.info('[mock] openWorkflowPluginWindow', params, parentWindow)
+    const path = String(params?.path || params?.plugin_path || '')
+    if (!path) return { ...this.getEditorPluginHostStatus(), ok: false, error: '还没选择插件' }
+    return {
+      ...this.getEditorPluginHostStatus(),
+      ok: true,
+      session_id: rid('wfplugin_'),
+      state_path: 'mock/path',
+      plugin_name: fileName(path).replace(/\.[^.]+$/, ''),
+    }
+  },
+  syncWorkflowPluginWindow(sessionId: string): WorkflowPluginWindowResult {
+    console.info('[mock] syncWorkflowPluginWindow', sessionId)
+    return { ...this.getEditorPluginHostStatus(), ok: true, closed: false }
+  },
+  closeWorkflowPluginWindow(sessionId: string): WorkflowPluginWindowResult {
+    console.info('[mock] closeWorkflowPluginWindow', sessionId)
+    return {
+      ...this.getEditorPluginHostStatus(),
+      ok: true,
+      closed: true,
+      state: 'mock-state',
+      parameters: { 0: 0.5 },
     }
   },
   copyEditorClipAudio(projectId: string, clipId: string, fmt = 'wav'): EditorAudioCopyResult {
@@ -3091,6 +3476,84 @@ export const mock = {
       log: '[00:00:00] 开始校验片段与模型\n[00:00:01] 模型推理完成\n[00:00:01] 片段替换完成，工程已保存\n',
     }
     return { ok: true, job_id: jobId, status: 'done', progress: 100, message: '片段替换完成，工程已保存' }
+  },
+  rerunEditorScope(
+    projectId: string,
+    scope: 'track' | 'role',
+    targetId: string,
+    modelId: string,
+    params?: InferenceParams,
+    enhance?: {
+      enabled?: boolean
+      level?: 'basic' | 'advanced'
+      device?: string
+      pitch_correction?: number
+      timing_alignment?: number
+      timbre_focus?: number
+      ai_eq?: number
+      ai_compressor?: number
+      ai_exciter?: number
+      stereo_width?: number
+      loudness_envelope?: number
+    },
+  ): EditorRerunResult {
+    const project = mockEditorProjects.find((p) => p.id === projectId)
+    if (!project) return { ok: false, error: '工程不存在' }
+    const targets: Array<{ track: EditorTrack; clip: EditorClip }> = []
+    if (scope === 'track') {
+      const track = project.tracks.find((t) => t.id === targetId)
+      if (!track) return { ok: false, error: '音轨不存在' }
+      if (track.mute) return { ok: false, error: '音轨已静音，无需重推理' }
+      track.clips.forEach((clip) => targets.push({ track, clip }))
+    } else {
+      project.tracks.forEach((track) => {
+        const trackRole = String((track.metadata as Record<string, unknown> | undefined)?.role_id || '')
+        track.clips.forEach((clip) => {
+          const clipRole = String((clip.metadata as Record<string, unknown> | undefined)?.role_id || trackRole)
+          if (clipRole === targetId) targets.push({ track, clip })
+        })
+      })
+    }
+    const usable = targets.filter(
+      ({ track, clip }) =>
+        !track.mute
+        && !track.locked
+        && !clip.locked
+        && !clip.mute
+        && (clip.end || 0) - (clip.start || 0) >= mockMinRerunClipSeconds,
+    )
+    if (!usable.length) return { ok: false, error: '没有可重推理的片段（可能全部为静音/锁定/过短）' }
+    const clips = usable.map(({ track, clip }) => {
+      clip.name = `${clip.name} · ${modelId}`
+      clip.metadata = {
+        ...(clip.metadata || {}),
+        rerun_model_id: modelId,
+        rerun_params: { ...(params || {}) },
+        rerun_high_pitch_guard: params?.auto_high_pitch_guard !== false,
+        rerun_enhanced: Boolean(enhance?.enabled),
+        rerun_enhance_level: enhance?.enabled ? (enhance.level || 'basic') : '',
+      }
+      return { track_id: track.id, clip_id: clip.id, clip: { ...clip } }
+    })
+    project.waveform_cache = {}
+    project.updated_at = now()
+    const jobId = `mock_rerun_${Date.now()}`
+    const skipped = targets
+      .filter((item) => !usable.includes(item))
+      .map(({ track, clip }) => ({ track_id: track.id, clip_id: clip.id, reason: '静音或不可处理' }))
+    const message = `完成：成功 ${clips.length} 段，跳过 ${skipped.length} 段`
+    mockRerunJobs[jobId] = {
+      ok: true,
+      status: 'done',
+      progress: 100,
+      message,
+      project: cloneProject(project),
+      clips,
+      skipped,
+      failed: [],
+      log: `[00:00:00] 批量重推理开始\n[00:00:01] ${message}\n`,
+    }
+    return { ok: true, job_id: jobId, status: 'done', progress: 100, message, total: targets.length }
   },
   getEditorRerunStatus(jobId: string): EditorRerunResult {
     return mockRerunJobs[jobId] || { ok: false, error: '重推理任务不存在' }

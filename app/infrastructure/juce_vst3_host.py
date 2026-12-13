@@ -233,6 +233,13 @@ class JuceVst3Host:
             time.sleep(0.05)
         else:
             realtime_ready = False
+        if proc.poll() is not None:
+            self._sessions.pop(session_id, None)
+            return {
+                "ok": False,
+                "error": "插件窗口启动失败：Host 进程已退出，请检查插件是否可加载或是否被其他程序占用",
+                **self.status(),
+            }
         self._sessions[session_id]["realtime_ready"] = realtime_ready
         self._sessions[session_id]["realtime_reason"] = realtime_reason
         return {

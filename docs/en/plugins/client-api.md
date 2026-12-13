@@ -42,7 +42,7 @@ This skips manifest templates but still passes through every enabled plugin's `b
 
 `CreateWorkPayload` supports `title`, `model_id`, nullable `source_path`, `params`, `workflow`, optional `vocal_enhancement`, `mode`, `models`, and `segments`. Workflows are `auto_mix`, `auto_then_editor`, `full_manual_editor`, and multi-only `auto_vocal_merge` / `manual_vocal_merge`.
 
-Inference fields include `pitch`, `f0_method`, `index_rate`, `rms_mix`, `uvr_model`, `diffusion_ratio`, `device`, `protect`, `filter_radius`, `rvc_version`, `reference_audio`, `ddsp_infer_steps`, `ddsp_formant_shift`, and `speaker`. Models use only applicable fields; host validation may reject invalid combinations.
+Inference fields include `pitch`, `f0_method`, `index_rate`, `rms_mix`, `uvr_model`, `diffusion_ratio`, `device`, `protect`, `filter_radius`, `rvc_version`, `rvc_formant`, `reference_audio`, `ddsp_infer_steps`, `ddsp_formant_shift`, and `speaker`. Models use only applicable fields; host validation may reject invalid combinations.
 
 Vocal enhancement requires a complete object: `enabled`, `level`, `pitch_correction`, `timing_alignment`, `timbre_focus`, `ai_eq`, `ai_compressor`, `ai_exciter`, `stereo_width`, and `loudness_envelope`; strengths are 0-1.
 

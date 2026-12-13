@@ -1,0 +1,351 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "XB-SVCB AI 翻唱工具 · 系统架构",
+    "locale": "zh-CN",
+    "output": ".archify/architecture-xb-svcb-20261130-2145/xb-svcb-architecture.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/SDIJF1521/xb-svcb.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "7d3266683db3b98b990d378d8b0c3a868d3ba0b5"
+    }
+  },
+  "components": [
+    {
+      "id": "user",
+      "type": "external",
+      "label": "创作者",
+      "sublabel": "Windows · 本地优先",
+      "pos": [40, 50],
+      "size": [120, 58],
+      "sources": [
+        { "path": "app/main.py", "line": 82, "end_line": 95 },
+        { "path": "web/src/views/create/create.vue", "line": 3254, "end_line": 3275 }
+      ]
+    },
+    {
+      "id": "shell",
+      "type": "frontend",
+      "label": "pywebview 窗口",
+      "sublabel": "WebView2 · js_api",
+      "pos": [230, 165],
+      "size": [170, 62],
+      "sources": [
+        { "path": "app/main.py", "line": 82, "end_line": 95 },
+        { "path": "app/main.py", "line": 112, "end_line": 130 }
+      ]
+    },
+    {
+      "id": "mobile",
+      "type": "external",
+      "label": "手机端 / 外部客户端",
+      "sublabel": "走 HTTP 接口",
+      "pos": [590, 50],
+      "size": [170, 58],
+      "sources": [
+        { "path": "README.md", "line": 58, "end_line": 66 }
+      ]
+    },
+    {
+      "id": "vue",
+      "type": "frontend",
+      "label": "Vue 3 工作台",
+      "sublabel": "views / stores",
+      "pos": [230, 275],
+      "size": [170, 62],
+      "sources": [
+        { "path": "web/src/main.ts", "line": 1, "end_line": 20 },
+        { "path": "web/src/router/index.ts", "line": 1, "end_line": 8 },
+        { "path": "web/src/api/bridge.ts", "line": 1, "end_line": 10 }
+      ]
+    },
+    {
+      "id": "fastapi",
+      "type": "backend",
+      "label": "FastAPI 服务",
+      "sublabel": "可选 · 手动启动",
+      "pos": [590, 275],
+      "size": [170, 62],
+      "sources": [
+        { "path": "app/api/http_server.py", "line": 3936, "end_line": 3945 },
+        { "path": "app/api/http_server.py", "line": 4173, "end_line": 4208 },
+        { "path": "app/api/bridge.py", "line": 104, "end_line": 107 }
+      ]
+    },
+    {
+      "id": "bridge",
+      "type": "backend",
+      "label": "Api 门面",
+      "sublabel": "bridge.py · 唯一业务入口",
+      "pos": [215, 390],
+      "size": [180, 62],
+      "sources": [
+        { "path": "app/api/bridge.py", "line": 56, "end_line": 107 },
+        { "path": "app/api/bridge.py", "line": 680, "end_line": 687 }
+      ]
+    },
+    {
+      "id": "worksvc",
+      "type": "backend",
+      "label": "WorkService",
+      "sublabel": "任务创建与记录",
+      "pos": [40, 510],
+      "size": [150, 62],
+      "sources": [
+        { "path": "app/application/work_service.py", "line": 286, "end_line": 294 },
+        { "path": "app/application/work_service.py", "line": 620, "end_line": 659 }
+      ]
+    },
+    {
+      "id": "convsvc",
+      "type": "backend",
+      "label": "转换队列",
+      "sublabel": "ConversionService",
+      "pos": [240, 510],
+      "size": [170, 62],
+      "sources": [
+        { "path": "app/application/conversion_service.py", "line": 443, "end_line": 482 },
+        { "path": "app/application/conversion_service.py", "line": 3225, "end_line": 3238 }
+      ]
+    },
+    {
+      "id": "editorsvc",
+      "type": "backend",
+      "label": "编辑器服务",
+      "sublabel": "多轨编辑 · AI 助手",
+      "pos": [430, 510],
+      "size": [160, 62],
+      "sources": [
+        { "path": "app/application/audio_editor_service.py", "line": 133, "end_line": 145 },
+        { "path": "app/application/ai_editor_service.py", "line": 100, "end_line": 110 },
+        { "path": "app/composition.py", "line": 104, "end_line": 136 }
+      ]
+    },
+    {
+      "id": "realtime",
+      "type": "backend",
+      "label": "实时变声",
+      "sublabel": "WASAPI 回环",
+      "pos": [615, 510],
+      "size": [140, 62],
+      "sources": [
+        { "path": "app/application/realtime_cover_service.py", "line": 43, "end_line": 67 },
+        { "path": "app/application/realtime_cover_service.py", "line": 187, "end_line": 245 }
+      ]
+    },
+    {
+      "id": "resources",
+      "type": "backend",
+      "label": "在线资源服务",
+      "sublabel": "模型站 · 商城 · 曲库",
+      "pos": [770, 510],
+      "size": [160, 62],
+      "sources": [
+        { "path": "app/application/model_hub_service.py", "line": 245, "end_line": 260 },
+        { "path": "app/application/workflow_hub_service.py", "line": 43, "end_line": 56 },
+        { "path": "app/application/music_service.py", "line": 260, "end_line": 280 }
+      ]
+    },
+    {
+      "id": "sep",
+      "type": "backend",
+      "label": "分离适配器",
+      "sublabel": "UVR · PyMSS",
+      "pos": [240, 650],
+      "size": [150, 62],
+      "sources": [
+        { "path": "app/infrastructure/uvr_tool.py", "line": 34, "end_line": 60 },
+        { "path": "app/infrastructure/pymss_tool.py", "line": 954, "end_line": 990 }
+      ]
+    },
+    {
+      "id": "engines",
+      "type": "backend",
+      "label": "EngineRegistry",
+      "sublabel": "按 framework 路由",
+      "pos": [415, 650],
+      "size": [150, 62],
+      "sources": [
+        { "path": "app/infrastructure/engine.py", "line": 42, "end_line": 70 },
+        { "path": "app/composition.py", "line": 79 }
+      ]
+    },
+    {
+      "id": "enhance",
+      "type": "backend",
+      "label": "人声修复 / 增强",
+      "sublabel": "DeepFilterNet3",
+      "pos": [590, 650],
+      "size": [150, 62],
+      "sources": [
+        { "path": "app/infrastructure/vocal_enhancement.py", "line": 30, "end_line": 63 },
+        { "path": "app/infrastructure/vocal_enhancement.py", "line": 185, "end_line": 215 }
+      ]
+    },
+    {
+      "id": "ffmpeg",
+      "type": "backend",
+      "label": "FFmpeg 工具",
+      "sublabel": "混音 · 转码 · LUFS",
+      "pos": [765, 650],
+      "size": [170, 62],
+      "sources": [
+        { "path": "app/infrastructure/ffmpeg_tool.py", "line": 748, "end_line": 800 },
+        { "path": "app/infrastructure/ffmpeg_tool.py", "line": 820, "end_line": 856 }
+      ]
+    },
+    {
+      "id": "data",
+      "type": "database",
+      "label": "本地数据目录",
+      "sublabel": "JSON 仓储 · 作品音频",
+      "pos": [40, 790],
+      "size": [170, 64],
+      "sources": [
+        { "path": "app/config.py", "line": 1245, "end_line": 1272 },
+        { "path": "app/infrastructure/storage.py", "line": 63, "end_line": 95 }
+      ]
+    },
+    {
+      "id": "workers",
+      "type": "backend",
+      "label": "隔离 Worker 进程",
+      "sublabel": "分离 · 4 框架推理 · 增强",
+      "pos": [290, 790],
+      "size": [270, 70],
+      "sources": [
+        { "path": "app/infrastructure/svc_engine.py", "line": 198, "end_line": 244 },
+        { "path": "app/infrastructure/uvr_tool.py", "line": 95, "end_line": 110 },
+        { "path": "app/config.py", "line": 269, "end_line": 305 }
+      ]
+    },
+    {
+      "id": "assets",
+      "type": "database",
+      "label": "随包模型资产",
+      "sublabel": "engines/ 权重 · 底模",
+      "pos": [660, 790],
+      "size": [200, 64],
+      "sources": [
+        { "path": "app/config.py", "line": 249, "end_line": 256 },
+        { "path": "app/config.py", "line": 285, "end_line": 305 },
+        { "path": "app/config.py", "line": 344, "end_line": 356 }
+      ]
+    },
+    {
+      "id": "modelscope",
+      "type": "cloud",
+      "label": "ModelScope",
+      "sublabel": "模型 / 工作流仓库",
+      "pos": [990, 510],
+      "size": [170, 62],
+      "sources": [
+        { "path": "app/infrastructure/model_hub_client.py", "line": 48, "end_line": 60 },
+        { "path": "app/infrastructure/model_hub_client.py", "line": 140, "end_line": 165 },
+        { "path": "app/infrastructure/workflow_hub_client.py", "line": 48, "end_line": 56 }
+      ]
+    },
+    {
+      "id": "musicapi",
+      "type": "cloud",
+      "label": "在线曲库 API",
+      "sublabel": "网易 / QQ / 酷我",
+      "pos": [990, 650],
+      "size": [170, 62],
+      "sources": [
+        { "path": "app/config.py", "line": 1287, "end_line": 1304 },
+        { "path": "app/application/music_service.py", "line": 330, "end_line": 352 }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "XB-SVCB 主进程 · 单实例 pywebview",
+      "wraps": ["shell", "vue", "fastapi", "bridge", "worksvc", "convsvc", "editorsvc", "realtime", "resources", "sep", "engines", "enhance", "ffmpeg"],
+      "pad": 18
+    },
+    {
+      "kind": "region",
+      "label": "独立 Python 运行时（runtime.json 路由）",
+      "wraps": ["workers"],
+      "pad": 22
+    }
+  ],
+  "connections": [
+    { "id": "user-vue", "from": "user", "to": "vue", "label": "选歌", "variant": "emphasis" },
+    { "id": "mobile-fastapi", "from": "mobile", "to": "fastapi", "label": "上传 / 查询", "variant": "dashed" },
+    { "id": "shell-vue", "from": "shell", "to": "vue", "label": "加载前端" },
+    { "id": "vue-bridge", "from": "vue", "to": "bridge", "label": "window.pywebview.api", "variant": "emphasis" },
+    { "id": "fastapi-bridge", "from": "fastapi", "to": "bridge", "label": "复用同一 Api" },
+    { "id": "bridge-worksvc", "from": "bridge", "to": "worksvc", "label": "创建任务" },
+    { "id": "bridge-editorsvc", "from": "bridge", "to": "editorsvc", "label": "编辑" },
+    { "id": "bridge-realtime", "from": "bridge", "to": "realtime", "label": "实时" },
+    { "id": "bridge-resources", "from": "bridge", "to": "resources", "label": "在线" },
+    { "id": "worksvc-convsvc", "from": "worksvc", "to": "convsvc", "label": "入队" },
+    { "id": "worksvc-data", "from": "worksvc", "to": "data", "label": "写入任务记录" },
+    { "id": "convsvc-data", "from": "convsvc", "to": "data", "label": "进度" },
+    { "id": "convsvc-sep", "from": "convsvc", "to": "sep", "label": "分离" },
+    { "id": "convsvc-engines", "from": "convsvc", "to": "engines", "label": "推理" },
+    { "id": "convsvc-enhance", "from": "convsvc", "to": "enhance", "label": "增强" },
+    { "id": "convsvc-ffmpeg", "from": "convsvc", "to": "ffmpeg", "label": "混音" },
+    { "id": "sep-workers", "from": "sep", "to": "workers", "label": "子进程分离" },
+    { "id": "engines-workers", "from": "engines", "to": "workers", "label": "启动推理" },
+    { "id": "enhance-workers", "from": "enhance", "to": "workers", "label": "增强" },
+    { "id": "workers-assets", "from": "workers", "to": "assets", "label": "加载权重", "variant": "dashed" },
+    { "id": "resources-modelscope", "from": "resources", "to": "modelscope", "label": "HTTPS", "variant": "dashed" },
+    { "id": "resources-musicapi", "from": "resources", "to": "musicapi", "label": "HTTPS", "variant": "dashed" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "入口与门面",
+      "items": [
+        "Vue 只通过 window.pywebview.api 调 Python，浏览器调试时回退 mock",
+        "FastAPI 默认关闭，由用户手动启动；后台线程复用同一个 Api 实例",
+        "手机端与外部程序走该 HTTP 服务，模型推理仍在本机完成"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "分层契约",
+      "items": [
+        "依赖方向 api → application → domain，infrastructure 实现端口",
+        "composition.build_api() 是唯一装配点，入口只调用它",
+        "用例层不 import 基础设施，方向由 app/tests/test_architecture.py 校验"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "运行时隔离",
+      "items": [
+        "runtime.json 优先决定各组件解释器，旧安装回退 .venv-*",
+        "CUDA 安装分层：UVR/SeedVC/DDSP 在 core-*，SVC/RVC/Vocal 在 svc-*",
+        "Worker 分进程不等于依赖隔离，共享解释器仍共用同一套包",
+        "主进程不加载 checkpoint，权重只在 Worker 内读取"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "串行与降级",
+      "items": [
+        "转换任务在单线程队列串行执行，避免单 GPU 并发推理爆显存",
+        "UVR/PyMSS 未就绪且未强制加速时，分离降级为原音频（simulated）",
+        "只有 so-vits 有独立 F0 探针，其他框架在推理内部处理基频"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "数据与扩展",
+      "items": [
+        "data 目录：models.json / works.json / settings.json / editor_projects.json + works/<id>/run.log",
+        "退出时只清理 data/temp，作品与模型保留",
+        "插件：声明式 iframe 前端 + Python 插件 Worker + JUCE VST3 Host",
+        "AI 编辑器助手经 AiGateway 调用用户自填 API Key 的厂商，Key 用 DPAPI 加密保存"
+      ]
+    }
+  ]
+}

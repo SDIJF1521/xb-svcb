@@ -76,6 +76,18 @@ except ImportError:  # package import used by tests/application tooling
         resolve_torch_device,
     )
 
+# 性别因子/声线粗细的 DSP 辅助模块必须由安装包放进 _internal/infrastructure。
+# 旧安装包缺少这个文件时只跳过共振峰处理，不能让整个实时推理 worker 起不来。
+try:
+    from formant_shift import shift_formants
+except ImportError:
+    try:
+        from infrastructure.formant_shift import shift_formants
+    except ImportError:
+        shift_formants = None  # type: ignore[assignment]
+
+_formant_missing_warned = False
+
 
 # RVC 官方推理代码（vendored，见 engines/rvc）与底模目录。
 # 底模（hubert_base.pt / rmvpe.pt）由安装器预置；缺失时这里会从应用自带资源
@@ -624,6 +636,36 @@ def _configure_faiss_runtime(faiss_module) -> int:  # noqa: ANN001
     return threads
 
 
+def _apply_formant_shift(rvc, audio):  # noqa: ANN001
+    """Apply RVC's 性别因子/声线粗细 formant offset to a rendered block.
+
+    The shift only moves the spectral envelope, so the sung pitch and the block
+    length stay identical; this keeps every realtime block sample aligned with
+    its instrumental.  Failures keep the unshifted render instead of muting it.
+    """
+    global _formant_missing_warned
+    shift = float(getattr(rvc, "formant", 0.0) or 0.0)
+    if abs(shift) < 1e-4:
+        return audio
+    if shift_formants is None:
+        if not _formant_missing_warned:
+            _formant_missing_warned = True
+            print(
+                "XB: 缺少 formant_shift.py，性别因子/声线粗细已跳过；"
+                "请更新或重新安装程序文件",
+                flush=True,
+            )
+        return audio
+    sample_rate = int(getattr(getattr(rvc, "vc", None), "tgt_sr", 0) or 0)
+    if sample_rate <= 0:
+        return audio
+    try:
+        return shift_formants(audio, sample_rate, shift)
+    except Exception as exc:  # noqa: BLE001 - keep the converted block usable
+        print(f"XB: RVC 性别因子/声线粗细处理失败（保留原始输出）: {exc}", flush=True)
+        return audio
+
+
 def _infer_file_checked(rvc, input_path: str, output_path: str) -> str:  # noqa: ANN001
     """Run RVC inference and surface vc_single failures before wav writing."""
     if not rvc.current_model:
@@ -650,6 +692,8 @@ def _infer_file_checked(rvc, input_path: str, output_path: str) -> str:  # noqa:
         raise RuntimeError(message.strip() or "RVC vc_single failed")
     if not hasattr(wav_opt, "dtype"):
         raise RuntimeError(f"RVC returned non-audio output: {type(wav_opt).__name__}")
+
+    wav_opt = _apply_formant_shift(rvc, wav_opt)
 
     from scipy.io import wavfile  # noqa: WPS433
 
@@ -690,6 +734,12 @@ def main() -> int:
     parser.add_argument("--device", default="auto")
     parser.add_argument("--method", default="rmvpe")
     parser.add_argument("--pitch", type=int, default=0)
+    parser.add_argument(
+        "--formant",
+        type=float,
+        default=0.0,
+        help="性别因子/声线粗细：共振峰偏移半音，范围 -2~2，0 为关闭",
+    )
     parser.add_argument("--index-rate", dest="index_rate", type=float, default=0.75)
     parser.add_argument("--rms-mix", dest="rms_mix", type=float, default=0.25)
     parser.add_argument("--protect", type=float, default=0.33)
@@ -758,6 +808,14 @@ def main() -> int:
         RvcSession = rvc_session.RvcSession
     except Exception as exc:  # noqa: BLE001
         print(f"RVC_ERR 官方 RVC 推理栈加载失败: {exc}", flush=True)
+        if isinstance(exc, ModuleNotFoundError) and exc.name:
+            # 常见于「升级了程序但没重装 RVC 环境」：把修复命令直接写进日志，
+            # 用户照着跑 setup_env.bat --only rvc 即可补齐 faiss/numpy 等依赖。
+            print(
+                f"XB: RVC 运行环境缺少依赖 {exc.name}；"
+                "请在安装目录运行 setup_env.bat --only rvc 修复 RVC 环境后重试",
+                flush=True,
+            )
         traceback.print_exc()
         return 1
 
@@ -906,6 +964,7 @@ def main() -> int:
         print(_rvc_device_report(rvc, resolved_device, torch), flush=True)
         rvc.set_params(
             f0up_key=int(args.pitch),
+            formant=max(-2.0, min(2.0, float(args.formant))),
             f0method=method,
             index_rate=float(args.index_rate),
             rms_mix_rate=float(args.rms_mix),

@@ -139,6 +139,8 @@ if "%RC%"=="0" (
   ) else (
     echo           Retry the failed component with setup_env.bat --only ^<component^>
   )
+  echo           If the log shows "No solution found", run: set XB_WHEELHOUSE_STRICT=0
+  echo           then retry the same command to install missing wheels from online PyPI.
 )
 echo.
 if not "%XB_FROM_INSTALLER%"=="1" pause

@@ -8,6 +8,7 @@ const idPattern = /^[a-z0-9][a-z0-9._-]{2,63}$/
 const fieldTypes = new Set(['text', 'number', 'select', 'switch', 'textarea'])
 const actionTypes = new Set(['message', 'create_work', 'python'])
 const runtimeTypes = new Set(['frontend', 'python', 'hybrid'])
+const environmentTypes = new Set(['isolated', 'bundled'])
 const permissionTypes = new Set(['python.execute', 'filesystem.plugin', 'filesystem.data', 'network', 'process', 'environment'])
 const allowedParams = new Set([
   'pitch', 'f0_method', 'index_rate', 'rms_mix', 'uvr_model', 'diffusion_ratio',
@@ -29,6 +30,10 @@ const normalizeFrontend = value => {
   if (typeof value === 'string') return { entry: value }
   return { ...value }
 }
+const normalizePython = (entry, config) => ({ environment: clean(config.vendor) ? 'bundled' : 'isolated', ...config, entry })
+const pythonEnvironment = manifest => clean(manifest.python?.environment) ||
+  (clean(manifest.python?.vendor) ? 'bundled' : 'isolated')
+const hasHostSdkRequirement = content => /^\s*xb[-_]svcb[-_]plugin[-_]sdk(?:\s|[<=>@;]|$)/im.test(content)
 
 export const fields = {
   text: (id, label, options = {}) => ({ id, label, type: 'text', ...options }),
@@ -65,8 +70,8 @@ export function plugin(id, name, version = '1.0.0') {
     author(value) { manifest.author = value; return api },
     frontend(config) { manifest.runtime = 'frontend'; manifest.python = {}; manifest.frontend = normalizeFrontend(config); return api },
     frontendEntry(entry, config = {}) { manifest.frontend = { ...config, entry }; return api },
-    python(entry = 'plugin.py', config = {}) { manifest.runtime = 'python'; manifest.python = { ...config, entry }; api.permission('python.execute'); return api },
-    hybrid(entry = 'plugin.py', config = {}) { manifest.runtime = 'hybrid'; manifest.python = { ...config, entry }; api.permission('python.execute'); return api },
+    python(entry = 'plugin.py', config = {}) { manifest.runtime = 'python'; manifest.python = normalizePython(entry, config); api.permission('python.execute'); return api },
+    hybrid(entry = 'plugin.py', config = {}) { manifest.runtime = 'hybrid'; manifest.python = normalizePython(entry, config); api.permission('python.execute'); return api },
     permission(...values) { for (const value of values.flat()) if (!manifest.permissions.includes(value)) manifest.permissions.push(value); return api },
     page(value, title, configure) {
       manifest.pages.push(typeof value === 'object' ? value : page(value, title, configure))
@@ -114,6 +119,10 @@ export function validateManifest(input) {
       const vendor = clean(manifest.python?.vendor)
       if (vendor && !validRelativePath(vendor)) {
         errors.push('python.vendor 必须是插件目录内的相对目录')
+      }
+      const environment = clean(manifest.python?.environment)
+      if (environment && !environmentTypes.has(environment)) {
+        errors.push('python.environment 只能是 isolated 或 bundled')
       }
       if (!manifest.permissions?.includes('python.execute')) errors.push('Python 插件必须声明 python.execute 权限')
     }
@@ -184,10 +193,16 @@ export async function validatePluginDirectory(directory) {
       if (stat.size > 2 * 1024 * 1024) errors.push('Python 入口超过 2 MB')
     } catch (error) { errors.push(error.message) }
     if (manifest.python.requirements) {
-      try { await ensureFile(source, manifest.python.requirements, 'Python requirements 文件') }
-      catch (error) { errors.push(error.message) }
+      try {
+        const { target, stat } = await ensureFile(source, manifest.python.requirements, 'Python requirements 文件')
+        if (stat.size > 128 * 1024) errors.push('Python requirements 文件超过 128 KB')
+        const content = await readFile(target, 'utf8')
+        if (hasHostSdkRequirement(content)) {
+          errors.push('requirements 中不能包含 xb-svcb-plugin-sdk；运行时 SDK 由宿主提供')
+        }
+      } catch (error) { errors.push(error.message) }
     }
-    if (manifest.python.vendor) {
+    if (pythonEnvironment(manifest) === 'bundled' && manifest.python.vendor) {
       try {
         const vendor = await stat(resolve(source, manifest.python.vendor.replaceAll('\\', '/')))
         if (!vendor.isDirectory()) errors.push(`Python vendor 不是目录：${manifest.python.vendor}`)
@@ -223,8 +238,27 @@ async function zipDirectory(source, output) {
   const archiveOutput = process.platform === 'win32' && requestedOutput.toLowerCase().endsWith('.xbplugin')
     ? `${requestedOutput}.zip`
     : requestedOutput
+  const quotedSource = `'${source.replaceAll("'", "''")}'`
+  const quotedOutput = `'${archiveOutput.replaceAll("'", "''")}'`
+  const script = String.raw`
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$source = [IO.Path]::GetFullPath(${quotedSource}).TrimEnd([char[]]@('\', '/'))
+[IO.File]::Delete(${quotedOutput})
+$archive = [IO.Compression.ZipFile]::Open(${quotedOutput}, [IO.Compression.ZipArchiveMode]::Create)
+try {
+  $prefixLength = $source.Length + 1
+  Get-ChildItem -LiteralPath $source -Recurse -File -Force | ForEach-Object {
+    $entryName = $_.FullName.Substring($prefixLength).Replace('\', '/')
+    [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $_.FullName, $entryName, [IO.Compression.CompressionLevel]::Optimal) | Out-Null
+  }
+} finally {
+  $archive.Dispose()
+}
+`
   const args = process.platform === 'win32'
-    ? ['-NoProfile', '-Command', `Compress-Archive -Path ${JSON.stringify(join(source, '*'))} -DestinationPath ${JSON.stringify(archiveOutput)} -Force`]
+    ? ['-NoProfile', '-Command', script]
     : ['-r', archiveOutput, '.']
   await new Promise((resolvePromise, reject) => {
     const child = spawn(command, args, { cwd: source, stdio: 'inherit', shell: false })
@@ -269,7 +303,7 @@ function hasRequirements(content) {
 }
 
 async function bundlePythonRequirements(source, staging, manifest) {
-  if (!['python', 'hybrid'].includes(manifest.runtime)) return
+  if (!['python', 'hybrid'].includes(manifest.runtime) || pythonEnvironment(manifest) !== 'bundled') return
   let requirements = clean(manifest.python?.requirements)
   if (!requirements) {
     try {
@@ -280,7 +314,7 @@ async function bundlePythonRequirements(source, staging, manifest) {
   const requirementsPath = resolve(source, requirements.replaceAll('\\', '/'))
   const content = await readFile(requirementsPath, 'utf8')
   if (!hasRequirements(content)) return
-  if (/^\s*xb[-_]svcb[-_]plugin[-_]sdk(?:\s|[<=>@;]|$)/im.test(content)) {
+  if (hasHostSdkRequirement(content)) {
     throw new Error('requirements 中不能包含 xb-svcb-plugin-sdk；运行时 SDK 由宿主提供')
   }
   const vendor = clean(manifest.python?.vendor, 'vendor') || 'vendor'
@@ -322,15 +356,33 @@ export async function packPlugin(directory, output = `${resolve(directory)}.xbpl
   const result = await validatePluginDirectory(source)
   if (!result.ok) throw new Error(`插件清单校验失败：\n- ${result.errors.join('\n- ')}`)
   const manifest = result.manifest
+  if (
+    ['python', 'hybrid'].includes(manifest.runtime)
+    && !clean(manifest.python?.environment)
+    && !clean(manifest.python?.vendor)
+  ) {
+    try {
+      if ((await stat(join(source, 'vendor'))).isDirectory()) {
+        manifest.python.environment = 'bundled'
+      }
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
+    }
+  }
   await mkdir(dirname(resolve(output)), { recursive: true })
   const temporary = await mkdtemp(join(tmpdir(), 'xb-plugin-pack-'))
   const staging = join(temporary, 'plugin')
   const ignored = new Set(['node_modules', '.git', '.venv', '__pycache__', '.pytest_cache'])
+  const isolated = ['python', 'hybrid'].includes(manifest.runtime) && pythonEnvironment(manifest) === 'isolated'
+  const vendor = (clean(manifest.python?.vendor, 'vendor') || 'vendor').replaceAll('\\', '/')
   try {
     await cp(source, staging, {
       recursive: true,
       filter: candidate => {
         const name = basename(candidate)
+        const copyPath = candidate.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '')
+        const relative = relativePath(source, copyPath).replaceAll('\\', '/')
+        if (isolated && (relative === vendor || relative.startsWith(`${vendor}/`))) return false
         return !ignored.has(name) && !name.toLowerCase().endsWith('.xbplugin')
       },
     })
