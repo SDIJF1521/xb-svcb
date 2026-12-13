@@ -29,6 +29,13 @@
 | 🪟 **Desktop experience** | Startup animation and main UI share **one window**, theme/locale aware; while the API runs, closing the window only hides it to the tray — exit from the tray to quit |
 | 📦 **Installer reliability** | RVC dependency probes, completed offline wheels, CPU installer fix, plugin Worker/SDK hash checks, and automatic retries for locked ISCC resources |
 
+## 🧩 Addendum (2026-12-11)
+
+- **AI spectrum tool**: The AI editing assistant gains `analyze_spectrum`, returning log-band energy, spectral centroid, high-frequency ratio, and silence detection. Results are cached per source so the assistant can inspect the audio before choosing denoise, EQ, or a re-inference scope.
+- **Clip / track / role re-inference**: Re-inference targets now include the current clip, a whole track, and a specific role. Batch runs skip gaps between clips, silent clips, locked clips, and clips that are too short; leading/trailing silence is trimmed before inference and padded back to the original timeline.
+- **Volume and smart defaults**: Roles and tracks have independent volume controls wired into the project and playback graph. Effect scope and re-inference target now follow the current selection (clip / track / role) instead of always defaulting to the whole track.
+- **Selection and localization**: The re-inference panel stays on its current tab while switching clips or tracks instead of jumping back to Effects. The target selector, scope counts, and status copy now have English / Japanese translations.
+
 ## 📌 Scope
 
 v1.0 starts at commit `4761e79c27137377526033489315d588156db597` ("删除片段的快捷键被焦点残留吞掉导致删除快捷键无效bug修复", 2026-11-28) and includes that commit. Use this range to generate the commit list or audit the diff:

@@ -96,7 +96,7 @@ Python SDK 和 Worker 只使用 Python 标准库。插件前端引用的 JavaScr
 ```powershell
 & .\installer\build.ps1 -Stacks cu126 -RequireAdmin
 & .\installer\build-all-packages.ps1 -ReuseBuildOutputs -RequireAdmin
-& .\installer\build-online-modelscope.ps1 -Repo lkpp233/xb-svcb-bate -Revision v1.0 -RequireAdmin
+& .\installer\build-online-modelscope.ps1 -Repo lkpp233/xb-svcb -Revision v1.0 -RequireAdmin
 ```
 
 提权版本的安装目录仍是 `{localappdata}\Programs\XB-SVCB`（同一账户提权时路径不变），
@@ -240,7 +240,7 @@ v1.0 提供两种引导式在线安装器。GitHub Releases 只公开发布魔�
 
 ### 魔搭社区 ModelScope 版本
 
-`XB-SVCB-Online-Setup-ModelScope.exe` 与备用 OSS 版共用同一份带 SHA-256 的发布清单和五套离线包，但从公开的 ModelScope 模型仓库下载。两个引导程序可同时构建，互不覆盖。当前默认发布源是 [`lkpp233/xb-svcb-bate` 的 `v1.0` 版本文件页](https://www.modelscope.cn/models/lkpp233/xb-svcb-bate/files?version=v1.0)，安装器读取该版本的仓库根目录。把 `online-manifest.ini` 和全部 `XB-SVCB-Setup-*` EXE/BIN 原名上传到该版本根目录，然后运行：
+`XB-SVCB-Online-Setup-ModelScope.exe` 与备用 OSS 版共用同一份带 SHA-256 的发布清单和五套离线包，但从公开的 ModelScope 模型仓库下载。两个引导程序可同时构建，互不覆盖。当前默认发布源是 [`lkpp233/xb-svcb` 的 `v1.0` 版本文件页](https://www.modelscope.cn/models/lkpp233/xb-svcb/files?version=v1.0)，安装器读取该版本的仓库根目录。把 `online-manifest.ini` 和全部 `XB-SVCB-Setup-*` EXE/BIN 原名上传到该版本根目录，然后运行：
 
 ```powershell
 & .\installer\build-online-modelscope.ps1 `
@@ -269,7 +269,7 @@ v1.0 提供两种引导式在线安装器。GitHub Releases 只公开发布魔�
 
 | 开关 | 作用 |
 | --- | --- |
-| `-Repo` | 目标仓库，默认 `lkpp233/xb-svcb-bate` |
+| `-Repo` | 目标仓库，默认 `lkpp233/xb-svcb` |
 | `-Revision` | 要创建的版本标签，默认 `v<应用版本>` |
 | `-ReuseManifest` | 复用 `dist\online-manifest.ini`（只校验，不重新计算哈希） |
 | `-SkipBuild` / `-SkipUpload` / `-SkipTag` | 只做其中几步，便于分步排查 |
