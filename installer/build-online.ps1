@@ -51,7 +51,7 @@ Examples:
   .\installer\build-online.ps1 -ManifestOnly
   .\installer\build-online.ps1 -ReuseManifest -BaseUrl https://downloads.example.com/xb-svcb/1.0
   .\installer\build-online.ps1 -BaseUrl https://downloads.example.com/xb-svcb/1.0
-  .\installer\build-online.ps1 -Source modelscope -ModelScopeRepo lkpp233/xb-svcb-bate
+  .\installer\build-online.ps1 -Source modelscope -ModelScopeRepo lkpp233/xb-svcb
 '@ | Write-Output
   return
 }
