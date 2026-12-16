@@ -161,10 +161,36 @@ def test_installer_rejects_plain_upstream_wheel(tmp_path):
         load("install")._validate_core_compat_wheel(wheel)
 
 
+def expected_probe_checks(root: Path) -> set[str]:
+    expected = {"uvr_onnx", "tensorboard", "tensorboardx"}
+    if (root / "engines/seed-vc/inference.py").is_file():
+        expected.add("seedvc")
+    if (root / "engines/ddsp-svc/main_reflow.py").is_file():
+        expected.add("ddsp")
+    return expected
+
+
 def test_probe_only_overrides_requested_modules_and_blocks_network():
     probe = load("probe_core_compat")
     header = probe.probe_header({"google.protobuf": "test/google"})
     assert "if fullname in SOURCES" in header
     assert "socket.connect" in header
     assert "sys.path.insert" not in header
-    assert set(probe.checks(ROOT)) == {"uvr_onnx", "seedvc", "ddsp", "tensorboard", "tensorboardx"}
+    assert set(probe.checks(ROOT)) == expected_probe_checks(ROOT)
+
+
+def test_probe_checks_skip_optional_engines_when_sources_are_absent(tmp_path: Path):
+    probe = load("probe_core_compat")
+    assert set(probe.checks(tmp_path)) == {"uvr_onnx", "tensorboard", "tensorboardx"}
+
+    (tmp_path / "engines/seed-vc").mkdir(parents=True)
+    (tmp_path / "engines/seed-vc/inference.py").write_text("", encoding="utf-8")
+    assert set(probe.checks(tmp_path)) == {
+        "uvr_onnx", "seedvc", "tensorboard", "tensorboardx",
+    }
+
+    (tmp_path / "engines/ddsp-svc").mkdir(parents=True)
+    (tmp_path / "engines/ddsp-svc/main_reflow.py").write_text("", encoding="utf-8")
+    assert set(probe.checks(tmp_path)) == {
+        "uvr_onnx", "seedvc", "ddsp", "tensorboard", "tensorboardx",
+    }
