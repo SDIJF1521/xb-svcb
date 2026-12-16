@@ -162,6 +162,41 @@ VOCAL_MODELS_DIR = ROOT / "models" / "vocal-enhancement"
 ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 ASSETS_MODELS_DIR = ASSETS_DIR / "models"
 ASSETS_WHEELS_DIR = ASSETS_DIR / "wheels"
+# 可选引擎的 requirements 清单随安装器携带（上游源码随魔搭引擎包下载），
+# 使共享运行环境可以在不放置引擎源码的情况下先构建出来。
+BUNDLED_ENGINE_REQUIREMENTS_DIR = Path(__file__).resolve().parent / "engine-requirements"
+
+
+def engine_payload_present(component: str) -> bool:
+    """是否已经部署了该引擎的源码/权重（而非仅共享运行环境依赖）。"""
+    if component == "svc":
+        return (SOVITS_DIR / "inference" / "infer_tool.py").is_file()
+    if component == "rvc":
+        return (RVC_DIR / "rvc_session.py").is_file() and (
+            RVC_DIR / "infer" / "modules" / "vc" / "pipeline.py"
+        ).is_file()
+    if component == "seedvc":
+        return (SEEDVC_DIR / "inference.py").is_file()
+    if component == "ddsp":
+        return (DDSP_DIR / "main_reflow.py").is_file()
+    return True
+
+
+def engine_requirements_path(component: str) -> Path:
+    """源仓库 requirements；源码未随安装器分发时回退到安装器自带清单。"""
+    if component == "svc":
+        source = SOVITS_DIR / "requirements_win.txt"
+        if not source.is_file():
+            source = SOVITS_DIR / "requirements.txt"
+    elif component == "seedvc":
+        source = SEEDVC_DIR / "requirements.txt"
+    elif component == "ddsp":
+        source = DDSP_DIR / "requirements.txt"
+    else:
+        raise ValueError(f"不支持的引擎依赖清单：{component}")
+    if source.is_file():
+        return source
+    return BUNDLED_ENGINE_REQUIREMENTS_DIR / f"{component}.txt"
 
 # 记录已经解析过的安装根目录。install_shared.py 会在调用组件实现前显式
 # 解析路径；main() 只在尚未解析时补做，避免把测试/调用方选择的目录覆盖回
@@ -756,9 +791,9 @@ def _preflight_consolidated_runtime(uv: str, selected: set[str], gpu_stack: str)
         return
     if not CORE_COMPONENTS.issubset(selected):
         raise RuntimeError("共享环境必须一起验证：--only uvr seedvc ddsp；不允许部分安装后切换路由")
-    sources = (SEEDVC_DIR / "requirements.txt", DDSP_DIR / "requirements.txt")
+    sources = (engine_requirements_path("seedvc"), engine_requirements_path("ddsp"))
     if any(not source.is_file() for source in sources):
-        raise RuntimeError("缺少 SeedVC/DDSP 源码 requirements；先准备源码，预检不会下载或删除引擎目录")
+        raise RuntimeError("缺少 SeedVC/DDSP 依赖清单；请确认安装器携带 install/engine-requirements")
     compatibility = []
     if CORE_COMPAT_WHEEL is not None:
         if gpu_stack not in {"cu126", "cu128"}:
@@ -2598,7 +2633,16 @@ def _venv_pyver(py: Path) -> str | None:
 
 def step_svc(uv: str, gpu_stack: str) -> None:
     hr(f"6/12 推理引擎 so-vits-svc + {SVC_VENV.name}")
-    fetch_sovits()
+    payload_ready = engine_payload_present("svc")
+    if payload_ready:
+        fetch_sovits()
+    else:
+        print(
+            c(
+                "y",
+                "    So-VITS-SVC 引擎文件未安装，仅安装共享运行环境依赖；请在软件内选择 So-VITS-SVC 从魔搭下载引擎文件",
+            )
+        )
 
     use_blackwell = gpu_stack == "cu128"
     use_modern_cuda = gpu_stack in {"cu126", "cu128", ROCM_STACK}
@@ -2622,9 +2666,7 @@ def step_svc(uv: str, gpu_stack: str) -> None:
     # （pkg_resources 属于 setuptools），缺失会导致推理一加载 librosa 就 ModuleNotFoundError。
     # 注意：setuptools 81+ 已移除 pkg_resources，必须钉 <81 才仍带该模块。
     pip("setuptools<81", "wheel")
-    req_win = SOVITS_DIR / "requirements_win.txt"
-    req = SOVITS_DIR / "requirements.txt"
-    req_file = req_win if req_win.exists() else req
+    req_file = engine_requirements_path("svc")
 
     if use_directml:
         _install_directml_runtime(pip)
@@ -2695,9 +2737,9 @@ def step_svc(uv: str, gpu_stack: str) -> None:
             uv,
             component="svc",
             venv=venv,
-            imports=("inference.infer_tool",),
+            imports=("inference.infer_tool",) if payload_ready else (),
             gpu_stack=gpu_stack,
-            cwd=SOVITS_DIR,
+            cwd=SOVITS_DIR if payload_ready else None,
         )
         print(c("g", f"推理环境就绪（{gpu_stack}）"))
         return
@@ -2893,16 +2935,25 @@ def _verify_uvr_directml(py: str) -> None:
 
 def _verify_svc_fcpe_runtime(py: str) -> None:
     """Fail environment setup when FCPE's Python runtime is incomplete."""
+    source_ready = engine_payload_present("svc")
     check = (
         "import einops,local_attention; "
-        "from modules.F0Predictor.fcpe.pcmer import PCmer; "
-        "print('FCPE runtime',einops.__version__,local_attention.__name__,PCmer.__name__)"
+        + (
+            "from modules.F0Predictor.fcpe.pcmer import PCmer; "
+            "print('FCPE runtime',einops.__version__,local_attention.__name__,PCmer.__name__)"
+            if source_ready
+            else "print('FCPE runtime',einops.__version__,local_attention.__name__)"
+        )
     )
     try:
-        run([py, "-c", check], cwd=SOVITS_DIR)
+        run([py, "-c", check], cwd=SOVITS_DIR if source_ready else None)
     except subprocess.CalledProcessError as exc:
+        if source_ready:
+            raise RuntimeError(
+                "So-VITS-SVC FCPE 依赖校验失败：einops/local-attention 或 FCPE 模块无法导入"
+            ) from exc
         raise RuntimeError(
-            "So-VITS-SVC FCPE 依赖校验失败：einops/local-attention 或 FCPE 模块无法导入"
+            "So-VITS-SVC FCPE 依赖校验失败：einops/local-attention 无法导入"
         ) from exc
 
 
@@ -3277,7 +3328,16 @@ def _require_rvc_engine_source() -> None:
 
 def step_rvc(uv: str, gpu_stack: str) -> None:
     hr(f"7/12 RVC 推理环境 {RVC_VENV.name}（官方 infer 栈）")
-    _require_rvc_engine_source()
+    payload_ready = engine_payload_present("rvc")
+    if payload_ready:
+        _require_rvc_engine_source()
+    else:
+        print(
+            c(
+                "y",
+                "    RVC 引擎文件未安装，仅安装共享运行环境依赖；请在软件内选择 RVC 从魔搭下载引擎文件",
+            )
+        )
     use_blackwell = gpu_stack == "cu128"
     use_modern_cuda = gpu_stack in {"cu126", "cu128", ROCM_STACK}
     use_gpu = gpu_stack in {"cu126", "cu128"}
@@ -3309,7 +3369,8 @@ def step_rvc(uv: str, gpu_stack: str) -> None:
             python_version=target_py,
         )
         _verify_rvc_runtime_imports(py)
-        seed_rvc_base_models(venv_python(RVC_VENV))
+        if payload_ready:
+            seed_rvc_base_models(venv_python(RVC_VENV))
         _verify_directml_torch(py, "RVC")
         # Keep DirectML as an independent route. A ROCm/CUDA installation may
         # already own the primary ``rvc`` route, so never overwrite it with
@@ -3328,7 +3389,8 @@ def step_rvc(uv: str, gpu_stack: str) -> None:
         pip(*_modern_torch_specs(gpu_stack), index=_modern_torch_index(gpu_stack))
         pip(*RVC_INFERENCE_DEPS)
         _verify_rvc_runtime_imports(py)
-        seed_rvc_base_models(venv_python(RVC_VENV))
+        if payload_ready:
+            seed_rvc_base_models(venv_python(RVC_VENV))
         # 兜底：fairseq 可能把 CUDA torch 换成同号 CPU 版 → 强制校正回当前栈
         _reaffirm_modern_torch(
             uv,
@@ -3366,7 +3428,8 @@ def step_rvc(uv: str, gpu_stack: str) -> None:
             python_version=target_py,
         )
     _verify_rvc_runtime_imports(py)
-    seed_rvc_base_models(venv_python(RVC_VENV))
+    if payload_ready:
+        seed_rvc_base_models(venv_python(RVC_VENV))
     print(c("g", "RVC 推理环境就绪"))
 
 
@@ -3409,7 +3472,9 @@ DEEPFILTER_CHECKPOINT_MIN_BYTES = 8 * 1024 * 1024
 
 def step_seedvc(uv: str, gpu_stack: str) -> None:
     hr("8/12 SeedVC 推理环境 engines/seed-vc + .venv-seedvc")
-    fetch_seedvc()
+    payload_ready = engine_payload_present("seedvc")
+    if payload_ready:
+        fetch_seedvc()
 
     use_blackwell = gpu_stack == "cu128"
     use_modern_cuda = gpu_stack in {"cu126", "cu128", ROCM_STACK}
@@ -3445,15 +3510,23 @@ def step_seedvc(uv: str, gpu_stack: str) -> None:
         torch_index=torch_index,
     )
 
-    req = SEEDVC_DIR / "requirements.txt"
-    if req.exists():
+    req = engine_requirements_path("seedvc")
+    if req.is_file():
         filtered = _filter_requirements(req, extra_deny=SEEDVC_REQ_DENY,
                                         overrides=_core_requirement_overrides("seedvc"))
         pip("-r", str(filtered))
     else:
         print(c("r", "    未找到 SeedVC requirements.txt，跳过依赖安装（请检查仓库）"))
 
-    seed_seedvc_base_models(venv_python(venv))
+    if payload_ready:
+        seed_seedvc_base_models(venv_python(venv))
+    else:
+        print(
+            c(
+                "y",
+                "    SeedVC 引擎文件未安装，仅安装共享运行环境依赖；请在软件内选择 SeedVC 从魔搭下载引擎文件",
+            )
+        )
 
     if use_directml:
         _reaffirm_directml_runtime(
@@ -3501,7 +3574,7 @@ def _install_ddsp_legacy_runtime(uv: str, gpu_stack: str) -> None:
     index = _modern_torch_index(stack) if modern else TORCH_CPU_INDEX
     pip(*specs, index=index)
     requirements = _filter_requirements(
-        DDSP_DIR / "requirements.txt", extra_deny=DDSP_REQ_DENY,
+        engine_requirements_path("ddsp"), extra_deny=DDSP_REQ_DENY,
         overrides={**PYTHON312_REQ_OVERRIDES, **DDSP_REQ_OVERRIDES},
         output=ROOT / ".tmp" / "ddsp-legacy-requirements.txt",
     )
@@ -3509,14 +3582,17 @@ def _install_ddsp_legacy_runtime(uv: str, gpu_stack: str) -> None:
     if modern:
         _reaffirm_modern_torch(uv, py, component="ddsp-legacy", python_version=PYTHON_FOR_ENGINES, gpu_stack=stack)
     run(uv_cmd(uv, "pip", "check", "--python", py))
-    for folder in ("legacy", "6.2"):
-        modules = "ddsp.vocoder,reflow.vocoder" + (",diffusion.vocoder" if folder == "legacy" else "")
-        run([py, "-c", f"import sys; sys.path.insert(0,sys.argv[1]); import {modules}; print('DDSP {folder} imports OK')", str(DDSP_DIR / folder)])
+    if engine_payload_present("ddsp"):
+        for folder in ("legacy", "6.2"):
+            modules = "ddsp.vocoder,reflow.vocoder" + (",diffusion.vocoder" if folder == "legacy" else "")
+            run([py, "-c", f"import sys; sys.path.insert(0,sys.argv[1]); import {modules}; print('DDSP {folder} imports OK')", str(DDSP_DIR / folder)])
 
 
 def step_ddsp(uv: str, gpu_stack: str) -> None:
     hr("9/12 DDSP-SVC 推理环境 engines/ddsp-svc + .venv-ddsp")
-    fetch_ddsp()
+    payload_ready = engine_payload_present("ddsp")
+    if payload_ready:
+        fetch_ddsp()
 
     use_blackwell = gpu_stack == "cu128"
     use_modern_cuda = gpu_stack in {"cu126", "cu128", ROCM_STACK}
@@ -3554,8 +3630,8 @@ def step_ddsp(uv: str, gpu_stack: str) -> None:
         torch_index=torch_index,
     )
 
-    requirements = DDSP_DIR / "requirements.txt"
-    if requirements.exists():
+    requirements = engine_requirements_path("ddsp")
+    if requirements.is_file():
         filtered = _filter_requirements(
             requirements,
             extra_deny=DDSP_REQ_DENY | (DIRECTML_EXTRA_DENY if use_directml else set()),
@@ -3564,7 +3640,15 @@ def step_ddsp(uv: str, gpu_stack: str) -> None:
         pip("-r", str(filtered))
     else:
         raise RuntimeError("未找到 DDSP-SVC requirements.txt")
-    seed_ddsp_base_models()
+    if payload_ready:
+        seed_ddsp_base_models()
+    else:
+        print(
+            c(
+                "y",
+                "    DDSP-SVC 引擎文件未安装，仅安装共享运行环境依赖；请在软件内选择 DDSP-SVC 从魔搭下载引擎文件",
+            )
+        )
 
     if use_directml:
         _reaffirm_directml_runtime(
@@ -3776,55 +3860,58 @@ def step_hub(uv: str, gpu_stack: str) -> None:
 
 def step_models(uv: str) -> None:
     hr("12/12 底模 + UVR 模型（自带优先，缺失才联网下载）")
-    PRETRAIN_DIR.mkdir(parents=True, exist_ok=True)
     if ASSETS_MODELS_DIR.exists():
         print(c("g", f"  检测到自带模型目录：{ASSETS_MODELS_DIR}"))
     else:
         print(c("y", "  未发现自带模型目录，全部走联网下载"))
 
-    # 1) ContentVec —— so-vits-svc 4.1 默认语音编码器（vec768l12）所需的真正模型
-    print(c("b", "  · ContentVec (checkpoint_best_legacy_500.pt)"))
-    cv_dest = PRETRAIN_DIR / "checkpoint_best_legacy_500.pt"
-    if not copy_bundled("pretrain/checkpoint_best_legacy_500.pt", cv_dest):
-        download(hf_urls(HF_PATH_CONTENTVEC), cv_dest)
+    if engine_payload_present("svc"):
+        PRETRAIN_DIR.mkdir(parents=True, exist_ok=True)
+        # 1) ContentVec —— so-vits-svc 4.1 默认语音编码器（vec768l12）所需的真正模型
+        print(c("b", "  · ContentVec (checkpoint_best_legacy_500.pt)"))
+        cv_dest = PRETRAIN_DIR / "checkpoint_best_legacy_500.pt"
+        if not copy_bundled("pretrain/checkpoint_best_legacy_500.pt", cv_dest):
+            download(hf_urls(HF_PATH_CONTENTVEC), cv_dest)
 
-    # 2) NSF-HiFiGAN（pretrain/nsf_hifigan 目录）
-    print(c("b", "  · NSF-HiFiGAN"))
-    nsf_dest = PRETRAIN_DIR / "nsf_hifigan"
-    if not (nsf_dest / "model").exists():
-        if not copy_bundled("pretrain/nsf_hifigan", nsf_dest):
-            with tempfile.TemporaryDirectory() as td:
-                zp = Path(td) / "nsf_hifigan.zip"
-                download(gh_urls(NSF_HIFIGAN_GH), zp)
-                extract_zip(zp, PRETRAIN_DIR)  # 压缩包内含 nsf_hifigan/ 目录
-            if not nsf_dest.exists():
-                print(c("r", "    解压后未见 nsf_hifigan 目录，请手动检查"))
+        # 2) NSF-HiFiGAN（pretrain/nsf_hifigan 目录）
+        print(c("b", "  · NSF-HiFiGAN"))
+        nsf_dest = PRETRAIN_DIR / "nsf_hifigan"
+        if not (nsf_dest / "model").exists():
+            if not copy_bundled("pretrain/nsf_hifigan", nsf_dest):
+                with tempfile.TemporaryDirectory() as td:
+                    zp = Path(td) / "nsf_hifigan.zip"
+                    download(gh_urls(NSF_HIFIGAN_GH), zp)
+                    extract_zip(zp, PRETRAIN_DIR)  # 压缩包内含 nsf_hifigan/ 目录
+                if not nsf_dest.exists():
+                    print(c("r", "    解压后未见 nsf_hifigan 目录，请手动检查"))
+        else:
+            print(c("g", "    已存在，跳过"))
+
+        # 3) RMVPE（F0 预测器）
+        print(c("b", "  · RMVPE"))
+        rmvpe_dest = PRETRAIN_DIR / "rmvpe.pt"
+        if not rmvpe_dest.exists():
+            if not copy_bundled("pretrain/rmvpe.pt", rmvpe_dest):
+                with tempfile.TemporaryDirectory() as td:
+                    zp = Path(td) / "rmvpe.zip"
+                    download(gh_urls(RMVPE_GH), zp)
+                    extract_zip(zp, Path(td))
+                    found = next(Path(td).rglob("model.pt"), None) or next(
+                        Path(td).rglob("rmvpe.pt"), None
+                    )
+                    if found:
+                        shutil.copyfile(found, rmvpe_dest)
+                    else:
+                        print(c("r", "    解压后未找到 model.pt，请手动放置 rmvpe.pt"))
+        else:
+            print(c("g", "    已存在，跳过"))
+
+        # 3b) FCPE：高音域素材自动切换，发布安装包必须离线携带。
+        print(c("b", "  · FCPE（高音域自适应）"))
+        if not copy_bundled("pretrain/fcpe.pt", PRETRAIN_DIR / "fcpe.pt"):
+            raise RuntimeError("安装包缺少高音域 FCPE 模型：assets/models/pretrain/fcpe.pt")
     else:
-        print(c("g", "    已存在，跳过"))
-
-    # 3) RMVPE（F0 预测器）
-    print(c("b", "  · RMVPE"))
-    rmvpe_dest = PRETRAIN_DIR / "rmvpe.pt"
-    if not rmvpe_dest.exists():
-        if not copy_bundled("pretrain/rmvpe.pt", rmvpe_dest):
-            with tempfile.TemporaryDirectory() as td:
-                zp = Path(td) / "rmvpe.zip"
-                download(gh_urls(RMVPE_GH), zp)
-                extract_zip(zp, Path(td))
-                found = next(Path(td).rglob("model.pt"), None) or next(
-                    Path(td).rglob("rmvpe.pt"), None
-                )
-                if found:
-                    shutil.copyfile(found, rmvpe_dest)
-                else:
-                    print(c("r", "    解压后未找到 model.pt，请手动放置 rmvpe.pt"))
-    else:
-        print(c("g", "    已存在，跳过"))
-
-    # 3b) FCPE：高音域素材自动切换，发布安装包必须离线携带。
-    print(c("b", "  · FCPE（高音域自适应）"))
-    if not copy_bundled("pretrain/fcpe.pt", PRETRAIN_DIR / "fcpe.pt"):
-        raise RuntimeError("安装包缺少高音域 FCPE 模型：assets/models/pretrain/fcpe.pt")
+        print(c("y", "  So-VITS-SVC 引擎文件未安装，跳过 SVC 底模预置（UVR 模型仍会准备）"))
 
     # 4) UVR 分离模型：自带优先，缺失再用 audio-separator 联网下载
     print(c("b", "  · UVR 分离模型（5_HP-Karaoke / DeEcho-DeReverb）"))
@@ -4065,6 +4152,32 @@ def main() -> int:
     if detected_stack == "cu128" and not args.cu128:
         print("（检测到 NVIDIA 显卡，自动使用统一 cu128 栈）")
     _configure_runtime_layout(consolidated=args.consolidated, gpu_stack=detected_stack)
+    if not args.only:
+        # 默认安装只把 svc 作为完整歌声引擎；rvc/seedvc/ddsp 的源码与权重
+        # 由魔搭引擎仓库按需下载。共享布局仍会为同组组件构建运行环境，
+        # 而隔离布局只在本地已经存在引擎文件时才把对应环境纳入默认修复。
+        conversion_present = {
+            name
+            for name in ("svc", "rvc", "seedvc", "ddsp")
+            if engine_payload_present(name)
+        }
+        if CONSOLIDATED_RUNTIME:
+            excluded: set[str] = set()
+        elif ROCM_SHARED_RUNTIME:
+            # SVC/RVC/Vocal must stay together for the shared layout; the SVC
+            # step becomes environment-only when its payload was removed.
+            excluded = {"seedvc", "ddsp"} - conversion_present
+        else:
+            # On isolated CPU/DirectML layouts a conversion engine whose
+            # payload was removed by Engine Manager should not be resurrected
+            # by a repair run.
+            excluded = {"svc", "rvc", "seedvc", "ddsp"} - conversion_present
+        selected = [
+            component
+            for component in ORDER
+            if component not in excluded
+            and not getattr(args, f"skip_{component}")
+        ]
     if ROCM_SHARED_RUNTIME and SVC_COMPONENTS.intersection(selected) and not SVC_COMPONENTS.issubset(selected):
         print(c("r", "ROCm 共享环境需要一起安装 svc、rvc、vocal；请使用 --only svc rvc vocal"))
         return 2

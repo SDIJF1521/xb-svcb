@@ -16,6 +16,10 @@ if not defined PYTHONUTF8 set "PYTHONUTF8=1"
 if not defined PYTHONIOENCODING set "PYTHONIOENCODING=utf-8"
 
 if exist "%~dp0installer_env.cmd" call "%~dp0installer_env.cmd"
+rem Engine Manager can point the installer at a verified per-stack wheelhouse
+rem downloaded from the ModelScope engine repository. Keep it ahead of the
+rem installer's default assets\wheels path.
+if defined XB_ENGINE_WHEELHOUSE if exist "%XB_ENGINE_WHEELHOUSE%\wheelhouse.json" set "XB_WHEELHOUSE=%XB_ENGINE_WHEELHOUSE%"
 if not defined XB_HF_MIRROR set "XB_HF_MIRROR=https://hf-mirror.com"
 if not defined HF_ENDPOINT set "HF_ENDPOINT=%XB_HF_MIRROR%"
 if not defined HUGGINGFACE_HUB_ENDPOINT set "HUGGINGFACE_HUB_ENDPOINT=%XB_HF_MIRROR%"
@@ -86,6 +90,7 @@ rem --root pins all deps to THIS install folder.
 set "XB_RUNTIME_INSTALLER=install\install.py"
 set "XB_RUNTIME_STACK_ARG="
 if /I "%XB_RUNTIME_LAYOUT%"=="shared" set "XB_RUNTIME_INSTALLER=install\install_shared.py"
+if /I "%XB_GPU_STACK%"=="cpu" set "XB_RUNTIME_STACK_ARG=--cpu"
 if /I "%XB_GPU_STACK%"=="cu126" set "XB_RUNTIME_STACK_ARG=--cu126"
 if /I "%XB_GPU_STACK%"=="cu128" set "XB_RUNTIME_STACK_ARG=--cu128"
 if /I "%XB_GPU_STACK%"=="rocm10" set "XB_RUNTIME_STACK_ARG=--rocm10"

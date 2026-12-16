@@ -6,6 +6,7 @@ from .ai_editor_service import AiEditorService
 from .conversion_service import ConversionService
 from .data_maintenance_service import DataMaintenanceService
 from .editor_render_service import EditorRenderService
+from .engine_manager_service import EngineManagerService
 from .media_service import MediaService
 from .model_hub_service import ModelHubService
 from .model_service import ModelService
@@ -25,6 +26,7 @@ __all__ = [
     "ConversionService",
     "DataMaintenanceService",
     "EditorRenderService",
+    "EngineManagerService",
     "MediaService",
     "ModelHubService",
     "ModelService",

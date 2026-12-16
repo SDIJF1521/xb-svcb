@@ -250,7 +250,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import { Search, Bell, HomeFilled, Microphone, FolderOpened, Files, Picture, Close, Right, Download, Loading, Scissor, ArrowDown, Connection, Grid, MagicStick, Shop } from '@element-plus/icons-vue'
+import { Search, Bell, HomeFilled, Microphone, FolderOpened, Files, Picture, Close, Right, Download, Loading, Scissor, ArrowDown, Connection, Grid, MagicStick, Shop, Cpu } from '@element-plus/icons-vue'
 import ThemeSwitcher from '@/components/theme/ThemeSwitcher.vue'
 import LocaleSwitcher from '@/components/layout/LocaleSwitcher.vue'
 import { translateUiText, useI18n } from '@/i18n'
@@ -283,6 +283,7 @@ const libraryNavItems = computed(() => [
   { label: t('nav.works'), desc: t('nav.worksDesc'), to: '/works', icon: Files },
   { label: t('nav.api'), desc: t('nav.apiDesc'), to: '/api', icon: Connection },
   { label: t('nav.plugins'), desc: t('nav.pluginsDesc'), to: '/plugins', icon: Grid },
+  { label: t('nav.engines'), desc: t('nav.enginesDesc'), to: '/engines', icon: Cpu },
 ])
 
 const libraryActive = computed(() =>

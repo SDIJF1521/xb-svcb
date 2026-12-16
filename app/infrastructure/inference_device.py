@@ -1037,7 +1037,9 @@ def probe_python_environment(python: Optional[Path]) -> dict[str, Any]:
     return payload
 
 
-def inference_device_capabilities() -> dict[str, Any]:
+def inference_device_capabilities(
+    only: Optional[list[str] | tuple[str, ...] | set[str]] = None,
+) -> dict[str, Any]:
     import config
 
     _configure_persistent_probe_cache(config.DATA_DIR / "inference_devices.json")
@@ -1049,12 +1051,24 @@ def inference_device_capabilities() -> dict[str, Any]:
         "seed-vc": config.SEEDVC_PYTHON,
         "ddsp-svc": config.DDSP_PYTHON,
     }
-    with ThreadPoolExecutor(max_workers=len(environments)) as pool:
-        futures = {
-            framework: pool.submit(probe_python_environment, python)
+    # 只探测用户选中的引擎：未选中的环境可能已被卸载（或只是闲置），
+    # 探测它会拖慢首页状态并产生误导性的降级提示。
+    if only is not None:
+        allowed = {str(item) for item in only}
+        environments = {
+            framework: python
             for framework, python in environments.items()
+            if framework in allowed
         }
-        frameworks = {framework: future.result() for framework, future in futures.items()}
+    if environments:
+        with ThreadPoolExecutor(max_workers=len(environments)) as pool:
+            futures = {
+                framework: pool.submit(probe_python_environment, python)
+                for framework, python in environments.items()
+            }
+            frameworks = {framework: future.result() for framework, future in futures.items()}
+    else:
+        frameworks = {}
 
     # RVC may have both a ROCm/CUDA interpreter and an independent
     # torch-directml interpreter. Merge the optional route into the RVC
@@ -1062,7 +1076,7 @@ def inference_device_capabilities() -> dict[str, Any]:
     # than probing only whichever runtime is listed under ``rvc``.
     directml_rvc_python = getattr(config, "RVC_DIRECTML_PYTHON", None)
     primary_rvc_python = environments.get("rvc")
-    if directml_rvc_python and directml_rvc_python != primary_rvc_python:
+    if "rvc" in environments and directml_rvc_python and directml_rvc_python != primary_rvc_python:
         directml_rvc = probe_python_environment(directml_rvc_python)
         rvc_runtime = dict(frameworks.get("rvc") or {})
         merged_backends = list(rvc_runtime.get("backends") or [])
@@ -1091,12 +1105,17 @@ def inference_device_capabilities() -> dict[str, Any]:
         frameworks["rvc"] = rvc_runtime
 
     # PyMSS accepts HIP through torch.cuda, but cannot use DirectML tensors.
-    pymss_runtime = dict(frameworks["pymss"])
-    pymss_runtime["backends"] = [b for b in pymss_runtime.get("backends", []) if b != "directml"]
-    pymss_runtime["devices"] = [d for d in pymss_runtime.get("devices", []) if d.get("backend") != "directml"]
-    if pymss_runtime.get("preferred") == "directml":
-        pymss_runtime["preferred"] = "cpu"
-    frameworks["pymss"] = pymss_runtime
+    pymss_runtime = dict(frameworks.get("pymss") or {})
+    if pymss_runtime:
+        pymss_runtime["backends"] = [
+            b for b in pymss_runtime.get("backends", []) if b != "directml"
+        ]
+        pymss_runtime["devices"] = [
+            d for d in pymss_runtime.get("devices", []) if d.get("backend") != "directml"
+        ]
+        if pymss_runtime.get("preferred") == "directml":
+            pymss_runtime["preferred"] = "cpu"
+        frameworks["pymss"] = pymss_runtime
 
     # An explicit DirectML selection opts into DDSP's unvalidated path. Keep
     # automatic selection on CPU even when its environment has a DML adapter.

@@ -465,6 +465,12 @@ def test_cuda_installer_repairs_keep_the_shared_runtime_layout() -> None:
     assert "%XB_RUNTIME_STACK_ARG% %*" in setup_env
 
 
+def test_setup_env_preserves_every_recorded_hardware_stack() -> None:
+    setup_env = (ROOT / "setup_env.bat").read_text(encoding="utf-8")
+    for flag in ("--cpu", "--cu126", "--cu128", "--rocm10", "--directml"):
+        assert f'set "XB_RUNTIME_STACK_ARG={flag}"' in setup_env
+
+
 def test_default_single_package_build_is_cuda128_shared() -> None:
     build = (ROOT / "installer" / "build.ps1").read_text(encoding="utf-8")
     inno = INSTALLER_SCRIPT.read_text(encoding="utf-8")
@@ -789,6 +795,9 @@ def test_web_step_launches_the_resolved_npm_shim(tmp_path: Path, monkeypatch) ->
 
 def test_directml_default_install_includes_pymss(tmp_path: Path, monkeypatch) -> None:
     installer = _load_install_module()
+    svc = tmp_path / "engines" / "so-vits-svc" / "inference"
+    svc.mkdir(parents=True)
+    (svc / "infer_tool.py").write_text("", encoding="utf-8")
     events = []
     monkeypatch.setattr(installer.sys, "argv", ["install.py", "--root", str(tmp_path), "--directml"])
     monkeypatch.setattr(installer, "ensure_uv", lambda: "uv")
@@ -799,7 +808,49 @@ def test_directml_default_install_includes_pymss(tmp_path: Path, monkeypatch) ->
     )
 
     assert installer.main() == 0
-    assert events == installer.ORDER
+    assert "pymss" in events
+    # rvc/seedvc/ddsp payloads live in ModelScope and are only installed on
+    # isolated layouts when their engine files are already present.
+    assert events == [name for name in installer.ORDER if name not in {"rvc", "seedvc", "ddsp"}]
+
+
+def test_isolated_default_install_includes_engine_only_when_payload_present(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    installer = _load_install_module()
+    rvc = tmp_path / "engines" / "rvc"
+    (rvc / "infer" / "modules" / "vc").mkdir(parents=True)
+    (rvc / "rvc_session.py").write_text("", encoding="utf-8")
+    (rvc / "infer" / "modules" / "vc" / "pipeline.py").write_text("", encoding="utf-8")
+    events = []
+    monkeypatch.setattr(installer.sys, "argv", ["install.py", "--root", str(tmp_path), "--cpu"])
+    monkeypatch.setattr(installer, "ensure_uv", lambda: "uv")
+    monkeypatch.setattr(
+        installer, "STEPS",
+        {name: (lambda _uv, _stack, step=name: events.append(step)) for name in installer.ORDER},
+    )
+
+    assert installer.main() == 0
+    assert "rvc" in events
+    assert "svc" not in events
+    assert "seedvc" not in events
+    assert "ddsp" not in events
+
+
+def test_optional_engine_requirements_fall_back_when_sources_are_absent(
+    tmp_path: Path,
+) -> None:
+    installer = _load_install_module()
+    installer._derive_paths(tmp_path)
+
+    assert installer.engine_payload_present("svc") is False
+    assert installer.engine_payload_present("rvc") is False
+    assert installer.engine_payload_present("seedvc") is False
+    assert installer.engine_payload_present("ddsp") is False
+    for component in ("svc", "seedvc", "ddsp"):
+        path = installer.engine_requirements_path(component)
+        assert path == installer.BUNDLED_ENGINE_REQUIREMENTS_DIR / f"{component}.txt"
+        assert path.is_file()
 
 
 def test_directml_explicit_pymss_install_is_allowed(tmp_path: Path, monkeypatch) -> None:
@@ -1125,6 +1176,45 @@ def test_fetch_sovits_preserves_pretrain_when_source_is_missing(tmp_path: Path, 
 
     assert model.read_bytes() == b"model"
     assert (installer.SOVITS_DIR / "inference" / "infer_tool.py").is_file()
+
+
+def test_svc_fcpe_verification_skips_project_module_when_payload_is_absent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    installer = _load_install_module()
+    monkeypatch.setattr(installer, "engine_payload_present", lambda _component: False)
+    calls: list[tuple[list[str], object]] = []
+
+    def fake_run(command, cwd=None, env=None):
+        calls.append((list(command), cwd))
+
+    monkeypatch.setattr(installer, "run", fake_run)
+    installer._verify_svc_fcpe_runtime("py")
+
+    assert calls
+    assert "modules.F0Predictor" not in calls[0][0][-1]
+    assert calls[0][1] is None
+
+
+def test_models_step_skips_svc_base_weights_when_svc_payload_is_absent(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    installer = _load_install_module()
+    installer._derive_paths(tmp_path)
+    monkeypatch.setattr(installer, "engine_payload_present", lambda _component: False)
+    monkeypatch.setattr(installer, "copy_bundled", lambda _rel, _dest: True)
+    monkeypatch.setattr(
+        installer, "download",
+        lambda *_args, **_kwargs: pytest.fail("unexpected SVC/UVR download"),
+    )
+    monkeypatch.setattr(
+        installer, "run",
+        lambda *_args, **_kwargs: pytest.fail("unexpected UVR model command"),
+    )
+
+    installer.step_models("uv")
+
+    assert not installer.PRETRAIN_DIR.exists()
 
 
 def test_consolidated_runtime_selects_py312_uvr_as_candidate(tmp_path: Path, monkeypatch) -> None:

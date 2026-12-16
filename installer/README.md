@@ -14,7 +14,7 @@
 | `XB-SVCB-Setup-CUDA126` | 两层共享环境 | Torch 2.7.1 + cu126 |
 | `XB-SVCB-Setup-CUDA128` | 两层共享环境 | Torch 2.7.1 + cu128 |
 
-CUDA 是默认发布路径：不传 `-Stacks` 时，`build.ps1` 构建 CUDA128 共享运行时安装包。CPU 和 DirectML 保留隔离布局；ROCm 10 的 SVC/RVC/Vocal 共用 `runtimes/svc-rocm10`，其余组件隔离。五套包都包含同一应用、引擎源码、模型、内置 Python 3.12、内置 MinGit、FFmpeg 和 JUCE Host，但只携带目标硬件栈需要的 wheels。DirectML 包额外携带 PyMSS 与 DDSP legacy 所需的 CPU wheels：PyMSS 2.0.x 需要 Torch 2.7.1，不能与固定 Torch 2.4.1 的 `torch-directml` 混装，因此在独立 `.venv-pymss` 中使用 CPU 推理。DDSP 自动设备同样走 CPU；用户显式选择 DirectML 才尝试 6.3 模型的实验推理，输出可能存在静默数值失真，需要试听确认。
+CUDA 是默认发布路径：不传 `-Stacks` 时，`build.ps1` 构建 CUDA128 共享运行时安装包。CPU 和 DirectML 保留隔离布局；ROCm 10 的 SVC/RVC/Vocal 共用 `runtimes/svc-rocm10`，其余组件隔离。五套包都包含同一应用、**SVC 引擎源码与共享底模**、内置 Python 3.12、内置 MinGit、FFmpeg 和 JUCE Host，但只携带目标硬件栈需要的 wheels。RVC / SeedVC / DDSP-SVC 的源码、权重及离线依赖由魔搭引擎仓库 `lkpp233/xb_svcb_engine` 按需提供；共享布局下为它们构建的 Python 运行环境仍随安装包安装。DirectML 包额外携带 PyMSS 与 DDSP legacy 所需的 CPU wheels：PyMSS 2.0.x 需要 Torch 2.7.1，不能与固定 Torch 2.4.1 的 `torch-directml` 混装，因此在独立 `.venv-pymss` 中使用 CPU 推理。DDSP 自动设备同样走 CPU；用户显式选择 DirectML 才尝试 6.3 模型的实验推理，输出可能存在静默数值失真，需要试听确认。
 
 CUDA 共享布局：
 
@@ -82,6 +82,20 @@ Python SDK 和 Worker 只使用 Python 标准库。插件前端引用的 JavaScr
 ```powershell
 & .\installer\build.ps1 -Stacks cu128 -Git C:\path\to\MinGit
 ```
+
+### 可选引擎包（魔搭）
+
+安装包默认只携带 `svc` 的完整引擎文件（首次/覆盖安装）。四个歌声转换引擎（`svc`、`rvc`、`seedvc`、`ddsp`）的源码/权重，以及共享运行环境所需的各硬件栈离线 wheelhouse，使用独立脚本构建，用于取消选择后重新下载。引擎管理页只管理这四个歌声转换引擎；UVR、PyMSS 与 AI 歌声增强仍按安装包原有方式保留，并可能继续占用共享环境。
+
+```powershell
+# 构建引擎包与五套硬件栈 wheelhouse（需要 assets/wheels 已准备）
+python .\installer\build_engine_packages.py --output .tmp\engine-packages
+
+# 构建后上传到魔搭（令牌可通过 MODELSCOPE_API_TOKEN 提供；使用带 modelscope SDK 的解释器）
+.\.venv-hub\Scripts\python.exe .\installer\build_engine_packages.py --output .tmp\engine-packages --upload --token <令牌>
+```
+
+只上传指定引擎或跳过 wheelhouse 时使用 `--components rvc seedvc ddsp`、`--no-wheels`。脚本输出的 `xb-svcb-engine.json` 是应用读取的清单；应用在共享运行环境缺失时会下载当前硬件栈 wheelhouse 并重新配置。仓库目前为空时，应用选中缺失的转换引擎（包括取消后重新选中 SVC）会明确提示缺少清单或引擎包。
 
 ### 受限环境：启动即提权（`-RequireAdmin`）
 

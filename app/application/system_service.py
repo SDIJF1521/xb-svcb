@@ -5,10 +5,15 @@ from __future__ import annotations
 from typing import Any
 
 import config
+from domain.engines import (
+    ENGINE_COMPONENT_IDS,
+    conversion_frameworks_selected,
+    selected_component_ids,
+)
 from .adapters import device_capabilities as inference_device_capabilities
 from .adapters import engine_asset_status
 from .adapters import runtime_device_label
-from .ports import FfmpegGateway, SeparationGateway, ToolAdapter
+from .ports import FfmpegGateway, SeparationGateway, SettingsRepository, ToolAdapter
 
 
 class SystemService:
@@ -22,6 +27,7 @@ class SystemService:
         ddsp: ToolAdapter | None = None,
         vocal_enhancement: ToolAdapter | None = None,
         pymss: SeparationGateway | None = None,
+        settings: SettingsRepository | None = None,
     ) -> None:
         self._ffmpeg = ffmpeg
         self._uvr = uvr
@@ -31,9 +37,32 @@ class SystemService:
         self._ddsp = ddsp
         self._vocal_enhancement = vocal_enhancement
         self._pymss = pymss
+        self._settings = settings
+
+    def _selected_components(self) -> tuple[str, ...]:
+        if self._settings is None:
+            return ENGINE_COMPONENT_IDS
+        return selected_component_ids(self._settings)
+
+    @staticmethod
+    def _framework_probe_list(selected: tuple[str, ...]) -> list[str]:
+        frameworks = conversion_frameworks_selected(selected)
+        # UVR/PyMSS and vocal enhancement are not part of Engine Manager. They
+        # keep the installer's original installation and detection behaviour.
+        # Vocal has no separate device probe (it shares the SVC stack on shared
+        # layouts).
+        for framework in ("uvr", "pymss"):
+            if framework not in frameworks:
+                frameworks.append(framework)
+        return frameworks
 
     def status(self) -> dict[str, Any]:
-        inference_devices = inference_device_capabilities()
+        selected = self._selected_components()
+        selected_set = set(selected)
+        # 首页只探测用户选中的歌声转换引擎；UVR/PyMSS 仍按原方式始终检测。
+        inference_devices = inference_device_capabilities(
+            self._framework_probe_list(selected)
+        )
         frameworks = inference_devices.get("frameworks", {})
 
         def runtime_status(
@@ -51,7 +80,7 @@ class SystemService:
             return False, missing_status
 
         uvr_available = bool(self._uvr.available)
-        svc_available = bool(self._svc.available)
+        svc_available = bool(self._svc.available) if "svc" in selected_set else False
         uvr_ok, uvr_status = runtime_status(
             "uvr", uvr_available, self._uvr.status() or "未安装"
         )
@@ -65,7 +94,21 @@ class SystemService:
                 return {"ok": False, "engine": engine, "assets": [], "required": 0, "ready": 0}
 
         uvr_assets = bundled_assets("uvr")
+        # ffmpeg 是基础工具，始终检测并展示。
         tools = [
+            {
+                "key": "ffmpeg",
+                "name": "ffmpeg",
+                "desc": "音频转码 / 重采样 / 剪辑，统一格式与采样率",
+                "version": self._ffmpeg.version() or "未安装",
+                "status": "已就绪" if self._ffmpeg.available else "未安装",
+                "ok": bool(self._ffmpeg.available),
+                "required": True,
+                "role": "core",
+            },
+        ]
+        tools.insert(
+            0,
             {
                 "key": "uvr",
                 "name": "Ultimate Vocal Remover",
@@ -78,27 +121,20 @@ class SystemService:
                 "model_status": "已就绪" if uvr_assets["ok"] else "自带模型不完整",
                 "model_assets": uvr_assets,
             },
-            {
-                "key": "ffmpeg",
-                "name": "ffmpeg",
-                "desc": "音频转码 / 重采样 / 剪辑，统一格式与采样率",
-                "version": self._ffmpeg.version() or "未安装",
-                "status": "已就绪" if self._ffmpeg.available else "未安装",
-                "ok": bool(self._ffmpeg.available),
-                "required": True,
-                "role": "core",
-            },
-            {
-                "key": "svc",
-                "name": "So-VITS-SVC 推理引擎",
-                "desc": "加载用户 So-VITS-SVC 模型进行歌声转换推理",
-                "version": self._svc.version() or "未安装",
-                "status": svc_status,
-                "ok": svc_ok,
-                "required": False,
-                "role": "engine",
-            },
-        ]
+        )
+        if "svc" in selected_set:
+            tools.append(
+                {
+                    "key": "svc",
+                    "name": "So-VITS-SVC 推理引擎",
+                    "desc": "加载用户 So-VITS-SVC 模型进行歌声转换推理",
+                    "version": self._svc.version() or "未安装",
+                    "status": svc_status,
+                    "ok": svc_ok,
+                    "required": False,
+                    "role": "engine",
+                }
+            )
         if self._pymss is not None:
             pymss_status = self._pymss.status()
             pymss_ok = pymss_status == "已就绪"
@@ -116,7 +152,7 @@ class SystemService:
                     "role": "optional",
                 }
             )
-        if self._rvc is not None:
+        if self._rvc is not None and "rvc" in selected_set:
             rvc_available = bool(self._rvc.available)
             rvc_ok, rvc_status = runtime_status("rvc", rvc_available)
             # 独立环境可能少了 faiss/numpy（典型：升级程序后没重装 RVC 环境）。
@@ -141,7 +177,7 @@ class SystemService:
                     "role": "engine",
                 }
             )
-        if self._seedvc is not None:
+        if self._seedvc is not None and "seedvc" in selected_set:
             seedvc_available = bool(self._seedvc.available)
             seedvc_ok, seedvc_status = runtime_status("seed-vc", seedvc_available)
             seedvc_assets = bundled_assets("seedvc")
@@ -159,7 +195,7 @@ class SystemService:
                     "model_assets": seedvc_assets,
                 }
             )
-        if self._ddsp is not None:
+        if self._ddsp is not None and "ddsp" in selected_set:
             ddsp_available = bool(self._ddsp.available)
             ddsp_ok, ddsp_status = runtime_status("ddsp-svc", ddsp_available)
             ddsp_assets = bundled_assets("ddsp")
@@ -197,11 +233,14 @@ class SystemService:
         conversion_ready = any(
             bool(tool.get("ok")) and tool.get("role") == "engine" for tool in tools
         )
+        selected_conversion = list(selected)
         return {
-            # A usable app needs FFmpeg and at least one real conversion engine.
-            # UVR/PyMSS/vocal enhancement remain optional because the pipeline
-            # has explicit fallbacks and feature-level guards for them.
+            # A usable app needs FFmpeg and at least one selected real conversion
+            # engine. UVR/PyMSS/vocal enhancement always follow the installer's
+            # original behaviour and never gate global readiness by themselves.
             "ready": core_ready and conversion_ready,
             "tools": tools,
             "inference_devices": inference_devices,
+            "selected_components": list(selected),
+            "selected_conversion_engines": selected_conversion,
         }

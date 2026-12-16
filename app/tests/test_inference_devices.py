@@ -950,6 +950,40 @@ def test_ddsp_directml_is_explicit_but_auto_prefers_cpu(monkeypatch) -> None:
     assert "ddsp-svc" in directml_option["frameworks"]
 
 
+def test_capabilities_probe_only_requested_frameworks(monkeypatch) -> None:
+    runtime = {
+        "ok": True,
+        "torch_version": "2.5.1",
+        "backends": ["cpu"],
+        "devices": [],
+        "preferred": "cpu",
+    }
+    config = SimpleNamespace(
+        DATA_DIR=Path("cache"),
+        UVR_PYTHON=Path("uvr.exe"),
+        PYMSS_PYTHON=Path("pymss.exe"),
+        SVC_PYTHON=Path("svc.exe"),
+        RVC_PYTHON=Path("rvc.exe"),
+        SEEDVC_PYTHON=Path("seed.exe"),
+        DDSP_PYTHON=Path("ddsp.exe"),
+    )
+    monkeypatch.setitem(sys.modules, "config", config)
+    probed: list[str] = []
+
+    def probe(python):
+        probed.append(str(python))
+        return runtime
+
+    monkeypatch.setattr(inference_device, "probe_python_environment", probe)
+    monkeypatch.setattr(inference_device, "_configure_persistent_probe_cache", lambda path: None)
+
+    capabilities = inference_device.inference_device_capabilities(only=["so-vits-svc"])
+
+    assert set(capabilities["frameworks"]) == {"so-vits-svc"}
+    assert probed == ["svc.exe"]
+    assert capabilities["options"][0]["frameworks"] == ["so-vits-svc"]
+
+
 def test_rvc_merges_independent_directml_runtime(monkeypatch) -> None:
     cpu = {
         "ok": True,

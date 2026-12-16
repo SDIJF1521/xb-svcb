@@ -491,6 +491,7 @@ Source: "..\install\build_core_compat.py"; DestDir: "{app}\install"; Flags: igno
 Source: "..\install\probe_core_compat.py"; DestDir: "{app}\install"; Flags: ignoreversion
 Source: "..\install\core_recipe.py"; DestDir: "{app}\install"; Flags: ignoreversion
 Source: "..\install\runtime_profiles\*"; DestDir: "{app}\install\runtime_profiles"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\install\engine-requirements\*"; DestDir: "{app}\install\engine-requirements"; Flags: recursesubdirs createallsubdirs ignoreversion
 ; Hash-verified shared-core compatibility artifacts. The official build script
 ; requires these for CUDA packages before invoking Inno Setup.
 Source: "..\assets\runtime\*"; DestDir: "{app}\assets\runtime"; Flags: recursesubdirs createallsubdirs ignoreversion nocompression skipifsourcedoesntexist
@@ -505,16 +506,14 @@ Source: "..\web\public\favicon.ico"; DestDir: "{app}"; DestName: "xb-svcb.ico"; 
 Source: "..\.tmp\python312-runtime\*"; DestDir: "{app}\tools\python312"; Flags: recursesubdirs createallsubdirs ignoreversion nocompression
 Source: "..\.tmp\git-runtime\*"; DestDir: "{app}\tools\git"; Flags: recursesubdirs createallsubdirs ignoreversion nocompression
 Source: "..\assets\tools\ffmpeg\*"; DestDir: "{app}\tools\ffmpeg"; Flags: recursesubdirs createallsubdirs ignoreversion nocompression
-; 三个歌声引擎源码随分卷携带。模型由 assets/models 统一提供，排除仓库元数据、缓存、
-; 示例与重复权重，安装后 install.py 会检测到源码并跳过 Git/ZIP 获取。
+; 安装器默认只携带 svc 的完整引擎文件。rvc/seedvc/ddsp 的源码、权重和
+; 各硬件栈离线 Python 依赖由魔搭引擎仓库按需下载；共享运行环境所需依赖
+; 仍由 install.py 依据 install/engine-requirements 构建。
 Source: "..\.tmp\bundled-engines\so-vits-svc\*"; DestDir: "{app}\engines\so-vits-svc"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "..\.tmp\bundled-engines\ddsp-svc\*"; DestDir: "{app}\engines\ddsp-svc"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "..\.tmp\bundled-engines\seed-vc\*"; DestDir: "{app}\engines\seed-vc"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "..\.tmp\bundled-engines\rvc\*"; DestDir: "{app}\engines\rvc"; Flags: recursesubdirs createallsubdirs ignoreversion
 ; 自带底模与 UVR 模型（随安装包分发；安装时由 install.py 本地复制，免联网慢下载）
-; 模型为已压缩的二进制权重，用 nocompression 跳过再压缩，显著加快编译与安装速度
-; FCPE 用于检测到极高音时自动扩展 F0 覆盖；分卷仍由 DiskSliceSize 控制在 2 GB 内
-Source: "..\assets\models\*"; DestDir: "{app}\assets\models"; Flags: recursesubdirs createallsubdirs ignoreversion nocompression
+; SeedVC 专属权重与 DDSP 的 PC-NSF-HiFiGAN 由魔搭引擎包按需提供，因此不再
+; 打入默认安装包；共享 pretrain 底模仍保留给 svc / UVR / 歌声增强使用。
+Source: "..\assets\models\*"; DestDir: "{app}\assets\models"; Flags: recursesubdirs createallsubdirs ignoreversion nocompression; Excludes: "seedvc\*,pretrain\pc_nsf_hifigan\*"
 ; Python 依赖 wheelhouse：build.ps1 已按安装包类型筛选，只携带一个硬件栈。
 Source: "..\.tmp\installer-wheelhouse\*"; DestDir: "{app}\assets\wheels"; Flags: recursesubdirs createallsubdirs ignoreversion nocompression
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion isreadme
@@ -2235,22 +2234,12 @@ begin
     Missing := AddMissingRuntimeFile(Missing, 'Bundled ffprobe executable', PathJoin(AppDir, 'tools\ffmpeg\bin\ffprobe.exe'));
   if not FileExists(PathJoin(AppDir, 'engines\so-vits-svc\inference\infer_tool.py')) then
     Missing := AddMissingRuntimeFile(Missing, 'So-VITS-SVC bundled source', PathJoin(AppDir, 'engines\so-vits-svc\inference\infer_tool.py'));
-  if not FileExists(PathJoin(AppDir, 'engines\seed-vc\inference.py')) then
-    Missing := AddMissingRuntimeFile(Missing, 'SeedVC bundled source', PathJoin(AppDir, 'engines\seed-vc\inference.py'));
-  if not FileExists(PathJoin(AppDir, 'engines\rvc\rvc_session.py')) then
-    Missing := AddMissingRuntimeFile(Missing, 'RVC official inference stack', PathJoin(AppDir, 'engines\rvc\rvc_session.py'));
-  if not FileExists(PathJoin(AppDir, 'engines\ddsp-svc\main_reflow.py')) then
-    Missing := AddMissingRuntimeFile(Missing, 'DDSP-SVC bundled source', PathJoin(AppDir, 'engines\ddsp-svc\main_reflow.py'));
+  { RVC / SeedVC / DDSP engine files are downloaded on demand from the
+    ModelScope engine repository; only SVC and shared base assets are bundled. }
   if not FileExists(PathJoin(AppDir, 'assets\models\pretrain\rmvpe.pt')) then
-    Missing := AddMissingRuntimeFile(Missing, 'SeedVC RMVPE', PathJoin(AppDir, 'assets\models\pretrain\rmvpe.pt'));
+    Missing := AddMissingRuntimeFile(Missing, 'Shared RMVPE base model', PathJoin(AppDir, 'assets\models\pretrain\rmvpe.pt'));
   if not FileExists(PathJoin(AppDir, 'assets\models\pretrain\fcpe.pt')) then
     Missing := AddMissingRuntimeFile(Missing, 'High-range FCPE', PathJoin(AppDir, 'assets\models\pretrain\fcpe.pt'));
-  if not FileExists(PathJoin(AppDir, 'assets\models\seedvc\campplus_cn_common.bin')) then
-    Missing := AddMissingRuntimeFile(Missing, 'SeedVC CampPlus', PathJoin(AppDir, 'assets\models\seedvc\campplus_cn_common.bin'));
-  if not FileExists(PathJoin(AppDir, 'assets\models\seedvc\whisper-small\model.safetensors')) then
-    Missing := AddMissingRuntimeFile(Missing, 'SeedVC Whisper Small', PathJoin(AppDir, 'assets\models\seedvc\whisper-small\model.safetensors'));
-  if not FileExists(PathJoin(AppDir, 'assets\models\seedvc\bigvgan_v2_44khz_128band_512x\bigvgan_generator.pt')) then
-    Missing := AddMissingRuntimeFile(Missing, 'SeedVC BigVGAN', PathJoin(AppDir, 'assets\models\seedvc\bigvgan_v2_44khz_128band_512x\bigvgan_generator.pt'));
   if not FileExists(PathJoin(AppDir, 'assets\models\vocal-enhancement\DeepFilterNet\DeepFilterNet\Cache\DeepFilterNet3\checkpoints\model_120.ckpt.best')) then
     Missing := AddMissingRuntimeFile(Missing, 'DeepFilterNet weights', PathJoin(AppDir, 'assets\models\vocal-enhancement\DeepFilterNet\DeepFilterNet\Cache\DeepFilterNet3\checkpoints\model_120.ckpt.best'));
   if not FileExists(PathJoin(AppDir, 'assets\models\vocal-enhancement\DeepFilterNet\DeepFilterNet\Cache\DeepFilterNet3\config.ini')) then
@@ -2414,6 +2403,16 @@ begin
   SeedInference := PathJoin(AppDir, 'engines\seed-vc\inference.py');
   Missing := '';
 
+  { SeedVC engine files are optional on disk: installer builds its shared
+    runtime but the app downloads the engine payload from ModelScope on demand.
+    Without the engine payload the component is not installed; the shared
+    runtime's torch import is still checked by ValidateAllInferenceRuntimes. }
+  if not FileExists(SeedInference) then
+  begin
+    Result := True;
+    Exit;
+  end;
+
   AppendInstallValidation('');
   AppendInstallValidation('------------------------------------------------------------');
   AppendInstallValidation(M1('RuntimeValidationTitle', 'SeedVC'));
@@ -2424,8 +2423,6 @@ begin
     Missing := AddMissingRuntimeFile(Missing, M1('PythonNotRunnable', 'SeedVC'), SeedPython);
   if not FileExists(SeedWorker) then
     Missing := AddMissingRuntimeFile(Missing, 'SeedVC worker', SeedWorker);
-  if not FileExists(SeedInference) then
-    Missing := AddMissingRuntimeFile(Missing, 'Seed-VC inference.py', SeedInference);
 
   Result := Missing = '';
   if Result then
@@ -2453,6 +2450,14 @@ begin
   DdspInference := PathJoin(AppDir, 'engines\ddsp-svc\main_reflow.py');
   Missing := '';
 
+  { Same optional-payload policy as SeedVC: the shared runtime is built by
+    the installer, while DDSP engine files are downloaded on demand. }
+  if not FileExists(DdspInference) then
+  begin
+    Result := True;
+    Exit;
+  end;
+
   AppendInstallValidation('');
   AppendInstallValidation('------------------------------------------------------------');
   AppendInstallValidation(M1('RuntimeValidationTitle', 'DDSP-SVC'));
@@ -2463,8 +2468,6 @@ begin
     Missing := AddMissingRuntimeFile(Missing, M1('PythonNotRunnable', 'DDSP-SVC'), DdspPython);
   if not FileExists(DdspWorker) then
     Missing := AddMissingRuntimeFile(Missing, 'DDSP-SVC worker', DdspWorker);
-  if not FileExists(DdspInference) then
-    Missing := AddMissingRuntimeFile(Missing, 'DDSP-SVC main_reflow.py', DdspInference);
 
   Result := Missing = '';
   if Result then
@@ -2559,7 +2562,7 @@ end;
 
 function ValidateAllInferenceRuntimes(): Boolean;
 var
-  AppDir: String;
+  AppDir, RvcPython, RvcSource, SeedPython, SeedSource, DdspPython, DdspSource: String;
   CurrentReady: Boolean;
 begin
   AppDir := ExpandConstant('{app}');
@@ -2572,17 +2575,39 @@ begin
   Result := Result and CurrentReady;
   CurrentReady := ValidateTorchRuntime(RuntimePython(AppDir, 'svc', '.venv-svc\Scripts\python.exe'), 'So-VITS-SVC', True);
   Result := Result and CurrentReady;
+
+  RvcSource := PathJoin(AppDir, 'engines\rvc\rvc_session.py');
   if GpuStackName() = 'directml' then
-    CurrentReady := ValidateTorchRuntime(RuntimePython(AppDir, 'rvc-directml', '.venv-rvc-directml\Scripts\python.exe'), 'RVC', True)
+    RvcPython := RuntimePython(AppDir, 'rvc-directml', '.venv-rvc-directml\Scripts\python.exe')
   else
-    CurrentReady := ValidateTorchRuntime(RuntimePython(AppDir, 'rvc', '.venv-rvc\Scripts\python.exe'), 'RVC', True);
-  Result := Result and CurrentReady;
-  CurrentReady := ValidateTorchRuntime(RuntimePython(AppDir, 'seedvc', '.venv-seedvc\Scripts\python.exe'), 'SeedVC', True);
-  Result := Result and CurrentReady;
-  CurrentReady := ValidateTorchRuntime(RuntimePython(AppDir, 'ddsp', '.venv-ddsp\Scripts\python.exe'), 'DDSP-SVC', True);
-  Result := Result and CurrentReady;
-  CurrentReady := ValidateTorchRuntime(PathJoin(AppDir, '.venv-ddsp-legacy\Scripts\python.exe'), 'DDSP-SVC legacy', False);
-  Result := Result and CurrentReady;
+    RvcPython := RuntimePython(AppDir, 'rvc', '.venv-rvc\Scripts\python.exe');
+  { RVC, SeedVC and DDSP are optional shared-runtime members. Validate them
+    only when their runtime or downloaded engine payload exists; their absence
+    is the normal default-install state. }
+  if FileExists(RvcPython) or FileExists(RvcSource) then
+  begin
+    CurrentReady := ValidateTorchRuntime(RvcPython, 'RVC', True);
+    Result := Result and CurrentReady;
+  end;
+
+  SeedSource := PathJoin(AppDir, 'engines\seed-vc\inference.py');
+  SeedPython := RuntimePython(AppDir, 'seedvc', '.venv-seedvc\Scripts\python.exe');
+  if FileExists(SeedPython) or FileExists(SeedSource) then
+  begin
+    CurrentReady := ValidateTorchRuntime(SeedPython, 'SeedVC', True);
+    Result := Result and CurrentReady;
+  end;
+
+  DdspSource := PathJoin(AppDir, 'engines\ddsp-svc\main_reflow.py');
+  DdspPython := RuntimePython(AppDir, 'ddsp', '.venv-ddsp\Scripts\python.exe');
+  if FileExists(DdspPython) or FileExists(DdspSource) then
+  begin
+    CurrentReady := ValidateTorchRuntime(DdspPython, 'DDSP-SVC', True);
+    Result := Result and CurrentReady;
+    CurrentReady := ValidateTorchRuntime(PathJoin(AppDir, '.venv-ddsp-legacy\Scripts\python.exe'), 'DDSP-SVC legacy', False);
+    Result := Result and CurrentReady;
+  end;
+
   CurrentReady := ValidateTorchRuntime(RuntimePython(AppDir, 'vocal', '.venv-vocal\Scripts\python.exe'), M('VocalName'), False);
   Result := Result and CurrentReady;
 

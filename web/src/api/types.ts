@@ -54,6 +54,73 @@ export interface SystemStatus {
   ready: boolean
   tools: ToolStatus[]
   inference_devices?: InferenceDeviceCapabilities
+  selected_components?: string[]
+  selected_conversion_engines?: string[]
+}
+
+export type EngineComponentKind = 'conversion' | 'separation' | 'enhancement'
+export type EngineComponentState = 'installed' | 'disabled' | 'missing' | 'not_installed'
+
+export interface EngineRuntimeGroup {
+  path: string
+  components: string[]
+  unmanaged_users: string[]
+  size_bytes: number
+  shared: boolean
+}
+
+export interface EngineComponentStatus {
+  id: string
+  kind: EngineComponentKind
+  name: string
+  description: string
+  framework?: string | null
+  ui_key?: string
+  installed: boolean
+  payload_present?: boolean
+  selected: boolean
+  state: EngineComponentState
+  env_shared: boolean
+  shared_with: string[]
+  runtime_groups: EngineRuntimeGroup[]
+}
+
+export interface EngineManagerJobResult {
+  component: string
+  action: 'install' | 'uninstall' | 'reconcile'
+  ok: boolean
+  message: string
+  log_path?: string
+  removed?: unknown[]
+  kept?: unknown[]
+}
+
+export interface EngineManagerJob {
+  id: string
+  status: 'running' | 'done' | 'failed'
+  phase: string
+  message: string
+  percent: number
+  current: string
+  started_at: number
+  finished_at: number | null
+  error: string
+  log_path: string
+  results: EngineManagerJobResult[]
+  selected: string[]
+  install: string[]
+  disable: string[]
+}
+
+export interface EngineManagerStatus {
+  layout: string
+  stack?: string
+  package_repository?: string
+  components: EngineComponentStatus[]
+  runtime_groups: EngineRuntimeGroup[]
+  selected: string[]
+  job: EngineManagerJob | null
+  error?: string
 }
 
 export type HttpApiScope = 'local' | 'lan'

@@ -148,9 +148,17 @@
     <section class="block">
       <div class="block-head">
         <h2>集成工具</h2>
-        <span class="env-tag" :class="{ degraded: !allReady }">
-          <span class="env-dot"></span>{{ allReady ? '运行环境就绪' : '部分工具降级' }}
-        </span>
+        <div class="env-head-actions">
+          <router-link class="more" to="/engines">
+            <el-icon><Setting /></el-icon>{{ translateUiText('管理引擎') }}
+          </router-link>
+          <span class="env-tag" :class="{ degraded: !allReady }">
+            <span class="env-dot"></span>{{ envTagText }}
+          </span>
+        </div>
+      </div>
+      <div v-if="!selectedConversionEngines.length" class="works glass empty-hint">
+        {{ translateUiText('还没有选择歌声转换引擎，请到引擎管理选择要使用的组件。') }}
       </div>
       <div class="tool-grid">
         <div class="tool-card glass" v-for="t in tools" :key="t.key">
@@ -167,6 +175,9 @@
               <el-icon><component :is="t.ok ? CircleCheckFilled : WarningFilled" /></el-icon>
               <span class="tool-status-text">{{ translateUiText(t.status) }}</span>
             </span>
+            <router-link v-if="!t.ok" class="tool-action" to="/engines">
+              <el-icon><Setting /></el-icon>{{ translateUiText('引擎管理') }}
+            </router-link>
             <router-link
               v-if="t.key === 'pymss' && !t.ok"
               class="tool-action"
@@ -288,6 +299,7 @@ import {
   Document,
   Delete,
   EditPen,
+  Setting,
 } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useSystemStore } from '@/stores/system'
@@ -309,7 +321,7 @@ const modelsStore = useModelsStore()
 const worksStore = useWorksStore()
 const player = usePlayerStore()
 
-const { tools, ready: systemReady, loaded: systemLoaded } = storeToRefs(systemStore)
+const { tools, ready: systemReady, loaded: systemLoaded, selectedConversionEngines } = storeToRefs(systemStore)
 const { models } = storeToRefs(modelsStore)
 const { works } = storeToRefs(worksStore)
 
@@ -322,6 +334,11 @@ const migrationProgress = ref<DataMigrationProgress | null>(null)
 let migrationPollTimer: ReturnType<typeof window.setInterval> | null = null
 
 const allReady = computed(() => systemLoaded.value && systemReady.value)
+const envTagText = computed(() => {
+  if (!systemLoaded.value) return '正在检测…'
+  if (!selectedConversionEngines.value.length) return translateUiText('未选择推理引擎')
+  return allReady.value ? translateUiText('运行环境就绪') : translateUiText('部分工具降级')
+})
 const displayModels = computed(() => models.value.slice(0, 5))
 const recentWorks = computed(() => works.value.slice(0, 5))
 
@@ -345,6 +362,9 @@ const toolIconMap: Record<string, Component> = {
   svc: Cpu,
   rvc: Cpu,
   seedvc: Cpu,
+  ddsp: Cpu,
+  pymss: Scissor,
+  'vocal-enhancement': Microphone,
 }
 const toolColorMap: Record<string, string> = {
   uvr: '#ff2e88',
@@ -352,6 +372,9 @@ const toolColorMap: Record<string, string> = {
   svc: '#00f0ff',
   rvc: '#19f59a',
   seedvc: '#ffae00',
+  ddsp: '#b65cff',
+  pymss: '#ff7a45',
+  'vocal-enhancement': '#ff2e88',
 }
 const toolIcon = (key: string): Component => toolIconMap[key] ?? Cpu
 const toolColor = (key: string): string => toolColorMap[key] ?? '#00f0ff'
@@ -893,6 +916,12 @@ onUnmounted(() => {
   font-size: 13px;
   font-weight: 600;
   color: var(--xb-success);
+}
+.env-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
 }
 .env-tag.degraded { color: var(--xb-warn); }
 .env-tag.degraded .env-dot { background: var(--xb-warn); box-shadow: 0 0 8px var(--xb-warn); }

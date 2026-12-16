@@ -123,10 +123,12 @@ def ffmpeg_cache_key(payload: Any) -> str:
 
 # ---- 环境探测 ----
 
-def device_capabilities() -> dict[str, Any]:
+def device_capabilities(
+    only: list[str] | tuple[str, ...] | set[str] | None = None,
+) -> dict[str, Any]:
     from infrastructure.inference_device import inference_device_capabilities
 
-    return inference_device_capabilities()
+    return inference_device_capabilities(only)
 
 
 def runtime_device_label(runtime: dict[str, Any], fallback: str = "") -> str:

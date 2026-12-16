@@ -23,6 +23,7 @@ All current Markdown documentation under `docs/` is available in English. Releas
 - [Testing and acceptance](testing.md): automated groups, packaging integration, and hardware acceptance boundaries.
 - [Installer guide](../../installer/README.md) **Chinese**: PyInstaller, runtimes, the offline wheelhouse, and Inno Setup split archives.
 - [Shared runtime and compatibility layout](runtime-consolidation.md): CUDA shared layers, ROCm 10 sharing, CPU / DirectML compatibility, and repair boundaries.
+- [Engine Manager](engine-management.md): manage only the four singing-voice conversion engines; UVR / PyMSS / vocal enhancement keep their original installation behavior. Home probes only selected conversion engines, and shared runtimes are released and restored from the ModelScope repository.
 - [Contributing guide](../../CONTRIBUTING.md) **Chinese**: issue reports, development setup, testing, and pull-request expectations.
 
 ## Plugin Authors

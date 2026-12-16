@@ -299,8 +299,10 @@ SYSTEM_API_DOC = _api_operation_description(
     NO_PARAMETERS,
     [
         ("ready", "boolean", "系统状态是否完成读取"),
-        ("tools", "array", "UVR、ffmpeg 和四种歌声模型引擎状态"),
+        ("tools", "array", "ffmpeg、固定的 UVR/PyMSS/歌声增强及用户所选歌声转换引擎的状态"),
         ("tools[].key", "string", "工具标识"),
+        ("selected_components", "array", "用户在引擎管理中保留的四个歌声转换引擎 id"),
+        ("selected_conversion_engines", "array", "用户选中的歌声转换引擎 id"),
         ("tools[].status", "string", "运行环境和当前设备说明"),
         ("tools[].ok", "boolean", "工具是否可正常使用"),
         ("inference_devices.preferred", "string", "综合首选后端"),
@@ -1658,6 +1660,14 @@ class SystemResponse(BaseModel):
     inference_devices: InferenceDeviceCapabilitiesResponse | None = Field(
         default=None,
         description="各隔离环境可用的 CUDA、ROCm、DirectML 和 CPU 推理能力",
+    )
+    selected_components: list[str] = Field(
+        default_factory=list,
+        description="用户在引擎管理中保留的组件（只探测这些组件）",
+    )
+    selected_conversion_engines: list[str] = Field(
+        default_factory=list,
+        description="用户选中的歌声转换引擎 id：svc/rvc/seedvc/ddsp",
     )
 
 

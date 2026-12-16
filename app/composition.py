@@ -23,6 +23,7 @@ from application import (
     AudioImportService,
     ConversionService,
     DataMaintenanceService,
+    EngineManagerService,
     MediaService,
     ModelHubService,
     ModelService,
@@ -39,6 +40,7 @@ from infrastructure import paths
 from infrastructure.ai_gateway import AiGateway
 from infrastructure.ddsp_engine import DdspSvcEngine
 from infrastructure.engine import EngineRegistry
+from infrastructure.engine_manager import EngineEnvironmentManager
 from infrastructure.ffmpeg_tool import FfmpegTool
 from infrastructure.high_note_vocoder import HighNoteVocoderProcessor
 from infrastructure.midi_pitch import MidiPitchProcessor
@@ -90,8 +92,17 @@ def build_api() -> Api:
     audio_streamer = LocalAudioStreamer()
 
     # ---- 应用服务 ----
+    engine_manager = EngineManagerService(
+        settings,
+        EngineEnvironmentManager(
+            package_token=lambda: str(
+                settings.get(config.MODELSCOPE_TOKEN_SETTING, "") or ""
+            )
+        ),
+    )
+    engine_manager.ensure_default_selection()
     system_service = SystemService(
-        ffmpeg, uvr, svc, rvc, seedvc, ddsp, vocal_enhancement, pymss
+        ffmpeg, uvr, svc, rvc, seedvc, ddsp, vocal_enhancement, pymss, settings
     )
     model_service = ModelService(models_repo, settings)
     conversion_service = ConversionService(
@@ -176,6 +187,7 @@ def build_api() -> Api:
         cleanup_temp=paths.clear_temp_directory,
         window_theme=apply_window_theme,
         workflow_plugin=workflow_plugin_service,
+        engine_manager=engine_manager,
     )
     # HTTP 服务归属表现层，创建门面之后再把「是否在运行」交给用例层查询。
     data_maintenance_service.set_api_running_provider(

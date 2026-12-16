@@ -23,6 +23,7 @@
 - [开发与发布](development.md)：代码结构、测试、前端构建、JUCE Host 和安装包构建。
 - [安装器说明](../installer/README.md)：PyInstaller、运行环境、离线 wheelhouse 和 Inno Setup 分卷。
 - [共享运行时与兼容布局](runtime-consolidation.md)：CUDA 两层共享环境、ROCm 10 的 SVC 共享层、CPU/DirectML 兼容布局及修复边界。
+- [引擎管理](engine-management.md)：只管理四个歌声转换引擎；UVR / PyMSS / 歌声增强保持原安装方式。首页只检测已选转换引擎，共享运行环境的释放与重新安装从魔搭仓库配置。
 
 ## 插件作者
 

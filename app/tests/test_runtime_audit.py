@@ -79,6 +79,11 @@ def test_ddsp_import_uses_its_longer_cold_start_timeout(tmp_path, monkeypatch):
         lambda _name: (_ for _ in ()).throw(audit.metadata.PackageNotFoundError),
     )
 
+    (tmp_path / "engines" / "seed-vc").mkdir(parents=True)
+    (tmp_path / "engines" / "seed-vc" / "inference.py").write_text("", encoding="utf-8")
+    (tmp_path / "engines" / "ddsp-svc").mkdir(parents=True)
+    (tmp_path / "engines" / "ddsp-svc" / "main_reflow.py").write_text("", encoding="utf-8")
+
     report = audit.audit(tmp_path, timeout=90, ddsp_timeout=180)
 
     assert report["ok"] is True

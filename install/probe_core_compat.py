@@ -37,7 +37,7 @@ print('protobuf', google.protobuf.__version__, google.protobuf.__file__, api_imp
 
 
 def checks(root: Path) -> dict[str, tuple[Path, str]]:
-    return {
+    result: dict[str, tuple[Path, str]] = {
         "uvr_onnx": (root, '''
 from audio_separator.separator.architectures.mdx_separator import MDXSeparator
 from audio_separator.separator.architectures.vr_separator import VRSeparator
@@ -55,32 +55,6 @@ session = ort.InferenceSession(blob, providers=['CPUExecutionProvider'])
 x = np.arange(4, dtype=np.float32).reshape(1, 4)
 np.testing.assert_array_equal(session.run(None, {'x': x})[0], x)
 print('UVR VR/MDX imports and ONNX serialization/inference OK')
-'''),
-        "seedvc": (root / "engines/seed-vc", '''
-import inference
-from modules.length_regulator import InterpolateRegulator
-from audiotools import AudioSignal
-import librosa
-x = (0.1*np.sin(2*np.pi*220*np.arange(16000)/16000)).astype(np.float32)
-y = librosa.resample(x, orig_sr=16000, target_sr=24000)
-mel = librosa.feature.melspectrogram(y=y, sr=24000, n_fft=1024, hop_length=256)
-z = inference.crossfade(x.copy(), x.copy(), 320)
-signal = AudioSignal(x, sample_rate=16000)
-signal.stft()
-assert np.isfinite(y).all() and np.isfinite(mel).all() and np.isfinite(z).all()
-print('SeedVC imports, resample, mel, crossfade, AudioSignal STFT OK')
-'''),
-        "ddsp": (root / "engines/ddsp-svc", '''
-from ddsp.vocoder import F0_Extractor, Volume_Extractor
-import reflow.vocoder
-x = (0.1*np.sin(2*np.pi*220*np.arange(16000)/16000)).astype(np.float32)
-volume = Volume_Extractor(hop_size=160).extract(x)
-for mode in ('dio', 'parselmouth'):
-    f0 = F0_Extractor(mode, sample_rate=16000, hop_size=160).extract(x)
-    assert np.isfinite(f0).all() and (f0 > 0).any()
-    print(mode, len(f0), float(np.median(f0[f0 > 0])))
-assert np.isfinite(volume).all()
-print('DDSP imports, pitch and volume extraction OK')
 '''),
         "tensorboard": (root, '''
 import tempfile
@@ -105,6 +79,38 @@ with tempfile.TemporaryDirectory(prefix='xb-tbx-') as work:
 print('TensorBoardX scalar write/read OK')
 '''),
     }
+    # SeedVC/DDSP engine files are downloaded on demand from the ModelScope
+    # engine repository.  Their absence is normal for a default shared-runtime
+    # install, so skip source probes instead of failing the whole audit.
+    if (root / "engines/seed-vc/inference.py").is_file():
+        result["seedvc"] = (root / "engines/seed-vc", '''
+import inference
+from modules.length_regulator import InterpolateRegulator
+from audiotools import AudioSignal
+import librosa
+x = (0.1*np.sin(2*np.pi*220*np.arange(16000)/16000)).astype(np.float32)
+y = librosa.resample(x, orig_sr=16000, target_sr=24000)
+mel = librosa.feature.melspectrogram(y=y, sr=24000, n_fft=1024, hop_length=256)
+z = inference.crossfade(x.copy(), x.copy(), 320)
+signal = AudioSignal(x, sample_rate=16000)
+signal.stft()
+assert np.isfinite(y).all() and np.isfinite(mel).all() and np.isfinite(z).all()
+print('SeedVC imports, resample, mel, crossfade, AudioSignal STFT OK')
+''')
+    if (root / "engines/ddsp-svc/main_reflow.py").is_file():
+        result["ddsp"] = (root / "engines/ddsp-svc", '''
+from ddsp.vocoder import F0_Extractor, Volume_Extractor
+import reflow.vocoder
+x = (0.1*np.sin(2*np.pi*220*np.arange(16000)/16000)).astype(np.float32)
+volume = Volume_Extractor(hop_size=160).extract(x)
+for mode in ('dio', 'parselmouth'):
+    f0 = F0_Extractor(mode, sample_rate=16000, hop_size=160).extract(x)
+    assert np.isfinite(f0).all() and (f0 > 0).any()
+    print(mode, len(f0), float(np.median(f0[f0 > 0])))
+assert np.isfinite(volume).all()
+print('DDSP imports, pitch and volume extraction OK')
+''')
+    return result
 
 
 def run_probes(root: Path, sources: dict[str, str], timeout: int) -> dict:

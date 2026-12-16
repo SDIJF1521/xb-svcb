@@ -315,6 +315,8 @@
               <button
                 class="seg-item"
                 :class="{ active: preprocessEngine === 'uvr' }"
+                :disabled="!uvrConfigured"
+                :title="uvrConfigured ? '' : 'UVR 未在引擎管理中启用'"
                 @click="preprocessEngine = 'uvr'"
               >
                 <span class="engine-mark">U</span><span>UVR</span><small>通用</small>
@@ -322,11 +324,18 @@
               <button
                 class="seg-item"
                 :class="{ active: preprocessEngine === 'pymss' }"
+                :disabled="!pymssConfigured"
+                :title="pymssConfigured ? '' : 'PyMSS 未在引擎管理中启用'"
                 @click="preprocessEngine = 'pymss'"
               >
                 <span class="engine-mark">P</span><span>PyMSS</span><small>高质量</small>
               </button>
             </div>
+            <p v-if="!uvrConfigured && !pymssConfigured" class="preprocess-unavailable">
+              当前没有启用任何人声分离引擎，请在
+              <router-link to="/engines">引擎管理</router-link>
+              中启用 UVR 或 PyMSS，或关闭前期人声分离。
+            </p>
           </div>
           <div v-if="preprocessEnabled && preprocessEngine === 'uvr'" class="preprocess-model-block">
             <div class="preprocess-label-row">
@@ -1418,6 +1427,17 @@ const harmonyRemovalEnabled = ref(Boolean(prefs.harmonyRemovalEnabled))
 const harmonyModel = ref(str(prefs.harmonyModel, 'UVR-DeEcho-DeReverb.pth'))
 const pymssStatus = ref<PymssStatus | null>(null)
 const pymssDownloading = ref(false)
+const uvrConfigured = computed(() => systemStore.tools.some((tool) => tool.key === 'uvr'))
+const pymssConfigured = computed(() => systemStore.tools.some((tool) => tool.key === 'pymss'))
+
+watch(
+  [() => systemStore.loaded, uvrConfigured, pymssConfigured],
+  ([loaded, uvr, pymss]) => {
+    if (!loaded) return
+    if (preprocessEngine.value === 'uvr' && !uvr && pymss) preprocessEngine.value = 'pymss'
+    else if (preprocessEngine.value === 'pymss' && !pymss && uvr) preprocessEngine.value = 'uvr'
+  },
+)
 
 async function refreshPymssStatus() {
   try {
@@ -4095,6 +4115,9 @@ onUnmounted(() => {
 }
 .preprocess-engines .seg-item small { margin-left: auto; color: var(--xb-muted); font-size: 11px; font-weight: 500; }
 .preprocess-engines .seg-item.active small { color: var(--xb-primary); }
+.preprocess-engines .seg-item:disabled { opacity: .45; cursor: not-allowed; }
+.preprocess-unavailable { margin: 8px 0 0; color: var(--xb-warn); font-size: 12px; line-height: 1.5; }
+.preprocess-unavailable a { color: var(--xb-primary); font-weight: 650; text-decoration: none; }
 .engine-mark {
   display: inline-grid;
   width: 22px;

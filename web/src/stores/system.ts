@@ -29,6 +29,8 @@ export const useSystemStore = defineStore('system', () => {
   const tools = ref<ToolStatus[]>([])
   const ready = ref(false)
   const loaded = ref(false)
+  const selectedComponents = ref<string[]>([])
+  const selectedConversionEngines = ref<string[]>([])
   const inferenceDevices = ref<InferenceDeviceCapabilities>(fallbackDevices())
   let syncTimer: ReturnType<typeof setInterval> | null = null
   let syncUsers = 0
@@ -38,11 +40,15 @@ export const useSystemStore = defineStore('system', () => {
     tools.value = status.tools
     ready.value = status.ready
     inferenceDevices.value = status.inference_devices || fallbackDevices()
+    selectedComponents.value = status.selected_components || []
+    selectedConversionEngines.value = status.selected_conversion_engines || []
     loaded.value = true
   }
 
   function optionsForFramework(framework?: string | string[]): InferenceDeviceOption[] {
-    const target = Array.isArray(framework) ? framework : framework ? [framework] : []
+    const requested = Array.isArray(framework) ? framework : framework ? [framework] : []
+    // 未启用的引擎不会出现在探测结果里；设备选择只按实际探测过的框架约束。
+    const target = requested.filter((item) => inferenceDevices.value.frameworks[item])
     const preferred = target.length
       ? target.map((item) => inferenceDevices.value.frameworks[item]?.preferred)
         .find((backend) => backend && target.every((item) =>
@@ -75,5 +81,8 @@ export const useSystemStore = defineStore('system', () => {
     syncTimer = null
   }
 
-  return { tools, ready, loaded, inferenceDevices, optionsForFramework, load, startSync, stopSync }
+  return {
+    tools, ready, loaded, selectedComponents, selectedConversionEngines,
+    inferenceDevices, optionsForFramework, load, startSync, stopSync,
+  }
 })

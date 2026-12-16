@@ -23,6 +23,7 @@
 - [テストと受け入れ](testing.md): 自動テスト分類、package統合、hardware受け入れ範囲。
 - [インストーラーガイド](../../installer/README.md) **中国語**: PyInstaller、ランタイム、オフラインwheelhouse、Inno Setup分割アーカイブ。
 - [共有ランタイムと互換構成](runtime-consolidation.md): CUDA共有層、ROCm 10共有環境、CPU / DirectML互換構成、修復範囲。
+- [エンジン管理](engine-management.md): 4 つの歌声変換エンジンのみを管理し、UVR / PyMSS / 歌声強化は従来のインストール方法を維持します。ホームは選択済み変換エンジンのみ検出し、共有実行環境の解放と復元は ModelScope リポジトリから設定します。
 - [コントリビューションガイド](../../CONTRIBUTING.md) **中国語**: Issue、開発環境、テスト、Pull Requestの要件。
 
 ## プラグイン作者向け

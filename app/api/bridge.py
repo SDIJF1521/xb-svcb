@@ -25,6 +25,7 @@ from application import (
     AudioEditorService,
     AudioImportService,
     DataMaintenanceService,
+    EngineManagerService,
     MediaService,
     ModelHubService,
     ModelService,
@@ -79,6 +80,7 @@ class Api:
         cleanup_temp: Callable[[], Any] | None = None,
         window_theme: Callable[[str, str], bool] | None = None,
         workflow_plugin: WorkflowPluginService | None = None,
+        engine_manager: EngineManagerService | None = None,
     ) -> None:
         self._system = system
         self._models = models
@@ -99,6 +101,7 @@ class Api:
         self._audio_import = audio_import
         self._pymss = pymss
         self._data_maintenance = data_maintenance
+        self._engine_manager = engine_manager
         # 工作流 VST3 节点的插件窗口（原生 GUI 调参）；组合根可注入共享实现。
         self._workflow_plugin = workflow_plugin or WorkflowPluginService()
         # 进程级清理与原生窗口主题由组合根注入，表现层不直接依赖基础设施。
@@ -146,6 +149,22 @@ class Api:
 
     def get_system_status(self) -> dict[str, Any]:
         return self._system.status()
+
+    # ---- 可选引擎管理 ----
+    def get_engine_manager_status(self) -> dict[str, Any]:
+        if self._engine_manager is None:
+            return {"components": [], "selected": [], "job": None, "error": "引擎管理器未启用"}
+        return self._engine_manager.status()
+
+    def apply_engine_selection(self, payload: Any) -> dict[str, Any]:
+        if self._engine_manager is None:
+            return {"ok": False, "error": "引擎管理器未启用"}
+        return self._engine_manager.apply_selection(payload)
+
+    def get_engine_manager_job(self, job_id: str = "") -> dict[str, Any] | None:
+        if self._engine_manager is None:
+            return None
+        return self._engine_manager.job(str(job_id or ""))
 
     def get_http_api_status(self) -> dict[str, Any]:
         return self._http_api.status()

@@ -187,8 +187,18 @@
               <span class="separation-hint">PyMSS 质量更高；UVR 兼容现有模型</span>
             </div>
             <div class="source-mode separation-engines">
-              <button :class="{ active: separatorEngine === 'uvr' }" :disabled="sessionActive" @click="separatorEngine = 'uvr'">UVR</button>
-              <button :class="{ active: separatorEngine === 'pymss' }" :disabled="sessionActive" @click="separatorEngine = 'pymss'">PyMSS</button>
+              <button
+                :class="{ active: separatorEngine === 'uvr' }"
+                :disabled="sessionActive || !uvrConfigured"
+                :title="uvrConfigured ? '' : 'UVR 未在引擎管理中启用'"
+                @click="separatorEngine = 'uvr'"
+              >UVR</button>
+              <button
+                :class="{ active: separatorEngine === 'pymss' }"
+                :disabled="sessionActive || !pymssConfigured"
+                :title="pymssConfigured ? '' : 'PyMSS 未在引擎管理中启用'"
+                @click="separatorEngine = 'pymss'"
+              >PyMSS</button>
             </div>
             <label v-if="separatorEngine === 'uvr'" class="select-field">
               <span>UVR 模型</span>
@@ -334,6 +344,17 @@ const manualParamsEnabled = ref(false)
 const uvrModels = ['MDX-Net', 'Demucs v4', 'VR Arch']
 const uvrModel = ref('MDX-Net')
 const separatorEngine = ref<'uvr' | 'pymss'>('uvr')
+const uvrConfigured = computed(() => systemStore.tools.some((tool) => tool.key === 'uvr'))
+const pymssConfigured = computed(() => systemStore.tools.some((tool) => tool.key === 'pymss'))
+
+watch(
+  [() => systemStore.loaded, uvrConfigured, pymssConfigured],
+  ([loaded, uvr, pymss]) => {
+    if (!loaded) return
+    if (separatorEngine.value === 'uvr' && !uvr && pymss) separatorEngine.value = 'pymss'
+    else if (separatorEngine.value === 'pymss' && !pymss && uvr) separatorEngine.value = 'uvr'
+  },
+)
 const pymssModels = ref<PymssModel[]>([])
 const pymssModel = ref('')
 const pymssStatus = ref<PymssStatus | null>(null)

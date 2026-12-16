@@ -105,9 +105,16 @@ def audit(
         ("torch", torch_code, root),
         ("uvr_mdx", "from audio_separator.separator.architectures.mdx_separator import MDXSeparator", root),
         ("uvr_vr", "from audio_separator.separator.architectures.vr_separator import VRSeparator", root),
-        ("seedvc", "import inference; from modules.length_regulator import InterpolateRegulator", root / "engines/seed-vc"),
-        ("ddsp", "import ddsp.vocoder; import reflow.vocoder", root / "engines/ddsp-svc"),
     ]
+    # SeedVC/DDSP engine files are downloaded on demand from the ModelScope
+    # engine repository.  A default shared-runtime install has their Python
+    # dependencies but not their source trees, so skip their source probes.
+    if (root / "engines/seed-vc/inference.py").is_file():
+        checks.append(
+            ("seedvc", "import inference; from modules.length_regulator import InterpolateRegulator", root / "engines/seed-vc")
+        )
+    if (root / "engines/ddsp-svc/main_reflow.py").is_file():
+        checks.append(("ddsp", "import ddsp.vocoder; import reflow.vocoder", root / "engines/ddsp-svc"))
     imports = [
         probe(name, code, cwd, ddsp_timeout if name == "ddsp" else timeout)
         for name, code, cwd in checks

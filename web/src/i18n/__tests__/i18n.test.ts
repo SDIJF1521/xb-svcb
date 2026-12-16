@@ -128,6 +128,30 @@ describe('application localization', () => {
       .toContain('ユーザーのRVCモデル')
   })
 
+  it('translates engine manager job and result messages', () => {
+    setLocale('en-US')
+    expect(translateUiText('已为 svc 准备共享运行环境')).toBe('Prepared shared runtime for svc')
+    expect(translateUiText('已为 So-VITS-SVC 准备共享运行环境')).toBe('Prepared shared runtime for So-VITS-SVC')
+    expect(translateUiText('没有可释放的运行环境（可能仍被已选引擎、UVR、PyMSS 或 AI 歌声增强使用）'))
+      .toBe('No runtime can be released (it may still be used by selected engines, UVR, PyMSS, or AI Vocal Enhancement)')
+    expect(translateUiText('已释放 2 个运行环境')).toBe('Released 2 runtime environment(s)')
+    expect(translateUiText('安装 So-VITS-SVC')).toBe('Install So-VITS-SVC')
+    expect(translateUiText('正在安装 So-VITS-SVC…')).toBe('Installing So-VITS-SVC…')
+    expect(translateUiText('移除 RVC 引擎文件失败（可能有进程正在使用）：locked'))
+      .toContain('Failed to remove engine files for RVC')
+    expect(translateUiText('安装器已结束，但运行环境仍然未就绪，请查看日志。'))
+      .toBe('The installer finished, but the runtime is still not ready. Check the log.')
+
+    setLocale('ja-JP')
+    expect(translateUiText('已为 svc 准备共享运行环境')).toBe('svc の共有実行環境を準備しました')
+    expect(translateUiText('已为 So-VITS-SVC 准备共享运行环境')).toBe('So-VITS-SVC の共有実行環境を準備しました')
+    expect(translateUiText('没有可释放的运行环境（可能仍被已选引擎、UVR、PyMSS 或 AI 歌声增强使用）'))
+      .toContain('解放できる実行環境はありません')
+    expect(translateUiText('已释放 2 个运行环境')).toBe('実行環境を 2 個解放しました')
+    expect(translateUiText('安装 So-VITS-SVC')).toBe('So-VITS-SVC をインストール')
+    expect(translateUiText('正在安装 So-VITS-SVC…')).toBe('So-VITS-SVC をインストール中…')
+  })
+
   it('keeps the Japanese cover workspace workflow fully localized', () => {
     setLocale('ja-JP')
     expect([

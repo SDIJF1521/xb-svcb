@@ -42,6 +42,8 @@ import type {
   HubStartResult,
   HubJob,
   ModelFramework,
+  EngineManagerStatus,
+  EngineManagerJob,
   EditorProject,
   EditorProjectSummary,
   EditorProjectTransferResult,
@@ -155,6 +157,17 @@ export const api = {
 
   getSystemStatus: () =>
     invoke<SystemStatus>('get_system_status', [], () => mock.getSystemStatus()),
+
+  getEngineManagerStatus: () =>
+    invoke<EngineManagerStatus>('get_engine_manager_status', [], () => mock.getEngineManagerStatus()),
+  applyEngineSelection: (selected: string[]) =>
+    invoke<{ ok: boolean; error?: string; job?: EngineManagerJob }>(
+      'apply_engine_selection',
+      [{ selected }],
+      () => mock.applyEngineSelection({ selected }),
+    ),
+  getEngineManagerJob: (jobId = '') =>
+    invoke<EngineManagerJob | null>('get_engine_manager_job', [jobId], () => mock.getEngineManagerJob(jobId)),
 
   getHttpApiStatus: () =>
     invoke<HttpApiStatus>('get_http_api_status', [], () => mock.getHttpApiStatus()),

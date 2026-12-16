@@ -76,6 +76,11 @@ const router = createRouter({
           component: () => import('@/views/plugins/plugins.vue'),
         },
         {
+          path: 'engines',
+          name: 'EngineManager',
+          component: () => import('@/views/engines/engines.vue'),
+        },
+        {
           path: 'plugins/:pluginId/:pageId',
           name: 'PluginPage',
           component: () => import('@/views/plugins/page.vue'),

@@ -1352,6 +1352,13 @@ MUSIC_API_URL = music_api_url(MUSIC_API_DEFAULT_SOURCE)
 # 接口限制 10 QPS，客户端侧统一限流，避免触发风控。
 MUSIC_API_QPS = 10
 
+# ---- 可选引擎依赖仓库（ModelScope 魔搭社区）----
+# 安装器默认只提供 svc 的完整引擎文件；rvc/seedvc/ddsp 的源码、权重和
+# 各硬件栈离线 Python 依赖由引擎管理按需从这里下载。
+ENGINE_PACKAGE_REPO = os.environ.get("XB_ENGINE_PACKAGE_REPO", "lkpp233/xb_svcb_engine")
+ENGINE_PACKAGE_MANIFEST = os.environ.get("XB_ENGINE_PACKAGE_MANIFEST", "xb-svcb-engine.json")
+ENGINE_PACKAGE_SCHEMA = "xb-svcb.engine.v1"
+
 # ---- 模型站（ModelScope 魔搭社区）----
 # 用户在「模型站」填写自己的 ModelScope 访问令牌（个人中心->访问令牌）。
 # 上传到自己命名空间下、名称带固定前缀并写入清单文件，下载侧据此筛选，避免被无关模型污染。
@@ -1454,3 +1461,36 @@ WORKFLOWHUB_MAX_EDGES = _WORKFLOW_MANIFEST_MAX_EDGES
 # 支持的音频与模型扩展名
 AUDIO_EXTS = (".mp3", ".wav", ".flac", ".m4a", ".ogg", ".aac")
 MODEL_EXTS = (".pth", ".onnx", ".pt", ".ckpt")
+
+
+def reload_runtime_manifest() -> None:
+    """重新读取 runtime.json。
+
+    应用内引擎管理会在用户安装/卸载运行环境后改写该文件；模块导入时缓存的
+    路由必须刷新，否则后续推理仍会指向已删除的解释器。
+    """
+    global _RUNTIME_MANIFEST
+    _RUNTIME_MANIFEST = _load_runtime_manifest()
+
+
+def refresh_runtime_paths() -> None:
+    """重新探测各引擎/工具的解释器与仓库路径（不重启应用）。"""
+    global SOVITS_REPO, SVC_PYTHON, RVC_PYTHON, RVC_DIRECTML_PYTHON
+    global SEEDVC_REPO, SEEDVC_PYTHON, DDSP_REPO, DDSP_PYTHON
+    global UVR_PYTHON, UVR_MODEL_DIR, PYMSS_PYTHON, PYMSS_MODEL_DIR
+    global VOCAL_ENHANCEMENT_PYTHON
+
+    reload_runtime_manifest()
+    SOVITS_REPO = _detect_sovits_repo()
+    SVC_PYTHON = _detect_svc_python()
+    RVC_PYTHON = _detect_rvc_python()
+    RVC_DIRECTML_PYTHON = _detect_rvc_directml_python()
+    SEEDVC_REPO = _detect_seedvc_repo()
+    SEEDVC_PYTHON = _detect_seedvc_python()
+    DDSP_REPO = _detect_ddsp_repo()
+    DDSP_PYTHON = _detect_ddsp_python()
+    UVR_PYTHON = _detect_uvr_python()
+    UVR_MODEL_DIR = _detect_uvr_model_dir()
+    PYMSS_PYTHON = _detect_pymss_python()
+    PYMSS_MODEL_DIR = _detect_pymss_model_dir()
+    VOCAL_ENHANCEMENT_PYTHON = _detect_vocal_enhancement_python()

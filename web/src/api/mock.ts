@@ -8,6 +8,8 @@ import type {
   ModelLibraryOverview,
   ModelDTO,
   SystemStatus,
+  EngineManagerStatus,
+  EngineManagerJob,
   HttpApiScope,
   HttpApiStatus,
   HttpApiTestResult,
@@ -1102,6 +1104,62 @@ function advance(work: WorkDTO) {
 
 const mockRealtimeSessions = new Map<string, RealtimeCoverStatus>()
 
+const mockEngineComponents: Array<{
+  id: string
+  kind: 'conversion' | 'separation' | 'enhancement'
+  name: string
+  description: string
+  framework?: string
+  ui_key?: string
+  installed: boolean
+}> = [
+  { id: 'svc', kind: 'conversion', name: 'So-VITS-SVC', description: '加载用户 So-VITS-SVC 模型进行歌声转换推理', framework: 'so-vits-svc', ui_key: 'svc', installed: true },
+  { id: 'rvc', kind: 'conversion', name: 'RVC', description: '加载用户 RVC 模型（.pth + 可选 .index）进行歌声转换推理', framework: 'rvc', ui_key: 'rvc', installed: true },
+  { id: 'seedvc', kind: 'conversion', name: 'SeedVC', description: '加载 SeedVC checkpoint + 目标参考音频进行 zero-shot 歌声转换', framework: 'seed-vc', ui_key: 'seedvc', installed: true },
+  { id: 'ddsp', kind: 'conversion', name: 'DDSP-SVC', description: '加载 DDSP-SVC Rectified Flow 模型进行歌声转换', framework: 'ddsp-svc', ui_key: 'ddsp', installed: true },
+]
+const mockEngineSelected = new Set(mockEngineComponents.map((item) => item.id))
+let mockEngineJob: EngineManagerJob | null = null
+
+function mockEngineStatus(): EngineManagerStatus {
+  const selected = [...mockEngineSelected]
+  return {
+    layout: 'isolated',
+    stack: 'cpu',
+    package_repository: 'lkpp233/xb_svcb_engine',
+    selected,
+    components: mockEngineComponents.map((item) => {
+      const isSelected = mockEngineSelected.has(item.id)
+      return {
+        ...item,
+        selected: isSelected,
+        state: item.installed ? (isSelected ? 'installed' : 'disabled') : (isSelected ? 'missing' : 'not_installed'),
+        payload_present: item.installed,
+        env_shared: false,
+        shared_with: [],
+        runtime_groups: [],
+      }
+    }),
+    runtime_groups: [
+      {
+        path: 'C:/mock/runtimes/core-cu128',
+        components: ['seedvc', 'ddsp'],
+        unmanaged_users: ['uvr'],
+        size_bytes: 6 * 1024 ** 3,
+        shared: true,
+      },
+      {
+        path: 'C:/mock/runtimes/svc-cu128',
+        components: ['svc', 'rvc'],
+        unmanaged_users: ['vocal'],
+        size_bytes: 7 * 1024 ** 3,
+        shared: true,
+      },
+    ],
+    job: mockEngineJob,
+  }
+}
+
 export const mock = {
   toggleWindowFullscreen: () => ({ ok: true }),
   getPluginStatus: (): PluginStatus => ({ ...mockPluginStatus }),
@@ -1177,27 +1235,37 @@ export const mock = {
     error: '浏览器预览没有插件资源目录。',
   }),
   getSystemStatus(): SystemStatus {
+    const tools = [
+      { key: 'uvr', name: 'Ultimate Vocal Remover', desc: '人声 / 伴奏分离引擎，自动提取翻唱所需干声', version: 'v5.6', status: '已就绪', ok: true },
+      { key: 'ffmpeg', name: 'ffmpeg', desc: '音频转码 / 重采样 / 剪辑，统一格式与采样率', version: 'v6.1', status: '已就绪', ok: true },
+      { key: 'pymss', name: 'PyMSS 人声分离', desc: '可选 PyMSS 音乐源分离引擎，模型可从模型站下载', version: '2.0', status: '已就绪', ok: true },
+      { key: 'svc', name: 'So-VITS-SVC 推理引擎', desc: '加载用户 So-VITS-SVC 模型进行歌声转换推理', version: 'torch', status: 'cuda', ok: true },
+      { key: 'rvc', name: 'RVC 推理引擎', desc: '加载用户 RVC 模型（.pth + 可选 .index）进行歌声转换推理', version: 'RVC 官方推理栈', status: 'cuda', ok: true },
+      { key: 'seedvc', name: 'SeedVC 推理引擎', desc: '加载 SeedVC checkpoint + 参考音频进行 zero-shot 歌声转换', version: 'Seed-VC', status: 'cuda', ok: true },
+      { key: 'ddsp', name: 'DDSP-SVC 推理引擎', desc: '加载 DDSP-SVC Rectified Flow 模型进行歌声转换', version: 'DDSP-SVC', status: 'cuda', ok: true },
+      { key: 'vocal-enhancement', name: 'AI Vocal Enhancement', desc: '原曲参考对齐与 AI 歌声增强', version: 'Natural Voice', status: '已就绪', ok: true },
+    ].filter((tool) => (
+      !['svc', 'rvc', 'seedvc', 'ddsp'].includes(tool.key)
+      || mockEngineSelected.has(tool.key)
+    ))
+    const frameworks = ['uvr', 'pymss', 'so-vits-svc', 'rvc', 'seed-vc', 'ddsp-svc'].filter((framework) => {
+      const item = mockEngineComponents.find((component) => component.framework === framework)
+      return !item || mockEngineSelected.has(item.id)
+    })
     return {
-      ready: true,
-      tools: [
-        { key: 'uvr', name: 'Ultimate Vocal Remover', desc: '人声 / 伴奏分离引擎，自动提取翻唱所需干声', version: 'v5.6', status: '已就绪', ok: true },
-        { key: 'pymss', name: 'PyMSS 人声分离', desc: '可选 PyMSS 音乐源分离引擎，模型可从模型站下载', version: '2.0', status: '已就绪', ok: true },
-        { key: 'ffmpeg', name: 'ffmpeg', desc: '音频转码 / 重采样 / 剪辑，统一格式与采样率', version: 'v6.1', status: '已就绪', ok: true },
-        { key: 'svc', name: 'So-VITS-SVC 推理引擎', desc: '加载用户 So-VITS-SVC 模型进行歌声转换推理', version: 'torch', status: 'cuda', ok: true },
-        { key: 'rvc', name: 'RVC 推理引擎', desc: '加载用户 RVC 模型（.pth + 可选 .index）进行歌声转换推理', version: 'RVC 官方推理栈', status: 'cuda', ok: true },
-        { key: 'seedvc', name: 'SeedVC 推理引擎', desc: '加载 SeedVC checkpoint + 参考音频进行歌声转换推理', version: 'Seed-VC', status: 'cuda', ok: true },
-        { key: 'ddsp', name: 'DDSP-SVC 推理引擎', desc: '加载 DDSP-SVC Rectified Flow 模型进行歌声转换', version: 'DDSP-SVC', status: 'cuda', ok: true },
-        { key: 'vocal-enhancement', name: 'AI Vocal Enhancement', desc: '原曲参考对齐与 AI 歌声增强', version: 'Natural Voice', status: '已就绪', ok: true },
-      ],
+      ready: tools.some((tool) => ['svc', 'rvc', 'seedvc', 'ddsp'].includes(tool.key)),
+      tools,
+      selected_components: [...mockEngineSelected],
+      selected_conversion_engines: ['svc', 'rvc', 'seedvc', 'ddsp'].filter((id) => mockEngineSelected.has(id)),
       inference_devices: {
         preferred: 'cuda',
         options: [
-          { value: 'auto', label: '自动选择', backend: 'auto', frameworks: ['uvr', 'so-vits-svc', 'rvc', 'seed-vc', 'ddsp-svc'] },
-          { value: 'cuda', label: 'NVIDIA GPU (CUDA)', backend: 'cuda', name: 'Mock GPU', frameworks: ['uvr', 'so-vits-svc', 'rvc', 'seed-vc', 'ddsp-svc'] },
-          { value: 'cpu', label: 'CPU', backend: 'cpu', frameworks: ['uvr', 'so-vits-svc', 'rvc', 'seed-vc', 'ddsp-svc'] },
+          { value: 'auto', label: '自动选择', backend: 'auto', frameworks },
+          { value: 'cuda', label: 'NVIDIA GPU (CUDA)', backend: 'cuda', name: 'Mock GPU', frameworks },
+          { value: 'cpu', label: 'CPU', backend: 'cpu', frameworks },
         ],
         frameworks: Object.fromEntries(
-          ['uvr', 'so-vits-svc', 'rvc', 'seed-vc', 'ddsp-svc'].map((framework): [string, InferenceDeviceRuntime] => [framework, {
+          frameworks.map((framework): [string, InferenceDeviceRuntime] => [framework, {
             ok: true,
             torch_version: '2.5.1',
             backends: ['cuda', 'cpu'],
@@ -1208,6 +1276,38 @@ export const mock = {
       },
     }
   },
+  getEngineManagerStatus(): EngineManagerStatus {
+    return mockEngineStatus()
+  },
+  applyEngineSelection(payload: { selected?: string[] }): { ok: boolean; job: EngineManagerJob } {
+    const selected = Array.isArray(payload?.selected) ? payload.selected : []
+    mockEngineSelected.clear()
+    for (const id of selected) mockEngineSelected.add(id)
+    for (const item of mockEngineComponents) {
+      item.installed = mockEngineSelected.has(item.id)
+    }
+    mockEngineJob = {
+      id: `mock-engine-${Date.now()}`,
+      status: 'done',
+      phase: 'done',
+      message: '引擎选择已更新（浏览器预览为模拟结果）',
+      percent: 100,
+      current: '',
+      started_at: Date.now() / 1000,
+      finished_at: Date.now() / 1000,
+      error: '',
+      log_path: '',
+      results: [],
+      selected,
+      install: [],
+      disable: [],
+    }
+    return { ok: true, job: mockEngineJob }
+  },
+  getEngineManagerJob(_jobId = ''): EngineManagerJob | null {
+    return mockEngineJob
+  },
+
   getHttpApiStatus(): HttpApiStatus {
     return { ...mockHttpApi, api_keys: publicMockKeys(), base_urls: [...mockHttpApi.base_urls] }
   },

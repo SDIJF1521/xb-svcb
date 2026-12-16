@@ -729,24 +729,12 @@ function Prepare-BundledEnginePayloads([string]$PayloadRoot) {
     Remove-Item -LiteralPath $PayloadRoot -Recurse -Force
   }
   New-Item -ItemType Directory -Force -Path $PayloadRoot | Out-Null
+  # 安装器默认只携带 svc 的完整引擎文件。rvc/seedvc/ddsp 的源码、权重与
+  # 各硬件栈离线依赖由魔搭引擎仓库按需下载；共享运行环境所需的 Python
+  # 依赖仍由 install.py 依据 install/engine-requirements 构建。
   Stage-EngineTree (Join-Path $Root 'engines\so-vits-svc') (Join-Path $PayloadRoot 'so-vits-svc') 'sovits'
-  Stage-EngineTree (Join-Path $Root 'engines\ddsp-svc') (Join-Path $PayloadRoot 'ddsp-svc') 'ddsp'
-  Stage-EngineTree (Join-Path $Root 'engines\seed-vc') (Join-Path $PayloadRoot 'seed-vc') 'seedvc'
-  Stage-EngineTree (Join-Path $Root 'engines\rvc') (Join-Path $PayloadRoot 'rvc') 'rvc'
-  $contentvec = Join-Path $PayloadRoot 'ddsp-svc\pretrain\contentvec\pytorch_model.bin'
-  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $contentvec) | Out-Null
-  Copy-Item -LiteralPath (Join-Path $Root 'engines\ddsp-svc\pretrain\contentvec\pytorch_model.bin') -Destination $contentvec -Force
   foreach ($marker in @(
-    (Join-Path $PayloadRoot 'so-vits-svc\inference\infer_tool.py'),
-    (Join-Path $PayloadRoot 'ddsp-svc\main_reflow.py'),
-    (Join-Path $PayloadRoot 'ddsp-svc\legacy\main.py'),
-    (Join-Path $PayloadRoot 'ddsp-svc\legacy\main_diff.py'),
-    (Join-Path $PayloadRoot 'ddsp-svc\6.2\main_reflow.py'),
-    (Join-Path $PayloadRoot 'seed-vc\inference.py'),
-    (Join-Path $PayloadRoot 'seed-vc\inference_v2.py'),
-    (Join-Path $PayloadRoot 'rvc\rvc_session.py'),
-    (Join-Path $PayloadRoot 'rvc\infer\modules\vc\pipeline.py'),
-    $contentvec
+    (Join-Path $PayloadRoot 'so-vits-svc\inference\infer_tool.py')
   )) { Require-File $marker 'Staged bundled engine payload' }
 }
 

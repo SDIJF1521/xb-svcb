@@ -29,6 +29,7 @@ __all__ = [
     "AudioStreamerPort",
     "DataTransferPort",
     "EditorProjectStorePort",
+    "EngineComponentManager",
     "WorkFilesPort",
     "EngineRegistryPort",
     "FfmpegGateway",
@@ -107,6 +108,32 @@ class PluginEnvironmentPort(Protocol):
     def rollback(self, plugin_id: str, token: str) -> dict[str, Any]: ...
 
     def remove(self, plugin_id: str) -> dict[str, Any]: ...
+
+
+@runtime_checkable
+class EngineComponentManager(Protocol):
+    """管理四个歌声转换引擎的运行环境（检测、安装、按共享组释放）。
+
+    ``reconcile`` 在本轮安装完成后调用，按最新选择清理不再被任何已选转换
+    引擎或未管理路由（UVR / PyMSS / 歌声增强等）使用的运行环境目录。
+    安装与卸载都通过回调上报进度（百分比、说明）。
+    """
+
+    def describe(self) -> dict[str, Any]: ...
+
+    def installed_component_ids(self) -> list[str]: ...
+
+    def install(self, component: str, on_progress: Any = None) -> dict[str, Any]: ...
+
+    def cleanup_transient_downloads(self) -> None: ...
+
+    def uninstall(self, component: str, on_progress: Any = None) -> dict[str, Any]: ...
+
+    def reconcile(
+        self,
+        selected: set[str] | list[str] | tuple[str, ...],
+        on_progress: Any = None,
+    ) -> dict[str, Any]: ...
 
 
 @runtime_checkable

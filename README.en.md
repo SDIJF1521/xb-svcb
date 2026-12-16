@@ -97,6 +97,7 @@ The editor works on audio: clips, notes, effect chains, and VST3 nodes. It does 
 ### Audio, Models, and Playback
 
 - **Four frameworks**: Manage So-VITS-SVC, RVC, SeedVC, and DDSP-SVC models through one interface with framework-specific parameters.
+- **Engine Manager**: Manages only the four singing-voice conversion engines (So-VITS-SVC / RVC / SeedVC / DDSP-SVC); deselecting one removes its source and weights. UVR, PyMSS, and AI Vocal Enhancement keep their original installation and detection behavior. Home probes only selected conversion engines. The installer bundles only the SVC engine files; source, weights, and the per-stack offline dependencies needed by shared runtimes are downloaded on demand from the ModelScope repository `lkpp233/xb_svcb_engine`.
 - **Real-time conversion**: Convert player audio in real time through WASAPI loopback or VB-CABLE while preserving the accompaniment.
 - **Model hub**: Search, upload, and download models through ModelScope with background transfers, resume support, and manifest verification.
 - **Workflow store**: Upload, search, paginate, preview, and download AI cover workflows through the Workflow Store. Downloads sync the PyMSS models declared in each manifest and can be opened directly in the AI Cover studio.
